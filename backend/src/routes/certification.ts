@@ -22,6 +22,7 @@ import { CURRICULUM_MAPPING } from '../config/curriculumMap';
 import { getCompetencyForConcept } from '../config/ncfCompetencies';
 import {
   runCertificationEligibility,
+  getCertificationEligibilityForStudent,
   resolveCertificationReview,
   CertificationReviewError,
   ReviewDecision,
@@ -79,6 +80,29 @@ export function registerCertificationRoutes(app: express.Express) {
     }
 
     return res.json(getCertificateConceptsForClass(classNumber));
+  });
+
+  // Read-only eligibility preview so teachers can see missing evidence even
+  // before a printable certification record exists.
+  app.get('/api/certification/eligibility', async (req, res) => {
+    const user = getAuthUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+    if (!canViewStudentCertificate(user.role)) {
+      return res.status(403).json({ error: 'Forbidden: certificate access is limited to teachers and volunteers.' });
+    }
+
+    const studentId = typeof req.query.studentId === 'string' ? req.query.studentId : undefined;
+    if (!studentId) return res.status(400).json({ error: 'studentId is required.' });
+
+    const students = await dbStore.getStudents();
+    const student = students.find((candidate) => candidate.id === studentId);
+    if (!student) return res.status(404).json({ error: 'Student not found.' });
+    if (!(await canAccessStudent(user, student))) {
+      return res.status(403).json({ error: 'Forbidden: student outside your scope.' });
+    }
+
+    const preview = await getCertificationEligibilityForStudent(student);
+    return res.json(preview);
   });
 
   // Admins resolve a 'review_needed' cert to either 'active' (confirm) or 'revoked'.
