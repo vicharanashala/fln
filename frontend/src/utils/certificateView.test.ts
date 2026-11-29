@@ -110,7 +110,7 @@ describe('buildCertificateView', () => {
     }
   });
 
-  it('does not treat legacy eligibility outcomes as a printable skill certificate', () => {
+  it('treats the certification engine eligible outcome as a complete skill certificate', () => {
     const legacyEligibilityRecord: CertificateRecord = {
       ...completeRecord,
       decisionSnapshot: {
@@ -119,7 +119,22 @@ describe('buildCertificateView', () => {
       },
     };
 
-    expect(buildCertificateView(legacyEligibilityRecord, concepts).canPrint).toBe(false);
+    expect(buildCertificateView(legacyEligibilityRecord, concepts).canPrint).toBe(true);
+  });
+
+  it('supports the current engine insufficient_evidence outcome and unassessedTopics field', () => {
+    const record: CertificateRecord = {
+      decisionSnapshot: {
+        outcome: 'insufficient_evidence',
+        conceptLevels: { 'S3.1': 'Proficient' },
+        unassessedTopics: ['S3.2'],
+      },
+    };
+
+    const view = buildCertificateView(record, concepts);
+
+    expect(view.canPrint).toBe(false);
+    expect(view.notYetAssessed).toEqual(['S3.2']);
   });
 
   it('keeps a required core concept visible when its level is missing from a complete record', () => {
