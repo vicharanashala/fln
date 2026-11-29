@@ -26,6 +26,21 @@ export interface CertificateConcept {
   core?: boolean;
 }
 
+export interface CertificationDecisionSnapshot {
+  outcome?: string;
+  conceptLevels?: Record<string, CertificateConceptLevel>;
+  unassessedConcepts?: string[];
+  unassessedTopics?: string[];
+  missingTopics?: string[];
+  metTopics?: string[];
+}
+
+export interface CertificateEligibilityPreview {
+  classNumber: number;
+  level: number;
+  decision: CertificationDecisionSnapshot;
+}
+
 export interface CertificateRecord {
   id?: string;
   certificateId?: string;
@@ -36,15 +51,7 @@ export interface CertificateRecord {
   issuedAt?: string;
   createdAt?: string;
   updatedAt?: string;
-  decisionSnapshot?: {
-    outcome?: string;
-    conceptLevels?: Record<string, CertificateConceptLevel>;
-    unassessedConcepts?: string[];
-    // The current certification engine uses `eligible` / `insufficient_evidence`;
-    // the certificate contract uses `complete` / incomplete semantics.
-    unassessedTopics?: string[];
-    missingTopics?: string[];
-  };
+  decisionSnapshot?: CertificationDecisionSnapshot;
 }
 
 export interface CertificateViewRow {
@@ -67,6 +74,8 @@ export interface CertificateView {
   issuedAt: string;
   groups: CertificateCompetencyGroup[];
   notYetAssessed: string[];
+  belowThreshold: string[];
+  outcome?: string;
 }
 
 const isConceptLevel = (value: unknown): value is CertificateConceptLevel =>
@@ -146,5 +155,7 @@ export function buildCertificateView(
       ...(snapshot?.unassessedConcepts ?? []),
       ...(snapshot?.unassessedTopics ?? []),
     ])],
+    belowThreshold: [...new Set(snapshot?.missingTopics ?? [])],
+    outcome: snapshot?.outcome,
   };
 }
