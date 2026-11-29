@@ -119,9 +119,6 @@ function RankCertificate({
 
           <p className="rank-certificate__title">
             <span className="rank-certificate__title-main">
-              Certificate
-            </span>
-            <span className="rank-certificate__title-sub">
               Weekly Recognition
             </span>
           </p>
@@ -598,7 +595,7 @@ export const CertificatesPanel: React.FC<{
                   className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
                 >
                   <Award className="h-3.5 w-3.5" />
-                  Certificate
+                  View recognition
                 </button>
               </div>
             </div>
@@ -629,7 +626,7 @@ export const CertificatesPanel: React.FC<{
                   className="inline-flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-100"
                 >
                   <Printer className="h-4 w-4" />
-                  Print Certificate
+                  Print recognition
                 </button>
 
                 <button
