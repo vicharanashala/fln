@@ -40,6 +40,10 @@ export interface CertificateRecord {
     outcome?: string;
     conceptLevels?: Record<string, CertificateConceptLevel>;
     unassessedConcepts?: string[];
+    // The current certification engine uses `eligible` / `insufficient_evidence`;
+    // the certificate contract uses `complete` / incomplete semantics.
+    unassessedTopics?: string[];
+    missingTopics?: string[];
   };
 }
 
@@ -87,7 +91,11 @@ export function buildCertificateView(
   const snapshot = cert.decisionSnapshot;
   const conceptLevels = snapshot?.conceptLevels;
   const hasLegacyLevels = !conceptLevels;
-  const isComplete = snapshot?.outcome === 'complete';
+  // `eligible` is the persisted outcome emitted by certificationEligibility.ts
+  // when every mandatory requirement is assessed and meets its threshold.
+  // Accept it as the equivalent of a complete certificate decision while
+  // retaining `complete` for the newer certificate-record contract.
+  const isComplete = snapshot?.outcome === 'complete' || snapshot?.outcome === 'eligible';
   const rowsByCompetency = new Map<string, Array<{
     row: CertificateViewRow;
     rawLevel?: CertificateConceptLevel;
@@ -134,6 +142,9 @@ export function buildCertificateView(
     certificateId: cert.certificateId || cert.id || 'Not available',
     issuedAt: cert.issuedAt || 'Not available',
     groups,
-    notYetAssessed: [...(snapshot?.unassessedConcepts ?? [])],
+    notYetAssessed: [...new Set([
+      ...(snapshot?.unassessedConcepts ?? []),
+      ...(snapshot?.unassessedTopics ?? []),
+    ])],
   };
 }
