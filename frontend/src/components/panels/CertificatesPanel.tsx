@@ -492,7 +492,9 @@ export const CertificatesPanel: React.FC<{
                 {t('certificate.skill.noRecordDescription')}
               </p>
             </div>
-          ) : selectedCertification.decisionSnapshot?.outcome === 'incomplete' ? (
+          ) : (selectedCertification.decisionSnapshot?.outcome === 'incomplete'
+            || selectedCertification.decisionSnapshot?.outcome === 'insufficient_evidence'
+            || certificateView.notYetAssessed.length > 0) ? (
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 dark:border-amber-900 dark:bg-amber-950/30">
               <h3 className="font-bold text-amber-900 dark:text-amber-200">{t('certificate.skill.incompleteTitle')}</h3>
               <p className="mt-1 text-sm text-amber-800 dark:text-amber-300">
