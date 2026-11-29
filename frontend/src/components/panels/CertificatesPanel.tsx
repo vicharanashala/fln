@@ -3,7 +3,13 @@ import { Award, Printer, Search, ChevronDown } from 'lucide-react';
 import { Student, User, UserRole } from '../../types';
 import { useTranslation } from 'react-i18next';
 import { apiFetch } from '../../services/apiClient';
-import { buildCertificateView, type CertificateConcept, type CertificateRecord } from '../../utils/certificateView';
+import {
+  buildCertificateView,
+  type CertificateConcept,
+  type CertificateEligibilityPreview,
+  type CertificateRecord,
+  type CertificationDecisionSnapshot,
+} from '../../utils/certificateView';
 import { SkillCertificate } from './SkillCertificate';
 
 type RankedStudent = {
@@ -227,6 +233,7 @@ export const CertificatesPanel: React.FC<{
   const [rankCertificate, setRankCertificate] =
     useState<RankedStudent | null>(null);
   const [certificateRecords, setCertificateRecords] = useState<CertificateRecord[]>([]);
+  const [eligibilityPreview, setEligibilityPreview] = useState<CertificateEligibilityPreview | null>(null);
   const [certificateConcepts, setCertificateConcepts] = useState<CertificateConcept[]>([]);
   const [certificateLoading, setCertificateLoading] = useState(false);
   const [certificateError, setCertificateError] = useState<string | null>(null);
@@ -260,6 +267,7 @@ export const CertificatesPanel: React.FC<{
     if (!canIssueCertificates || variant === 'ranked' || !selectedStudent || selectedClassNumber === null) {
       setCertificateRecords([]);
       setCertificateConcepts([]);
+      setEligibilityPreview(null);
       setCertificateLoading(false);
       setCertificateError(null);
       return;
@@ -270,21 +278,26 @@ export const CertificatesPanel: React.FC<{
     setCertificateError(null);
     setCertificateRecords([]);
     setCertificateConcepts([]);
+    setEligibilityPreview(null);
 
     Promise.all([
       apiFetch(`/api/certifications?studentId=${encodeURIComponent(selectedStudent.id)}`),
       apiFetch(`/api/certification/concepts?classNumber=${selectedClassNumber}`),
+      apiFetch(`/api/certification/eligibility?studentId=${encodeURIComponent(selectedStudent.id)}`),
     ])
-      .then(async ([recordsResponse, conceptsResponse]) => {
+      .then(async ([recordsResponse, conceptsResponse, eligibilityResponse]) => {
         if (!recordsResponse.ok) throw new Error(`Certifications request failed (${recordsResponse.status}).`);
         if (!conceptsResponse.ok) throw new Error(`Curriculum request failed (${conceptsResponse.status}).`);
-        const [records, concepts] = await Promise.all([
+        if (!eligibilityResponse.ok) throw new Error(`Eligibility request failed (${eligibilityResponse.status}).`);
+        const [records, concepts, preview] = await Promise.all([
           recordsResponse.json() as Promise<CertificateRecord[]>,
           conceptsResponse.json() as Promise<CertificateConcept[]>,
+          eligibilityResponse.json() as Promise<CertificateEligibilityPreview | null>,
         ]);
         if (cancelled) return;
         setCertificateRecords(Array.isArray(records) ? records : []);
         setCertificateConcepts(Array.isArray(concepts) ? concepts : []);
+        setEligibilityPreview(preview && typeof preview === 'object' ? preview : null);
       })
       .catch((error: unknown) => {
         if (cancelled) return;
@@ -315,6 +328,20 @@ export const CertificatesPanel: React.FC<{
       ? buildCertificateView(selectedCertification, certificateConcepts)
       : null,
     [selectedCertification, certificateConcepts]
+  );
+
+  const feedbackSnapshot: CertificationDecisionSnapshot | undefined =
+    selectedCertification?.decisionSnapshot ?? eligibilityPreview?.decision;
+  const feedbackOutcome = feedbackSnapshot?.outcome;
+  const missingTopics = [...new Set(feedbackSnapshot?.missingTopics ?? [])];
+  const unassessedTopics = [...new Set([
+    ...(feedbackSnapshot?.unassessedConcepts ?? []),
+    ...(feedbackSnapshot?.unassessedTopics ?? []),
+  ])];
+  const hasEligibilityFeedback = !!feedbackSnapshot && (
+    ['incomplete', 'insufficient_evidence', 'not_eligible'].includes(feedbackOutcome ?? '') ||
+    missingTopics.length > 0 ||
+    unassessedTopics.length > 0
   );
 
   if (!canIssueCertificates) {
@@ -485,35 +512,56 @@ export const CertificatesPanel: React.FC<{
             <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300">
               {t('certificate.skill.error')} {certificateError}
             </div>
+          ) : hasEligibilityFeedback ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 dark:border-amber-900 dark:bg-amber-950/30">
+              <h3 className="font-bold text-amber-900 dark:text-amber-200">
+                {feedbackOutcome === 'not_eligible'
+                  ? t('certificate.skill.requirementsNotMetTitle')
+                  : t('certificate.skill.incompleteTitle')}
+              </h3>
+              <p className="mt-1 text-sm text-amber-800 dark:text-amber-300">
+                {feedbackOutcome === 'not_eligible'
+                  ? t('certificate.skill.requirementsNotMetMessage')
+                  : t('certificate.skill.incompleteMessage')}
+              </p>
+              {missingTopics.length > 0 && (
+                <div className="mt-3">
+                  <p className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                    {t('certificate.skill.belowThreshold')}
+                  </p>
+                  <ul className="mt-2 flex flex-wrap gap-2">
+                    {missingTopics.map(topic => (
+                      <li key={topic} className="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 dark:border-amber-800 dark:bg-slate-900 dark:text-amber-200">
+                        {topic}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {unassessedTopics.length > 0 && (
+                <div className="mt-3">
+                  <p className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                    {t('certificate.skill.notYetAssessed')}
+                  </p>
+                  <ul className="mt-2 flex flex-wrap gap-2">
+                    {unassessedTopics.map(id => {
+                      const concept = certificateConcepts.find(item => item.id === id);
+                      return (
+                        <li key={id} className="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 dark:border-amber-800 dark:bg-slate-900 dark:text-amber-200">
+                          {concept?.title || id}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+            </div>
           ) : !selectedCertification || !certificateView ? (
             <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
               <h3 className="font-bold">{t('certificate.skill.noRecord')}</h3>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {t('certificate.skill.noRecordDescription')}
               </p>
-            </div>
-          ) : (selectedCertification.decisionSnapshot?.outcome === 'incomplete'
-            || selectedCertification.decisionSnapshot?.outcome === 'insufficient_evidence'
-            || certificateView.notYetAssessed.length > 0) ? (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 dark:border-amber-900 dark:bg-amber-950/30">
-              <h3 className="font-bold text-amber-900 dark:text-amber-200">{t('certificate.skill.incompleteTitle')}</h3>
-              <p className="mt-1 text-sm text-amber-800 dark:text-amber-300">
-                {t('certificate.skill.incompleteMessage')}
-              </p>
-              {certificateView.notYetAssessed.length > 0 ? (
-                <ul className="mt-3 flex flex-wrap gap-2">
-                  {certificateView.notYetAssessed.map(id => {
-                    const concept = certificateConcepts.find(item => item.id === id);
-                    return (
-                      <li key={id} className="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 dark:border-amber-800 dark:bg-slate-900 dark:text-amber-200">
-                        {concept?.title || id}
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <p className="mt-3 text-xs text-amber-800 dark:text-amber-300">{t('certificate.skill.notYetAssessed')}</p>
-              )}
             </div>
           ) : selectedCertification.status !== 'active' ? (
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
