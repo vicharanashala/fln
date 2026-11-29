@@ -137,6 +137,23 @@ describe('buildCertificateView', () => {
     expect(view.notYetAssessed).toEqual(['S3.2']);
   });
 
+  it('exposes below-threshold topics for a not-eligible engine decision without permitting printing', () => {
+    const record: CertificateRecord = {
+      decisionSnapshot: {
+        outcome: 'not_eligible',
+        missingTopics: ['Number Sense'],
+        unassessedTopics: ['Patterns'],
+      },
+    };
+
+    const view = buildCertificateView(record, concepts);
+
+    expect(view.canPrint).toBe(false);
+    expect(view.outcome).toBe('not_eligible');
+    expect(view.belowThreshold).toEqual(['Number Sense']);
+    expect(view.notYetAssessed).toEqual(['Patterns']);
+  });
+
   it('keeps a required core concept visible when its level is missing from a complete record', () => {
     const recordWithMissingCoreLevel: CertificateRecord = {
       ...completeRecord,
