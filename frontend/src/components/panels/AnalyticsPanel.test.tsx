@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
 import { AnalyticsPanel, getTotalSchoolsCount } from './AnalyticsPanel';
-import { User, UserRole, School, Student } from '../../types';
+import { User, UserRole, School } from '../../types';
 
 describe('AnalyticsPanel Total Schools Card & States (#695)', () => {
   const mockPrincipalUser: User = {
@@ -56,15 +56,10 @@ describe('AnalyticsPanel Total Schools Card & States (#695)', () => {
     },
   ];
 
-  const mockStudents: Student[] = [
-    {
-      id: 'std_1',
-      name: 'Aarav Kumar',
-      schoolId: 'sch_001',
-      currentLevel: 4,
-      currentSubLevel: 1,
-    } as Student,
-  ];
+  const mockStudentStatsBySchool = {
+    sch_001: { students: 1, certified: 0, totalLevel: 4 },
+    sch_002: { students: 1, certified: 1, totalLevel: 5 },
+  };
 
   const mockGetDistrictStats = vi.fn().mockReturnValue([
     { code: 'GTR', name: 'Guntur', state: 'AP', schools: 2, students: 100, certifiedRate: 75 },
@@ -105,7 +100,7 @@ describe('AnalyticsPanel Total Schools Card & States (#695)', () => {
         <AnalyticsPanel
           currentUser={mockPrincipalUser}
           schools={[]}
-          students={[]}
+          studentStatsBySchool={mockStudentStatsBySchool}
           getDistrictStats={mockGetDistrictStats}
           getBlockStats={mockGetBlockStats}
           schoolsLoading={true}
@@ -124,7 +119,7 @@ describe('AnalyticsPanel Total Schools Card & States (#695)', () => {
         <AnalyticsPanel
           currentUser={mockPrincipalUser}
           schools={[]}
-          students={[]}
+          studentStatsBySchool={mockStudentStatsBySchool}
           getDistrictStats={mockGetDistrictStats}
           getBlockStats={mockGetBlockStats}
           schoolsLoading={false}
@@ -146,7 +141,7 @@ describe('AnalyticsPanel Total Schools Card & States (#695)', () => {
         <AnalyticsPanel
           currentUser={mockPrincipalUser}
           schools={[]}
-          students={[]}
+          studentStatsBySchool={mockStudentStatsBySchool}
           getDistrictStats={mockGetDistrictStats}
           getBlockStats={mockGetBlockStats}
           schoolsLoading={false}
@@ -165,7 +160,7 @@ describe('AnalyticsPanel Total Schools Card & States (#695)', () => {
         <AnalyticsPanel
           currentUser={mockPrincipalUser}
           schools={mockSchools}
-          students={mockStudents}
+          studentStatsBySchool={mockStudentStatsBySchool}
           getDistrictStats={mockGetDistrictStats}
           getBlockStats={mockGetBlockStats}
           schoolsLoading={false}
@@ -185,7 +180,7 @@ describe('AnalyticsPanel Total Schools Card & States (#695)', () => {
         <AnalyticsPanel
           currentUser={mockAdminUser}
           schools={mockSchools}
-          students={mockStudents}
+          studentStatsBySchool={mockStudentStatsBySchool}
           getDistrictStats={mockGetDistrictStats}
           getBlockStats={mockGetBlockStats}
           schoolsLoading={false}
@@ -202,7 +197,7 @@ describe('AnalyticsPanel Total Schools Card & States (#695)', () => {
         <AnalyticsPanel
           currentUser={mockDistrictAdmin}
           schools={mockSchools}
-          students={mockStudents}
+          studentStatsBySchool={mockStudentStatsBySchool}
           getDistrictStats={mockGetDistrictStats}
           getBlockStats={mockGetBlockStats}
           schoolsLoading={false}
@@ -218,7 +213,7 @@ describe('AnalyticsPanel Total Schools Card & States (#695)', () => {
         <AnalyticsPanel
           currentUser={mockBlockAdmin}
           schools={mockSchools}
-          students={mockStudents}
+          studentStatsBySchool={mockStudentStatsBySchool}
           getDistrictStats={mockGetDistrictStats}
           getBlockStats={mockGetBlockStats}
           schoolsLoading={false}
