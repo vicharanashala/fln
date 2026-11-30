@@ -11,19 +11,41 @@ import { apiFetch } from '../../services/apiClient';
 import { User, UserRole, Student, School, EvaluationReport, Worksheet } from '../../types';
 import { DISTRICT_NAMES, BLOCK_NAMES } from '../../constants';
 
-// Panels that render without ever reading the `students` variable — skipping
-// the fetch on these avoids an up-to-86,400-record national payload on
-// screens that don't display any student data.
+// Panels that do not consume the shared student roster. Browse-only panels
+// fetch their own bounded pages; dashboard panels use the compact summary API.
+// Skipping the `?all=1` request avoids transferring the national roster to
+// screens that need only a page of records or aggregate counts.
+const STUDENT_SUMMARY_PANELS = new Set(['assigned_schools', 'districts', 'blocks', 'analytics', 'performance']);
+
 const STUDENTS_NOT_NEEDED_PANELS = new Set([
+  'student_progress',
+  'worksheets',
+  'student_list',
+  'students',
+  'assigned_schools',
+  'districts',
+  'analytics',
+  'performance',
+  'blocks',
+  'attendance',
   'aadhaar_reveal',  // Panel does its own paged + debounced-server-search fetch; the up-to-86k-row firehose is unused.
+  'adaptive_test',   // Placeholder panel; it does not render roster data.
+  'certification_reviews', // Review panel fetches certification records directly.
+  'content',
+  'question_bank',   // Fetches question-bank data directly.
+  'schools',
+  'security',
+  'system_settings',
+  'teachers',
+  'test_history',
   'users',
   'worksheet_templates',
-  'content',
-  'system_settings',
 ]);
 
 export function usePanelData(token: string, currentUser: User, activePanel: string) {
   const [apiStudents, setApiStudents] = useState<Student[]>([]);
+  const [studentStatsBySchool, setStudentStatsBySchool] = useState<Record<string, { students: number; certified: number; pendingDiagnostic: number; averageLevel: number; totalLevel: number }>>({});
+  const [topStudents, setTopStudents] = useState<Student[]>([]);
   // Distinct from apiStudents.length === 0 — issue #292: that condition is
   // true both "fetch hasn't resolved yet" and "fetch succeeded, roster is
   // genuinely empty" (a brand-new teacher account), and code that can't
@@ -66,15 +88,30 @@ export function usePanelData(token: string, currentUser: User, activePanel: stri
     }
   }, [token, currentUser.role]);
 
-  // GET /api/students returns the caller's whole role-scoped list — up to
-  // 86,400 records nationally for Superadmin — so skip it entirely on the
-  // handful of Superadmin-only panels that never read `students` at all
-  // (verified by grepping for the identifier in each branch below).
-  // Opt in to the full role-scoped roster via `?all=1` for all roles.
-  // The backend defaults `GET /api/students` to DEFAULT_LIMIT = 10 unless `?all=1` is set;
-  // fetching `?all=1` ensures teachers, volunteers, and admins see their full roster.
+  // The default student endpoint is paginated. Only selectors and batch
+  // operations that need a complete roster opt into `?all=1`; list screens
+  // and aggregate dashboards are excluded above or fetch their own pages.
   const studentsUrl = '/api/students?all=1';
 
+  // Aggregate-only dashboards receive compact per-school metrics. They never
+  // download individual student documents just to render counts or averages.
+  useEffect(() => {
+    if (!STUDENT_SUMMARY_PANELS.has(activePanel)) return;
+    const headers = { 'Authorization': 'Bearer ' + token };
+    apiFetch('/api/students/summary', { headers })
+      .then(async r => {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const data = await r.json();
+        if (data && typeof data.bySchool === 'object' && data.bySchool !== null) {
+          setStudentStatsBySchool(data.bySchool);
+          setTopStudents(Array.isArray(data.topStudents) ? data.topStudents : []);
+        } else {
+          setStudentStatsBySchool({});
+          setTopStudents([]);
+        }
+      })
+      .catch(() => { setStudentStatsBySchool({}); setTopStudents([]); });
+  }, [token, activePanel]);
   useEffect(() => {
     if (apiStudents.length > 0) return;
     if (STUDENTS_NOT_NEEDED_PANELS.has(activePanel)) { setStudentsLoading(false); return; }
@@ -94,23 +131,20 @@ export function usePanelData(token: string, currentUser: User, activePanel: stri
   const worksheetsList: Worksheet[] = apiWorksheets;
   const teachersList = apiTeachers;
 
-  // Real per-district / per-block rollups, derived from the already-fetched
-  // schools + students (no dedicated aggregation endpoint exists).
+  // District/block rollups use database aggregates, not a downloaded roster.
   const getDistrictStats = (stateCode: string) => {
     const stateSchools = schools.filter(s => s.stateCode === stateCode);
     const codes: string[] = Array.from(new Set(stateSchools.map(s => s.districtCode)));
     return codes.map(code => {
       const distSchools = stateSchools.filter(s => s.districtCode === code);
-      const distStudents = students.filter(st => distSchools.some(s => s.id === st.schoolId));
-      const certified = distStudents.filter(st => st.currentLevel >= 5).length;
-      return {
-        code,
-        name: DISTRICT_NAMES[code] || code,
-        state: stateCode,
-        schools: distSchools.length,
-        students: distStudents.length,
-        certifiedRate: distStudents.length > 0 ? Math.round((certified / distStudents.length) * 100) : 0,
-      };
+      const stats = distSchools.reduce((totals, school) => {
+        const value = studentStatsBySchool[school.id];
+        if (value) { totals.students += value.students; totals.certified += value.certified; }
+        return totals;
+      }, { students: 0, certified: 0 });
+      return { code, name: DISTRICT_NAMES[code] || code, state: stateCode, schools: distSchools.length,
+        students: stats.students,
+        certifiedRate: stats.students > 0 ? Math.round((stats.certified / stats.students) * 100) : 0 };
     });
   };
 
@@ -119,16 +153,14 @@ export function usePanelData(token: string, currentUser: User, activePanel: stri
     const codes: string[] = Array.from(new Set(distSchools.map(s => s.blockCode)));
     return codes.map(code => {
       const blockSchools = distSchools.filter(s => s.blockCode === code);
-      const blockStudents = students.filter(st => blockSchools.some(s => s.id === st.schoolId));
-      const certified = blockStudents.filter(st => st.currentLevel >= 5).length;
-      return {
-        code,
-        name: BLOCK_NAMES[code] || code,
-        district: districtCode,
-        schools: blockSchools.length,
-        students: blockStudents.length,
-        certifiedRate: blockStudents.length > 0 ? Math.round((certified / blockStudents.length) * 100) : 0,
-      };
+      const stats = blockSchools.reduce((totals, school) => {
+        const value = studentStatsBySchool[school.id];
+        if (value) { totals.students += value.students; totals.certified += value.certified; }
+        return totals;
+      }, { students: 0, certified: 0 });
+      return { code, name: BLOCK_NAMES[code] || code, district: districtCode, schools: blockSchools.length,
+        students: stats.students,
+        certifiedRate: stats.students > 0 ? Math.round((stats.certified / stats.students) * 100) : 0 };
     });
   };
 
@@ -145,7 +177,7 @@ export function usePanelData(token: string, currentUser: User, activePanel: stri
   };
 
   return {
-    students, studentsLoading, schools, schoolsLoading, schoolsError, refreshSchools: fetchSchools, usersList, reportsList, worksheetsList, teachersList,
+    students, studentsLoading, studentStatsBySchool, topStudents, schools, schoolsLoading, schoolsError, refreshSchools: fetchSchools, usersList, reportsList, worksheetsList, teachersList,
     getDistrictStats, getBlockStats, updateStudentLocally, refreshStudents,
   };
 }
