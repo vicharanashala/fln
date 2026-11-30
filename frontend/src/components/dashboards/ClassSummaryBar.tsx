@@ -20,8 +20,9 @@ interface TestHistoryEntry {
   className?: string;
 }
 
-export const ClassSummaryBar: React.FC<{ students: Student[]; token?: string; teacherId?: string }> = ({ students, token, teacherId }) => {
+export const ClassSummaryBar: React.FC<{ token?: string; teacherId?: string }> = ({ token, teacherId }) => {
   const [printCounts, setPrintCounts] = useState<{ classId: string; className: string; count: number }[]>([]);
+  const [rosterSummary, setRosterSummary] = useState<{ totals: { students: number }; byClass: Record<string, { students: number; assessed: number; onTrack: number; regressed: number }>; topStudents: Student[] }>({ totals: { students: 0 }, byClass: {}, topStudents: [] });
 
   useEffect(() => {
     if (!token || !teacherId) return;
@@ -43,30 +44,36 @@ export const ClassSummaryBar: React.FC<{ students: Student[]; token?: string; te
     return () => { cancelled = true; };
   }, [token, teacherId]);
 
-  const total = students.length;
-  const assessed = students.filter(s => s.levelHistory.length > 0).length;
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    apiFetch('/api/students/summary', { headers: { Authorization: 'Bearer ' + token } })
+      .then(r => {
+        if (!r.ok) throw new Error('Unable to load class summary');
+        return r.json();
+      })
+      .then(data => {
+        if (cancelled || !data) return;
+        setRosterSummary({
+          totals: data.totals || { students: 0 },
+          byClass: data.byClass || {},
+          topStudents: Array.isArray(data.topStudents) ? data.topStudents : [],
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setRosterSummary({ totals: { students: 0 }, byClass: {}, topStudents: [] });
+      });
+    return () => { cancelled = true; };
+  }, [token]);
+
+  const classStats = Object.values(rosterSummary.byClass);
+  const total = rosterSummary.totals.students;
+  const assessed = classStats.reduce((count, row) => count + row.assessed, 0);
   const pending = total - assessed;
-
-  // Issue #172 originally asked for "percentage at or above their target
-  // level" — but targetLevel is defined as currentLevel + 1 essentially
-  // everywhere it's set in this codebase, so that comparison is true for
-  // almost no student by construction and would show a near-0% "on track"
-  // figure for every class regardless of actual performance (the mirror
-  // image of the same targetLevel quirk found while building #183's
-  // gap-analysis engine). currentSubLevel === 0 (Mastery — the real,
-  // already-computed signal for "doing well at their current level") is
-  // used instead.
-  const onTrack = students.filter(s => s.currentSubLevel === 0).length;
+  const onTrack = classStats.reduce((count, row) => count + row.onTrack, 0);
+  const regressed = classStats.reduce((count, row) => count + row.regressed, 0);
+  const topStudents = rosterSummary.topStudents;
   const onTrackPercent = total > 0 ? Math.round((onTrack / total) * 100) : 0;
-
-  const regressed = students.filter(s => {
-    if (s.levelHistory.length < 2) return false;
-    const last = s.levelHistory[s.levelHistory.length - 1];
-    const prev = s.levelHistory[s.levelHistory.length - 2];
-    return last.level < prev.level;
-  }).length;
-
-  const topStudents = [...students].sort((a, b) => (b.currentLevel ?? 0) - (a.currentLevel ?? 0)).slice(0, 5);
 
   return (
     <div className="space-y-4">
