@@ -228,4 +228,27 @@ describe('buildCertificateView', () => {
     expect(second.certificateId).toBe(first.certificateId);
     expect(second.issuedAt).toBe(first.issuedAt);
   });
+
+  it('keeps the stored certificate id and issue date when concept levels change before reprinting', () => {
+    const updatedRecord: CertificateRecord = {
+      ...completeRecord,
+      decisionSnapshot: {
+        ...completeRecord.decisionSnapshot,
+        conceptLevels: {
+          ...completeRecord.decisionSnapshot?.conceptLevels,
+          'S3.1': 'Beginner',
+          'S3.2': 'Proficient',
+        },
+      },
+    };
+
+    const originalView = buildCertificateView(completeRecord, concepts);
+    const updatedView = buildCertificateView(updatedRecord, concepts);
+    const updatedRows = new Map(updatedView.groups.flatMap(group => group.concepts).map(row => [row.id, row]));
+
+    expect(updatedRows.get('S3.1')?.level).toBe('Beginner');
+    expect(updatedRows.get('S3.2')?.level).toBe('Proficient');
+    expect(updatedView.certificateId).toBe(originalView.certificateId);
+    expect(updatedView.issuedAt).toBe(originalView.issuedAt);
+  });
 });
