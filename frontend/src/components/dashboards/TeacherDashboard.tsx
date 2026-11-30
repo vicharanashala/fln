@@ -19,6 +19,8 @@ import { RosterSkeleton } from '../ui/RosterSkeleton';
 import { EmptyStateCard } from '../ui/EmptyStateCard';
 import { UsersRound } from 'lucide-react';
 
+const ROSTER_PAGE_SIZE = 200;
+
 
 interface TeacherDashboardProps extends DashboardProps {
   // Issue #294: the welcome panel's Register/CSV-Upload actions live on the
@@ -34,6 +36,13 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
   // studentsLoading) — without it the welcome panel would flash on screen
   // for every teacher for a moment before their real roster loads in.
   const [studentsLoading, setStudentsLoading] = useState(true);
+  const [totalStudents, setTotalStudents] = useState(0);
+  const [allStudentTotal, setAllStudentTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [classCounts, setClassCounts] = useState<Record<string, number>>({});
   // null = "All Students" tab; otherwise the exact classGroup string
   // ("Class 1", "Class 2", etc.). Derived from the actual student roster
   // rather than the ClassGroup table so a missing classGroup record never
@@ -77,69 +86,81 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
     }
   };
 
-  const fetchTeacherData = async () => {
-    setStudentsLoading(true);
-    try {
-      const stdRes = await apiFetch('/api/students?all=1', { headers: { 'Authorization': `Bearer ${token}` } });
-      const stdData = await stdRes.json();
-      if (Array.isArray(stdData)) {
-        setStudents(stdData);
-        // Issue #532: restore this session's saved class tab, but only when it
-        // still belongs to the school actually on screen. `schoolId` is part
-        // of the persisted filter precisely so a selection made against one
-        // school is never silently re-applied to another; a teacher
-        // reassigned mid-session must land on "All Students" instead of a
-        // same-named class they may no longer teach.
-        const savedGroup = filters.classGroup;
-        setActiveClassFilter(
-          savedRosterAppliesToSchool(filters, user.schoolId ?? null) &&
-          savedGroup !== null &&
-          stdData.some((s: Student) => s.classGroup === savedGroup)
-            ? savedGroup
-            : null,
-        );
-      }
+  const fetchTeacherData = () => setRefreshVersion(value => value + 1);
 
-      // GET /api/schools is scoped to user.schoolId for the 'teacher' role
-      // (see backend/src/routes/schools.ts), so the first result is this teacher's school.
-      const schRes = await apiFetch('/api/schools', { headers: { 'Authorization': `Bearer ${token}` } });
-      const schData = await schRes.json();
-      if (Array.isArray(schData) && schData.length > 0) setSchool(schData[0]);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setStudentsLoading(false);
-    }
-  };
-
-  // `filters` is a dependency because `fetchTeacherData` reads it to decide
-  // which class tab to restore: without it the effect would close over the
-  // filters as they were at mount and re-mounting the panel (roster ->
-  // student profile -> back) would restore a stale selection. `user` is
-  // deliberately not listed — it arrives as a fresh object on renders that
-  // change it, which would refetch the roster on every parent render.
   useEffect(() => {
-    fetchTeacherData();
-  }, [token, filters]);
+    const timer = window.setTimeout(() => setDebouncedSearch(searchQuery.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
-  // Distinct classGroups present in this teacher's roster, with counts.
-  // Used to drive the class-tab bar above the student list. Sorting is
-  // alphabetical so Balvatika / Class 1 / Class 2 … line up predictably
-  // regardless of registration order. A classGroup with zero students
-  // never gets a tab — empty tabs were the source of the previous
-  // "missing students" confusion.
-  //
-  // Kept above the early returns below — a hook can't run conditionally,
-  // and studentsLoading/diagnosticStudent/baselineStudent/empty-roster all
-  // return early before this point on some renders.
-  const distinctClasses = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const s of students) {
-      counts.set(s.classGroup, (counts.get(s.classGroup) ?? 0) + 1);
-    }
-    return Array.from(counts.entries()).sort(([a], [b]) => a.localeCompare(b));
-  }, [students]);
+  useEffect(() => {
+    let cancelled = false;
+    const headers = { Authorization: 'Bearer ' + token };
+    Promise.all([
+      apiFetch('/api/students/summary', { headers }).then(async response => {
+        if (!response.ok) throw new Error('Unable to load roster summary');
+        return response.json();
+      }),
+      apiFetch('/api/schools', { headers }).then(async response => {
+        if (!response.ok) throw new Error('Unable to load school');
+        return response.json();
+      }),
+    ]).then(([summary, schoolData]) => {
+      if (cancelled) return;
+      const byClass = summary?.byClass && typeof summary.byClass === 'object' ? summary.byClass : {};
+      setClassCounts(Object.fromEntries(Object.entries(byClass).map(([name, row]: [string, any]) => [name, Number(row?.students || 0)])));
+      const allCount = Number(summary?.totals?.students || 0);
+      setAllStudentTotal(allCount);
+      setTotalStudents(allCount);
+      const savedGroup = filters.classGroup;
+      if (savedRosterAppliesToSchool(filters, user.schoolId ?? null) && savedGroup && Number(byClass[savedGroup]?.students || 0) > 0) {
+        setActiveClassFilter(savedGroup);
+      } else {
+        setActiveClassFilter(null);
+      }
+      if (Array.isArray(schoolData) && schoolData.length > 0) setSchool(schoolData[0]);
+    }).catch(err => {
+      if (!cancelled) console.error(err);
+    });
+    return () => { cancelled = true; };
+  }, [token, filters, user.schoolId, refreshVersion]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setStudentsLoading(true);
+    const params = new URLSearchParams({
+      limit: String(ROSTER_PAGE_SIZE),
+      offset: String((page - 1) * ROSTER_PAGE_SIZE),
+      sort: 'latest',
+    });
+    if (activeClassFilter) params.set('classGroup', activeClassFilter);
+    if (debouncedSearch) params.set('q', debouncedSearch);
+    apiFetch('/api/students?' + params.toString(), { headers: { Authorization: 'Bearer ' + token } })
+      .then(async response => {
+        if (!response.ok) throw new Error('Unable to load student roster');
+        const data = await response.json();
+        if (cancelled) return;
+        if (!Array.isArray(data)) throw new Error('Unexpected student list response');
+        setStudents(data as Student[]);
+        const count = Number(response.headers.get('X-Total-Count') || data.length);
+        setTotalStudents(Number.isFinite(count) ? count : data.length);
+      }).catch(err => {
+        if (cancelled) return;
+        console.error(err);
+        setStudents([]);
+        setTotalStudents(0);
+      }).finally(() => {
+        if (!cancelled) setStudentsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [token, page, activeClassFilter, debouncedSearch, refreshVersion]);
+
+  useEffect(() => { setPage(1); }, [activeClassFilter, debouncedSearch]);
+  // Class tabs and their record counts come from indexed server-side summaries,
+  // not whichever page of the roster happens to be visible.
+  const distinctClasses = useMemo(() =>
+    Object.entries(classCounts).sort(([a], [b]) => a.localeCompare(b)),
+  [classCounts]);
   if (diagnosticStudent) {
     return (
       <DiagnosticWorkflow
@@ -237,9 +258,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
   }
 
   // Filter students under selected active class tab (null = "All Students")
-  const classStudents = activeClassFilter === null
-    ? students
-    : students.filter(s => s.classGroup === activeClassFilter);
+  const classStudents = students;
 
   return (
     <div className="space-y-6" id="teacher-dashboard">
@@ -275,7 +294,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
       {/* Issue #172: real "how is my class doing today?" summary + #167's
           Top Performing Students, now that the standalone Performance page
           is gone. */}
-      <ClassSummaryBar students={students} token={token} teacherId={user.id} />
+      <ClassSummaryBar token={token} teacherId={user.id} />
 
       {/* Pedagogical & Process Feedback Tickets moved to the LHS sidebar
           (Layout.tsx → 'Pedagogical & Process Feedback' → activePanel ===
@@ -292,7 +311,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
             activeClassFilter === null ? 'border-zinc-900 dark:border-white text-zinc-900 dark:text-white font-semibold' : 'border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200'
           }`}
         >
-          All Students ({students.length})
+          All Students ({allStudentTotal})
         </button>
         {distinctClasses.map(([classGroup, count]) => (
           <button
@@ -326,14 +345,27 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
           Interactive) remain because they are roster interactions, not
           operational tools. */}
 
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={event => setSearchQuery(event.target.value)}
+          placeholder="Search by student name, ID, school, class or section"
+          aria-label="Search students"
+          className="w-full max-w-md px-3 py-2 text-sm border border-zinc-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-slate-900"
+        />
+        <span className="text-xs text-zinc-500 dark:text-zinc-400">
+          {studentsLoading ? 'Loading…' : totalStudents.toLocaleString() + ' students'}
+        </span>
+      </div>
       {classStudents.length > 0 ? (
         <div className="space-y-6">
           <div className="bg-white dark:bg-slate-900 border border-zinc-200 dark:border-slate-700 rounded-xl shadow-sm overflow-hidden">
             <div className="p-4 border-b border-zinc-150 dark:border-zinc-800 flex justify-between items-center bg-zinc-50/50 dark:bg-zinc-800/50">
               <h3 className="font-display font-medium text-zinc-900 dark:text-white text-sm">
                 {activeClassFilter === null
-                  ? `All Students — School Roster (${classStudents.length})`
-                  : `${activeClassFilter} — Student Roster (${classStudents.length})`}
+                  ? `All Students — School Roster (${totalStudents})`
+                  : `${activeClassFilter} — Student Roster (${totalStudents})`}
               </h3>
               {classStudents.some(s => s.levelHistory.length === 0) && (
                 <button
@@ -406,9 +438,17 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
                   }
                 ];
                 return (
-                  <Table key={activeClassFilter ?? 'all'} data={classStudents} columns={studentColumns} searchPlaceholder="Search roster by name..." searchKey="name" />
+                  <Table key={activeClassFilter ?? 'all'} data={classStudents} columns={studentColumns} searchPlaceholder="Search this page by name..." searchKey="name" />
                 );
               })()}
+              <div className="mt-4 flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+                <span>{totalStudents === 0 ? '0 records' : 'Showing ' + ((page - 1) * ROSTER_PAGE_SIZE + 1).toLocaleString() + '–' + Math.min(page * ROSTER_PAGE_SIZE, totalStudents).toLocaleString() + ' of ' + totalStudents.toLocaleString()}</span>
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => setPage(value => Math.max(1, value - 1))} disabled={page <= 1 || studentsLoading} className="px-3 py-1.5 rounded border border-zinc-200 dark:border-zinc-700 disabled:opacity-40">Previous</button>
+                  <span>Page {page} of {Math.max(1, Math.ceil(totalStudents / ROSTER_PAGE_SIZE))}</span>
+                  <button type="button" onClick={() => setPage(value => Math.min(Math.max(1, Math.ceil(totalStudents / ROSTER_PAGE_SIZE)), value + 1))} disabled={studentsLoading || page >= Math.max(1, Math.ceil(totalStudents / ROSTER_PAGE_SIZE))} className="px-3 py-1.5 rounded border border-zinc-200 dark:border-zinc-700 disabled:opacity-40">Next</button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
