@@ -1,6 +1,6 @@
 // Extracted from frontend/src/components/PanelViews.tsx (issue #144, PR 6).
 import React from 'react';
-import { User, UserRole, School, Student } from '../../types';
+import { User, UserRole, School } from '../../types';
 import { PageHeader } from './PanelShared';
 import { MetricCard } from '../Card';
 import { School as SchoolIcon, Users, BarChart3, Award, Inbox, AlertTriangle, RotateCcw } from 'lucide-react';
@@ -19,13 +19,13 @@ export const getTotalSchoolsCount = (
 export const AnalyticsPanel: React.FC<{
   currentUser: User;
   schools: School[];
-  students: Student[];
+  studentStatsBySchool: Record<string, { students: number; certified: number; totalLevel: number }>;
   getDistrictStats: (stateCode: string) => any[];
   getBlockStats: (districtCode: string) => any[];
   schoolsLoading?: boolean;
   schoolsError?: string | null;
   onRetrySchools?: () => void;
-}> = ({ currentUser, schools, students, getDistrictStats, getBlockStats, schoolsLoading, schoolsError, onRetrySchools }) => {
+}> = ({ currentUser, schools, studentStatsBySchool, getDistrictStats, getBlockStats, schoolsLoading, schoolsError, onRetrySchools }) => {
   const isAdmin = [UserRole.ADMIN, UserRole.DISTRICT_ADMIN, UserRole.BLOCK_ADMIN].includes(currentUser.role);
   const isPrincipal = currentUser.role === UserRole.SCHOOL || (currentUser.role as any) === 'school' || (currentUser.role as any) === 'principal' || currentUser.role === UserRole.TEACHER;
 
@@ -50,15 +50,18 @@ export const AnalyticsPanel: React.FC<{
     schoolsLoading,
     schoolsError
   );
-  const scopedStudents = isPrincipal && currentUser.schoolId ? students.filter(s => s.schoolId === currentUser.schoolId) : (isPrincipal && !currentUser.schoolId ? [] : students);
-  const avgLevel = scopedStudents.length > 0 ? `L${Math.round(scopedStudents.reduce((a, s) => a + s.currentLevel, 0) / scopedStudents.length)}` : 'L0';
-  const certRate = scopedStudents.length > 0 ? `${Math.round(scopedStudents.filter(s => s.currentLevel >= 5).length / scopedStudents.length * 100)}%` : '0%';
+  const scopedStats = Object.entries(studentStatsBySchool)
+    .filter(([schoolId]) => !isPrincipal || schoolId === currentUser.schoolId)
+    .map(([, stats]) => stats)
+    .reduce((total, stats) => ({ students: total.students + stats.students, certified: total.certified + stats.certified, totalLevel: total.totalLevel + stats.totalLevel }), { students: 0, certified: 0, totalLevel: 0 });
+  const avgLevel = scopedStats.students > 0 ? `L${Math.round(scopedStats.totalLevel / scopedStats.students)}` : 'L0';
+  const certRate = scopedStats.students > 0 ? `${Math.round(scopedStats.certified / scopedStats.students * 100)}%` : '0%';
 
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <MetricCard title="Total Schools" value={totalSchoolsCount} subtext={isPrincipal ? "Assigned facility" : "All facilities"} icon={SchoolIcon} />
-        <MetricCard title="Total Students" value={scopedStudents.length} subtext="Active roster" icon={Users} />
+        <MetricCard title="Total Students" value={scopedStats.students} subtext="Active roster" icon={Users} />
         <MetricCard title="Avg FLN Level" value={avgLevel} subtext={isPrincipal ? "School average" : "System average"} icon={BarChart3} />
         <MetricCard title="Certification Rate" value={certRate} subtext="Level 5+ benchmark" icon={Award} />
       </div>
