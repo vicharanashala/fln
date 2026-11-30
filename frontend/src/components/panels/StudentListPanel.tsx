@@ -8,16 +8,17 @@ import { PageHeader, EmptyStudents } from './PanelShared';
 import { Users } from 'lucide-react';
 import { apiFetch } from '../../services/apiClient';
 import { parseCSVText } from '../RoleDashboards';
-import { useRosterFilters, resolveRestoredClassTab } from '../../hooks/useRosterFilters';
+import { useRosterFilters } from '../../hooks/useRosterFilters';
 import { CertificatesPanel } from './CertificatesPanel';
 import { buildCsv, downloadCsv } from '../../utils/csv';
 
+const PAGE_SIZE = 200;
+const getClassTabKey = (item: { classGroup: string; section: string; schoolId: string | null }) =>
+  item.classGroup + '|' + item.section + '|' + (item.schoolId || '');
+
 interface StudentListPanelProps {
-  students: Student[];
-  studentsLoading?: boolean;
   currentUser: User;
   token: string;
-  refreshStudents: () => void;
 }
 
 export function extractInvalidStudentRows(
@@ -31,13 +32,7 @@ export function extractInvalidStudentRows(
   });
 }
 
-export const StudentListPanel: React.FC<StudentListPanelProps> = ({
-  students,
-  studentsLoading,
-  currentUser,
-  token,
-  refreshStudents,
-}) => {
+export const StudentListPanel: React.FC<StudentListPanelProps> = ({ currentUser, token }) => {
   const canAddOrImportStudents =
     currentUser.role === UserRole.TEACHER ||
     currentUser.role === UserRole.VOLUNTEER ||
@@ -45,38 +40,146 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({
   const isTeacherOrVolunteer =
     currentUser.role === UserRole.TEACHER || currentUser.role === UserRole.VOLUNTEER;
 
-  // Issue #173: class-wise subtabs instead of one flat mixed list. Derived
-  // directly from the students already loaded (already scoped to this
-  // teacher/volunteer's own roster server-side) rather than a separate
-  // classes fetch — same source of truth, one less request.
-  const classTabs = React.useMemo(() => {
-    const seen = new Map<string, { classGroup: string; section: string }>();
-    students.forEach(s => {
-      const key = `${s.classGroup}|${s.section}`;
-      if (!seen.has(key)) seen.set(key, { classGroup: s.classGroup, section: s.section });
-    });
-    return Array.from(seen.values()).sort((a, b) =>
-      a.classGroup === b.classGroup ? a.section.localeCompare(b.section) : a.classGroup.localeCompare(b.classGroup)
-    );
-  }, [students]);
-  const [activeTab, setActiveTab] = useState<string>('all');
+  const [students, setStudents] = useState<Student[]>([]);
+  const [studentsLoading, setStudentsLoading] = useState(true);
+  const [studentsError, setStudentsError] = useState('');
+  const [totalStudents, setTotalStudents] = useState(0);
+  const [rosterSearch, setRosterSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [availableClasses, setAvailableClasses] = useState<Array<{ classGroup: string; section: string; schoolId: string | null }>>([]);
+  const [topStudentsByClass, setTopStudentsByClass] = useState<Record<string, Student[]>>({});
+  const [classesLoading, setClassesLoading] = useState(true);
   const { filters, setFilter, resetFilters } = useRosterFilters(currentUser.id, currentUser.role);
+  const [activeTab, setActiveTab] = useState<string>('all');
   const restoredFiltersRef = useRef(false);
+
   useEffect(() => {
-    if (restoredFiltersRef.current || studentsLoading) return;
+    const timer = window.setTimeout(() => setDebouncedSearch(rosterSearch.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [rosterSearch]);
+
+  useEffect(() => {
+    const headers = { Authorization: 'Bearer ' + token };
+    apiFetch('/api/classes', { headers })
+      .then(async response => {
+        if (!response.ok) throw new Error('Unable to load class list');
+        const data = await response.json();
+        if (!Array.isArray(data)) return;
+        const seen = new Map<string, { classGroup: string; section: string; schoolId: string | null }>();
+        data.forEach((row: any) => {
+          if (!row?.className || !row?.section) return;
+          const key = row.className + '|' + row.section + '|' + (row.schoolId || '');
+          if (!seen.has(key)) seen.set(key, { classGroup: row.className, section: row.section, schoolId: row.schoolId || null });
+        });
+        setAvailableClasses(Array.from(seen.values()).sort((a, b) =>
+          a.classGroup === b.classGroup ? a.section.localeCompare(b.section) : a.classGroup.localeCompare(b.classGroup)
+        ));
+      })
+      .catch(() => setAvailableClasses([]))
+      .finally(() => setClassesLoading(false));
+  }, [token]);
+
+  const classTabs = React.useMemo(() => {
+    if (availableClasses.length) return availableClasses;
+    const seen = new Map<string, { classGroup: string; section: string; schoolId: string | null }>();
+    students.forEach(student => {
+      const key = student.classGroup + '|' + student.section + '|' + (student.schoolId || '');
+      if (!seen.has(key)) seen.set(key, { classGroup: student.classGroup, section: student.section, schoolId: student.schoolId || null });
+    });
+    return Array.from(seen.values());
+  }, [availableClasses, students]);
+
+  useEffect(() => {
+    if (restoredFiltersRef.current || classesLoading) return;
     restoredFiltersRef.current = true;
-    // Issue #532: `classTabs` are keyed classGroup|section and are not unique
-    // across schools, so the saved schoolId (not the tab key) is what decides
-    // whether this selection is still ours to restore. See
-    // resolveRestoredClassTab.
-    setActiveTab(resolveRestoredClassTab(filters, students) ?? 'all');
-  }, [studentsLoading, students, filters]);
-  const visibleStudents = activeTab === 'all'
-    ? students
-    : students.filter(s => `${s.classGroup}|${s.section}` === activeTab);
+    const match = classTabs.find(item =>
+      item.classGroup === filters.classGroup &&
+      item.section === filters.section &&
+      (!filters.schoolId || item.schoolId === filters.schoolId)
+    );
+    if (match) setActiveTab(getClassTabKey(match));
+  }, [classesLoading, classTabs, filters]);
+
+  // Small top-three lookups preserve the per-class recognition cards without
+  // passing the current page as though it were the complete class roster.
+  useEffect(() => {
+    let cancelled = false;
+    if (classTabs.length === 0) {
+      setTopStudentsByClass({});
+      return;
+    }
+    const headers = { Authorization: 'Bearer ' + token };
+    Promise.all(classTabs.map(async item => {
+      const params = new URLSearchParams({
+        limit: '3',
+        offset: '0',
+        sort: 'level',
+        classGroup: item.classGroup,
+        section: item.section,
+      });
+      if (item.schoolId) params.set('schoolId', item.schoolId);
+      const response = await apiFetch('/api/students?' + params.toString(), { headers });
+      if (!response.ok) throw new Error('Unable to load class leaders');
+      const result = await response.json();
+      return [getClassTabKey(item), Array.isArray(result) ? result as Student[] : []] as const;
+    })).then(entries => {
+      if (!cancelled) setTopStudentsByClass(Object.fromEntries(entries));
+    }).catch(() => {
+      if (!cancelled) setTopStudentsByClass({});
+    });
+    return () => { cancelled = true; };
+  }, [token, classTabs]);
+
+  useEffect(() => { setPage(1); }, [activeTab, debouncedSearch]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setStudentsLoading(true);
+    setStudentsError('');
+    const params = new URLSearchParams({
+      limit: String(PAGE_SIZE),
+      offset: String((page - 1) * PAGE_SIZE),
+      sort: 'latest',
+    });
+    if (debouncedSearch) params.set('q', debouncedSearch);
+    const selectedClass = activeTab === 'all'
+      ? undefined
+      : classTabs.find(item => getClassTabKey(item) === activeTab);
+    if (selectedClass) {
+      params.set('classGroup', selectedClass.classGroup);
+      params.set('section', selectedClass.section);
+      if (selectedClass.schoolId) params.set('schoolId', selectedClass.schoolId);
+    }
+
+    apiFetch('/api/students?' + params.toString(), {
+      headers: { Authorization: 'Bearer ' + token },
+    }).then(async response => {
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json();
+      if (cancelled) return;
+      if (!Array.isArray(data)) throw new Error('Unexpected student list response');
+      setStudents(data as Student[]);
+      const count = Number(response.headers.get('X-Total-Count') || data.length);
+      setTotalStudents(Number.isFinite(count) ? count : data.length);
+    }).catch(error => {
+      if (cancelled) return;
+      setStudents([]);
+      setTotalStudents(0);
+      setStudentsError(error?.message || 'Unable to load students');
+    }).finally(() => {
+      if (!cancelled) setStudentsLoading(false);
+    });
+
+    return () => { cancelled = true; };
+  }, [token, page, activeTab, debouncedSearch, classTabs, refreshVersion]);
+
+  const refreshStudents = () => setRefreshVersion(version => version + 1);
+  const visibleStudents = students;
   const visibleClassTabs = activeTab === 'all'
     ? classTabs
-    : classTabs.filter(c => `${c.classGroup}|${c.section}` === activeTab);
+    : classTabs.filter(item => getClassTabKey(item) === activeTab);
 
   // Student registration states
   const [showAddForm, setShowAddForm] = useState(false);
@@ -480,6 +583,21 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({
           </div>
         )}
 
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <input
+            type="search"
+            value={rosterSearch}
+            onChange={event => setRosterSearch(event.target.value)}
+            placeholder="Search by student name, ID, school, class or section"
+            className="w-full max-w-md px-3 py-2 text-sm border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800"
+            aria-label="Search students"
+          />
+          <span className="text-xs text-slate-500 dark:text-slate-400">
+            {studentsLoading ? 'Loading…' : totalStudents.toLocaleString() + ' students'}
+          </span>
+        </div>
+        {studentsError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{studentsError}</p>}
+
         {classTabs.length > 1 && (
           <div className="flex gap-2 border-b border-slate-200 dark:border-slate-700 pb-px overflow-x-auto">
             <button
@@ -488,20 +606,20 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({
                 activeTab === 'all' ? 'border-slate-900 dark:border-white text-slate-900 dark:text-white font-semibold' : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
               }`}
             >
-              All Students ({students.length})
+              All Students{activeTab === 'all' ? ' (' + totalStudents + ')' : ''}
             </button>
             {classTabs.map(c => {
-              const key = `${c.classGroup}|${c.section}`;
-              const count = students.filter(s => s.classGroup === c.classGroup && s.section === c.section).length;
+              const key = getClassTabKey(c);
+              const count = activeTab === key ? totalStudents : undefined;
               return (
                 <button
                   key={key}
-                  onClick={() => { setActiveTab(key); setFilter({ schoolId: students.find(s => s.classGroup === c.classGroup && s.section === c.section)?.schoolId ?? null, classId: null, classGroup: c.classGroup, section: c.section }); }}
+                  onClick={() => { setActiveTab(key); setFilter({ schoolId: c.schoolId, classId: null, classGroup: c.classGroup, section: c.section }); }}
                   className={`px-4 py-2 text-sm font-display font-medium border-b-2 whitespace-nowrap transition-all ${
                     activeTab === key ? 'border-slate-900 dark:border-white text-slate-900 dark:text-white font-semibold' : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
                   }`}
                 >
-                  {c.classGroup} - {c.section} ({count})
+                  {c.classGroup} - {c.section}{count !== undefined ? ' (' + count + ')' : ''}
                 </button>
               );
             })}
@@ -517,15 +635,20 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({
         )}
 
         <EmptyStudents key={activeTab} students={visibleStudents} loading={studentsLoading} />
+        <div className="flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+          <span>{totalStudents === 0 ? '0 records' : 'Showing ' + ((page - 1) * PAGE_SIZE + 1).toLocaleString() + '–' + Math.min(page * PAGE_SIZE, totalStudents).toLocaleString() + ' of ' + totalStudents.toLocaleString()}</span>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => setPage(value => Math.max(1, value - 1))} disabled={page <= 1 || studentsLoading} className="px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-40">Previous</button>
+            <span>Page {page} of {Math.max(1, Math.ceil(totalStudents / PAGE_SIZE))}</span>
+            <button type="button" onClick={() => setPage(value => Math.min(Math.max(1, Math.ceil(totalStudents / PAGE_SIZE)), value + 1))} disabled={studentsLoading || page >= Math.max(1, Math.ceil(totalStudents / PAGE_SIZE))} className="px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-40">Next</button>
+          </div>
+        </div>
 
         {!studentsLoading && isTeacherOrVolunteer && visibleClassTabs.map(c => {
-          const classStudents = students.filter(
-            student => student.classGroup === c.classGroup && student.section === c.section
-          );
           return (
             <CertificatesPanel
-              key={`${c.classGroup}|${c.section}`}
-              students={classStudents}
+              key={getClassTabKey(c)}
+              students={topStudentsByClass[getClassTabKey(c)] || []}
               currentUser={currentUser}
               variant="ranked"
               rankingLimit={3}
