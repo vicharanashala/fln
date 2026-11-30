@@ -43,7 +43,7 @@ interface PanelViewsProps {
 
 export const PanelViews: React.FC<PanelViewsProps> = ({ activePanel, currentUser, token, onSelectView }) => {
   const {
-    students, studentsLoading, schools, schoolsLoading, schoolsError, refreshSchools, usersList, reportsList, worksheetsList, teachersList,
+    students, studentsLoading, studentStatsBySchool, topStudents, schools, schoolsLoading, schoolsError, refreshSchools, usersList, reportsList, worksheetsList, teachersList,
     getDistrictStats, getBlockStats, updateStudentLocally, refreshStudents,
   } = usePanelData(token, currentUser, activePanel);
 
@@ -52,13 +52,7 @@ export const PanelViews: React.FC<PanelViewsProps> = ({ activePanel, currentUser
   // ===================== TEACHER PANELS =====================
   if (panel === 'student_list') {
     return (
-      <StudentListPanel
-        students={students}
-        studentsLoading={studentsLoading}
-        currentUser={currentUser}
-        token={token}
-        refreshStudents={refreshStudents}
-      />
+      <StudentListPanel currentUser={currentUser} token={token} />
     );
   }
 
@@ -70,17 +64,17 @@ export const PanelViews: React.FC<PanelViewsProps> = ({ activePanel, currentUser
 
   if (panel === 'test_history') return <TestHistoryPanel currentUser={currentUser} token={token} />;
 
-  if (panel === 'worksheets') return <WorksheetsPanel reportsList={reportsList} worksheetsList={worksheetsList} students={students} currentUser={currentUser} token={token} refreshStudents={refreshStudents} />;
+  if (panel === 'worksheets') return <WorksheetsPanel reportsList={reportsList} worksheetsList={worksheetsList} currentUser={currentUser} token={token} />;
 
-  if (panel === 'performance') return <PerformancePanel students={students} currentUser={currentUser} />;
+  if (panel === 'performance') return <PerformancePanel studentStatsBySchool={studentStatsBySchool} topStudents={topStudents} currentUser={currentUser} />;
 
 
   // ===================== VOLUNTEER PANELS =====================
-  if (panel === 'assigned_schools') return <AssignedSchoolsPanel schools={schools} students={students} />;
+  if (panel === 'assigned_schools') return <AssignedSchoolsPanel schools={schools} studentStatsBySchool={studentStatsBySchool} />;
 
-  if (panel === 'student_progress') return <StudentProgressPanel students={students} />;
+  if (panel === 'student_progress') return <StudentProgressPanel token={token} />;
 
-  if (panel === 'attendance') return <AttendancePanel students={students} reportsList={reportsList} />;
+  if (panel === 'attendance') return <AttendancePanel token={token} reportsList={reportsList} />;
 
   // ===================== PRINCIPAL / SCHOOL ADMIN PANELS =====================
   if (panel === 'teachers' && (currentUser.role === UserRole.SCHOOL || currentUser.role === UserRole.BLOCK_ADMIN)) return <TeachersPanel schools={schools} teachersList={teachersList} currentUser={currentUser} />;
@@ -89,20 +83,14 @@ export const PanelViews: React.FC<PanelViewsProps> = ({ activePanel, currentUser
   // providing full student registration, CSV bulk import, and roster management.
   if (panel === 'students' && currentUser.role === UserRole.SCHOOL) {
     return (
-      <StudentListPanel
-        students={students}
-        studentsLoading={studentsLoading}
-        currentUser={currentUser}
-        token={token}
-        refreshStudents={refreshStudents}
-      />
+      <StudentListPanel currentUser={currentUser} token={token} />
     );
   }
 
   // ===================== BLOCK/DISTRICT/STATE ADMIN + SUPERADMIN SHARED PANELS =====================
   if (panel === 'schools') return <SchoolsPanel schools={schools} />;
 
-  if (panel === 'districts') return <DistrictsPanel currentUser={currentUser} schools={schools} students={students} getDistrictStats={getDistrictStats} />;
+  if (panel === 'districts') return <DistrictsPanel currentUser={currentUser} schools={schools} studentStatsBySchool={studentStatsBySchool} getDistrictStats={getDistrictStats} />;
 
   if (panel === 'blocks') return <BlocksPanel currentUser={currentUser} getBlockStats={getBlockStats} />;
 
@@ -114,7 +102,7 @@ export const PanelViews: React.FC<PanelViewsProps> = ({ activePanel, currentUser
 
   if (panel === 'content') return <ContentPanel />;
 
-  if (panel === 'analytics') return <AnalyticsPanel currentUser={currentUser} schools={schools} schoolsLoading={schoolsLoading} schoolsError={schoolsError} onRetrySchools={refreshSchools} students={students} getDistrictStats={getDistrictStats} getBlockStats={getBlockStats} />;
+  if (panel === 'analytics') return <AnalyticsPanel currentUser={currentUser} schools={schools} schoolsLoading={schoolsLoading} schoolsError={schoolsError} onRetrySchools={refreshSchools} studentStatsBySchool={studentStatsBySchool} getDistrictStats={getDistrictStats} getBlockStats={getBlockStats} />;
 
   if (panel === 'system_settings') return <SystemSettingsPanel />;
   if (panel === 'question_bank') return <QuestionBankPanel currentUser={currentUser} token={token} />;
