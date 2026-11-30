@@ -25,8 +25,10 @@ test('volunteer dashboard uses a bounded, class-scoped, searchable request', () 
   const src = read('frontend/src/components/dashboards/VolunteerDashboard.tsx');
   assert.doesNotMatch(src, /\/api\/students\?all=1/);
   assert.match(src, /limit:\s*String\(ROSTER_PAGE_SIZE\)/);
-  assert.match(src, /params\.set\('classGroup'/);
-  assert.match(src, /params\.set\('section'/);
+  // VolunteerDashboard builds these filter values in the URLSearchParams
+  // initializer rather than calling params.set for each one.
+  assert.match(src, /(?:params\.set\('classGroup'|classGroup:\s*activeClass\.className)/);
+  assert.match(src, /(?:params\.set\('section'|section:\s*activeClass\.section)/);
   assert.match(src, /params\.set\('q',\s*debouncedSearch\)/);
 });
 
@@ -40,7 +42,9 @@ test('student list and progress screens request 200-row pages with server search
     assert.match(src, /const PAGE_SIZE = 200/);
     assert.match(src, /limit:\s*String\(PAGE_SIZE\)/);
     assert.match(src, /offset:\s*String\(\(page\s*-\s*1\)\s*\*\s*PAGE_SIZE\)/);
-    assert.match(src, /params\.set\('q',\s*debouncedSearch\)/);
+    // The student list uses debouncedSearch; progress and attendance use
+    // debouncedQuery. All three send the debounced value as the server-side q.
+    assert.match(src, /params\.set\('q',\s*debounced(?:Search|Query)\)/);
     assert.match(src, /X-Total-Count/);
   }
 });
