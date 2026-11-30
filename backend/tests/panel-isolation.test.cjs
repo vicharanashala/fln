@@ -95,10 +95,8 @@ test('REGRESSION: STUDENTS_NOT_NEEDED_PANELS includes aadhaar_reveal', () => {
 });
 
 test('REGRESSION: STUDENTS_NOT_NEEDED_PANELS retains the original 4 entries (no regression)', () => {
-  // The pre-fix set was:
-  //   new Set(['users', 'worksheet_templates', 'content', 'system_settings'])
-  // Locking these in too means a future "we don't need this anymore"
-  // removal of any of them fails loud.
+  // The original set skipped these panels. Keep them covered while the
+  // screen-by-screen audit adds other panels that do not consume students.
   const src = readSource();
   const members = extractSetMembers(src);
   assert.ok(members, 'could not parse STUDENTS_NOT_NEEDED_PANELS set literal');
@@ -107,6 +105,42 @@ test('REGRESSION: STUDENTS_NOT_NEEDED_PANELS retains the original 4 entries (no 
       members.includes(expect),
       `STUDENTS_NOT_NEEDED_PANELS must still include '${expect}'. ` +
       `Found: [${members.join(', ')}]`,
+    );
+  }
+});
+
+test('REGRESSION: panels that do not read the shared student list skip the all=1 fetch', () => {
+  const src = readSource();
+  const members = extractSetMembers(src);
+  assert.ok(members, 'could not parse STUDENTS_NOT_NEEDED_PANELS set literal');
+
+  // Verified against the branches and props in frontend/src/components/PanelViews.tsx.
+  // These screens do not consume the shared student roster. Roster views
+  // fetch their own pages; aggregate-only dashboards use the summary endpoint.
+  for (const panel of [
+    'adaptive_test',
+    'certification_reviews',
+    'question_bank',
+    'schools',
+    'security',
+    'teachers',
+    'test_history',
+  ]) {
+    assert.ok(
+      members.includes(panel),
+      `STUDENTS_NOT_NEEDED_PANELS must include '${panel}'. Found: [${members.join(', ')}]`,
+    );
+  }
+
+  // These panels need the full student records for selectors or batch actions.
+  // List/progress/attendance screens fetch pages; dashboards use aggregates.
+  for (const panel of [
+    'student_profile',
+    'diagnostic_test',
+  ]) {
+    assert.ok(
+      !members.includes(panel),
+      `STUDENTS_NOT_NEEDED_PANELS must not include '${panel}'. Found: [${members.join(', ')}]`,
     );
   }
 });
@@ -121,4 +155,19 @@ test('REGRESSION: usePanelData.ts gate checks STUDENTS_NOT_NEEDED_PANELS before 
     /STUDENTS_NOT_NEEDED_PANELS\.has\(\s*activePanel\s*\)/,
     'expected STUDENTS_NOT_NEEDED_PANELS.has(activePanel) gate in the fetch effect',
   );
+});
+
+
+test('REGRESSION: roster views paginate independently and aggregate dashboards skip the shared full roster', () => {
+  const src = readSource();
+  const members = extractSetMembers(src);
+  assert.ok(members, 'could not parse STUDENTS_NOT_NEEDED_PANELS set literal');
+  for (const panel of [
+    'student_list', 'students', 'student_progress', 'worksheets', 'performance',
+    'assigned_schools', 'districts', 'blocks', 'analytics', 'attendance',
+  ]) {
+    assert.ok(members.includes(panel), `expected ${panel} to avoid the shared all=1 roster fetch`);
+  }
+  assert.match(src, /apiFetch\(['"]\/api\/students\/summary['"]/,
+    'aggregate dashboards should use the compact student summary endpoint');
 });
