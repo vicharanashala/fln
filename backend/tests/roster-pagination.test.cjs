@@ -151,6 +151,23 @@ test('roster benchmark covers both roles, both concurrency levels, latency and g
   assert.match(src, /return allSuccessful && allCompressed && medianUnderTarget/);
 });
 
+test('full roster requests skip the global newest-first sort by default', () => {
+  const route = read('backend/src/routes/students.ts');
+  const roster = route.slice(route.indexOf("app.get('/api/students',"), route.indexOf('// Returns a map of studentId'));
+  assert.match(roster, /requestedSort = typeof req\.query\.sort/);
+  assert.match(roster, /requestedSort \|\| \(wantAll \? '' : 'latest'\)/);
+});
+
+test('student roster indexes are attempted independently', () => {
+  const db = read('backend/src/db.ts');
+  assert.match(db, /const ensureStudentIndex = async/);
+  assert.match(db, /ensureStudentIndex\('schoolId'/);
+  assert.match(db, /ensureStudentIndex\('school_latest_roster'/);
+  assert.match(db, /ensureStudentIndex\('school_class_section_latest'/);
+  assert.match(db, /ensureStudentIndex\('teacherId'/);
+  assert.match(db, /catch \(indexError\)/);
+});
+
 test('shared all-student hook is retained only for profile and diagnostic workflows', () => {
   const hook = read('frontend/src/components/panels/usePanelData.ts');
   assert.ok(hook.includes("const FULL_ROSTER_PANELS = new Set(['student_profile', 'diagnostic_test']);"));
