@@ -19,6 +19,7 @@ import { randomUUID } from 'crypto';
 import { dbStore, Certification, CertificationStatus, UserRole, Student } from '../db';
 import { getAuthUser, canAccessStudent } from '../auth';
 import { CURRICULUM_MAPPING } from '../config/curriculumMap';
+import { CORE_CONCEPT_IDS_BY_CLASS } from '../config/certificationRequirements';
 import { getCompetencyName } from '../config/ncfCompetencyLabels';
 import {
   runCertificationEligibility,
@@ -33,7 +34,6 @@ const QUEUE_VIEW_ROLES = [UserRole.SUPERADMIN, UserRole.ADMIN];
 const CERTIFICATE_VIEW_ROLES = [UserRole.TEACHER, UserRole.VOLUNTEER];
 const VALID_STATUSES: CertificationStatus[] = ['active', 'review_needed', 'revoked'];
 
-import { CORE_CONCEPT_IDS_BY_CLASS } from '../config/certificationRequirements';
 
 export function canViewStudentCertificate(role: UserRole): boolean {
   return CERTIFICATE_VIEW_ROLES.includes(role);
