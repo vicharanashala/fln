@@ -2,8 +2,8 @@
 
 ## 1. Bring the SVG library into the branch
 
-- [ ] 1.1 Commit the in-progress Template Builder changes on `feat/template-builder-v2` (and the `openspec/` setup as its own commit). Verify `git status` shows a clean tree apart from this change's planning files.
-- [ ] 1.2 Merge `origin/svg` into `feat/template-builder-v2`. Verify the merge adds only `svg-library/**` (`git diff --stat HEAD~1 -- . ':!svg-library'` is empty) and that `svg-library/` has 276 SVGs in 19 folders.
+- [x] 1.1 Commit the in-progress Template Builder changes on `feat/template-builder-v2` (and the `openspec/` setup as its own commit). Verify `git status` shows a clean tree apart from this change's planning files.
+- [x] 1.2 Merge `origin/svg` into `feat/template-builder-v2`. Verify the merge adds only `svg-library/**` (`git diff --stat HEAD~1 -- . ':!svg-library'` is empty) and that `svg-library/` has 276 SVGs in 17 folders.
 
 ## 2. Printable SVG parser (picture-printing)
 
@@ -26,7 +26,7 @@
   - takes labels from `<title>`
   - writes `svg-library/manifest.json`, failing with the file name on any bad drawing
 
-  Verify it generates 19 categories and 276 drawings, and fails on a temporary fixture with a `<script>`.
+  Verify it generates 17 categories and 276 drawings, and fails on a temporary fixture with a `<script>`.
 - [ ] 3.2 Rewrite `backend/src/svgAssetCatalog.ts`:
   - read `svg-library/manifest.json` (`SVG_LIBRARY_DIR` override)
   - support category ids, `category/drawing` ids and the `LEGACY_THEME_ALIASES` table from design D3

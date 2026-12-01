@@ -2,7 +2,7 @@
 
 ## Why
 
-We now have 276 approved black-and-white SVG drawings in 19 categories, kept on the `svg` branch under `svg-library/`. The worksheet templating system (the Template Builder's Pictures block and the question-template pipeline) still draws from an older set of 51 drawings in 11 themes under `frontend/public/assets/svg/questions/`. Worksheets can't use the new drawings until the two are connected. The older set is also smaller, in a different style, and doesn't follow the print style guide.
+We now have 276 approved black-and-white SVG drawings in 17 categories, kept on the `svg` branch under `svg-library/`. The worksheet templating system (the Template Builder's Pictures block and the question-template pipeline) still draws from an older set of 51 drawings in 11 themes under `frontend/public/assets/svg/questions/`. Worksheets can't use the new drawings until the two are connected. The older set is also smaller, in a different style, and doesn't follow the print style guide.
 
 ## What Changes
 

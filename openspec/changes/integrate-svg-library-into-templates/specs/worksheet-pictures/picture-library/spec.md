@@ -22,7 +22,7 @@ Each library folder SHALL be a category whose id is the folder name (e.g. `fruit
 
 #### Scenario: Category id
 - **WHEN** a client asks for the catalogue
-- **THEN** it lists each of the 19 library categories with its id, label and the drawings it holds
+- **THEN** it lists each of the 17 library categories with its id, label and the drawings it holds
 
 #### Scenario: Drawing id
 - **WHEN** a stored picture choice is `vegetables/carrot`
