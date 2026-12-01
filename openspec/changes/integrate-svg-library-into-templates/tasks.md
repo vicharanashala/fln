@@ -7,16 +7,16 @@
 
 ## 2. Printable SVG parser (picture-printing)
 
-- [ ] 2.1 In `backend/src/svgPdf.ts`:
+- [x] 2.1 In `backend/src/svgPdf.ts`:
   - map near-black paint to `ink` and white to `paper`
   - change `SvgShape.fill`/`stroke` to `'ink' | 'paper' | null`
   - refuse any other colour with `UnsupportedSvgError`
   - skip `<title>`/`<desc>` text
 
   Verify with new cases in `backend/tests/svg-pdf.test.ts` (`npm run test:svg-pdf`).
-- [ ] 2.2 Parse `transform` (`translate`, `rotate` with and without centre, `scale`, `matrix`) into a matrix composed down the group stack, stored per shape. Verify with tests for nested group and rotate-about-point cases.
-- [ ] 2.3 Collect `<defs>`/`<clipPath id>` shapes without drawing them, attach `clip-path="url(#id)"` to shapes and groups, and read `stroke-dasharray`. Verify with tests on a clipped-stripes fixture and a dashed-line fixture.
-- [ ] 2.4 Add a shared `drawParsedSvg(page, parsed, box)` in `svgPdf.ts`. It applies the matrix, clip, white or black paint, dashes and scaled stroke width inside a graphics-state push and pop. Switch `layoutTemplatePdf.ts` and `paperGenerator.ts` to use it. Verify that `npm run test:svg-pdf`, `npm run test:layout-templates` and `npm run test:concept-worksheet` pass.
+- [x] 2.2 Parse `transform` (`translate`, `rotate` with and without centre, `scale`, `matrix`) into a matrix composed down the group stack, stored per shape. Verify with tests for nested group and rotate-about-point cases.
+- [x] 2.3 Collect `<defs>`/`<clipPath id>` shapes without drawing them, attach `clip-path="url(#id)"` to shapes and groups, and read `stroke-dasharray`. Verify with tests on a clipped-stripes fixture and a dashed-line fixture.
+- [x] 2.4 Extend the existing shared `drawSimpleSvg(page, parsed, x, yTop, size)` in `svgPdf.ts` (both writers already call it, so no new helper was needed). It applies the matrix, clip, white or black paint, dashes and scaled stroke width inside a graphics-state push and pop. Switch `layoutTemplatePdf.ts` and `paperGenerator.ts` to use it. Verify that `npm run test:svg-pdf`, `npm run test:layout-templates` and `npm run test:concept-worksheet` pass.
 
 ## 3. Picture catalogue (picture-library)
 
