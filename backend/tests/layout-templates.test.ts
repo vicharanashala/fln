@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import {
   evaluate, fill, ExpressionError, resolveLayout, validateLayoutTemplate, nearbyDistractors, createRng,
+  resolveLayoutWithKey, countDistinctQuestions, drawValues,
 } from '../src/services/layoutTemplateEngine';
-import { stripPreviewMarkup } from '../src/services/layoutTemplateGeneration';
+import { dbStore } from '../src/db';
+import { generateQuestionsFromLayouts, levelPrintsFromLayouts, stripPreviewMarkup } from '../src/services/layoutTemplateGeneration';
 import { drawLayout, measureLayout } from '../src/layoutTemplatePdf';
 import type { LayoutTemplate } from '../src/types/layoutTemplate';
 
@@ -174,4 +176,86 @@ test('PDF: measured height equals drawn height, and every block type draws', asy
   assert.equal(Math.round(drawn * 100), Math.round(measured * 100));
   const bytes = await doc.save();
   assert.ok(bytes.length > 2000);
+});
+
+/** "a + 3 = ?" with a from 1 to `max`: exactly `max` different questions, wrong options generated. */
+function smallLayout(max: number, over: Partial<LayoutTemplate> = {}): LayoutTemplate {
+  return template({
+    id: `LT-small-${max}`,
+    conceptId: 'S3.1', levelNumber: 19,
+    variables: [{ name: 'a', kind: 'int', min: 1, max }, { name: 'b', kind: 'int', min: 3, max: 3 }],
+    constraints: [],
+    rows: [
+      { id: 'r1', blocks: [{ id: 't', type: 'text', span: 12, props: { text: '{{a}} + {{b}} = ?', size: 'md', bold: false, align: 'left' } }] },
+      { id: 'r2', blocks: [{ id: 'm', type: 'mcq', span: 12, props: { answer: '{{a + b}}', distractors: [], optionCount: 4, layout: 'inline' } }] },
+    ],
+    ...over,
+  });
+}
+
+async function withApproved<T>(layouts: LayoutTemplate[], fn: () => Promise<T>): Promise<T> {
+  const original = dbStore.getApprovedLayoutTemplatesByConcept;
+  dbStore.getApprovedLayoutTemplatesByConcept = async () => layouts;
+  try { return await fn(); } finally { dbStore.getApprovedLayoutTemplatesByConcept = original; }
+}
+const askFor = (levelNumber: number) => generateQuestionsFromLayouts('S3.1', { count: 5, levelNumber, subLevel: 0 });
+
+test('repeat key ignores generated wrong options but keeps authored ones', () => {
+  const keys = new Set<string>(), texts = new Set<string>();
+  for (let i = 0; i < 60; i++) {
+    const r = resolveLayoutWithKey(smallLayout(2), `s${i}`);
+    keys.add(r.questionKey);
+    texts.add(r.layout.plainText);
+  }
+  assert.equal(keys.size, 2);
+  assert.ok(texts.size > 2, 'the printed options do differ between draws');
+  const authored = smallLayout(1);
+  (authored.rows[1].blocks[0].props as any).distractors = ['{{c}}'];
+  authored.variables = [...authored.variables, { name: 'c', kind: 'int', min: 10, max: 13 }];
+  assert.equal(countDistinctQuestions(authored, 10), 4);
+});
+
+test('repeat key ignores the shuffle of arrange and match items', () => {
+  const t = template({
+    variables: [], constraints: [],
+    rows: [
+      { id: 'r1', blocks: [{ id: 'o', type: 'arrange', span: 12, props: { items: ['1', '2', '3', '4'], order: 'asc' } }] },
+      { id: 'r2', blocks: [{ id: 'm', type: 'match', span: 12, props: { pairs: [{ left: '1', right: 'x' }, { left: '2', right: 'y' }] } }] },
+    ],
+  });
+  assert.equal(countDistinctQuestions(t, 5), 1);
+});
+
+test('a paper never repeats a question, and falls back when the layout cannot fill it', async () => {
+  for (let i = 0; i < 10; i++) {
+    const qs = await withApproved([smallLayout(5)], () => askFor(19));
+    assert.equal(qs.length, 5);
+    assert.equal(new Set(qs.map(q => q.layout!.values.a)).size, 5);
+  }
+  assert.deepEqual(await withApproved([smallLayout(2)], () => askFor(19)), []);
+  // A small layout is still used when another layout supplies the rest, and the overlap is not repeated.
+  const mixed = await withApproved([smallLayout(2), smallLayout(5)], () => askFor(19));
+  assert.equal(new Set(mixed.map(q => q.layout!.values.a)).size, 5);
+});
+
+test('layouts are used for levels 19 to 46 only', async () => {
+  for (const [level, expected] of [[2, false], [18, false], [19, true], [46, true], [47, false], [109, false]] as const) {
+    assert.equal(levelPrintsFromLayouts(level), expected, `level ${level}`);
+    assert.equal((await withApproved([smallLayout(9)], () => askFor(level))).length, expected ? 5 : 0, `level ${level}`);
+  }
+});
+
+test('excluded values are never drawn, and excluding everything is explained', () => {
+  const v = { name: 'a', kind: 'int' as const, min: 1, max: 1000, exclude: Array.from({ length: 999 }, (_, i) => i + 1) };
+  assert.equal(drawValues({ variables: [v], constraints: [] }, createRng('x')).a, 1000);
+  const all = smallLayout(2, { variables: [{ name: 'a', kind: 'int', min: 1, max: 2, exclude: [1, 2, 7] }, { name: 'b', kind: 'int', min: 3, max: 3 }] });
+  assert.match(validateLayoutTemplate(all).join(' | '), /all values are excluded/);
+  assert.throws(() => resolveLayout(all, 's'), ExpressionError);
+});
+
+test('a block width of 0 is refused, not read as full width', () => {
+  const t = smallLayout(5);
+  t.rows[0].blocks[0].span = 0;
+  assert.match(validateLayoutTemplate(t).join(' | '), /width must be a whole number from 1 to 12/);
+  assert.equal(resolveLayout(t, 's').rows[0].blocks[0].span, 1);
 });

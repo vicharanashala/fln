@@ -4,16 +4,17 @@
  * renderer: a layout is the most specific thing a Superadmin can author for a
  * level, so when one exists and is approved it decides how the question looks.
  *
- * Returns [] when the concept has no approved layout (or the store cannot be
- * read), which is the caller's signal to fall through to the next source —
+ * Returns [] when the concept has no approved layout, the store cannot be read,
+ * the level is not one that prints from layouts, or the layouts cannot give
+ * `count` different questions. [] is the caller's signal to fall through to the next source —
  * a level nobody has built a layout for must still produce a paper.
  */
 
 import { randomUUID } from 'crypto';
 import { dbStore, type Question } from '../db';
-import { getLevelForConcept } from '../config/curriculumMap';
+import { getLevelForConcept, isBalvatikaStage } from '../config/curriculumMap';
 import type { LayoutTemplate, ResolvedLayout } from '../types/layoutTemplate';
-import { resolveLayout } from './layoutTemplateEngine';
+import { resolveLayoutWithKey } from './layoutTemplateEngine';
 
 /** Drop preview-only SVG markup so a stored question carries a file reference, not kilobytes of markup. */
 export function stripPreviewMarkup(layout: ResolvedLayout): ResolvedLayout {
@@ -25,10 +26,20 @@ export function stripPreviewMarkup(layout: ResolvedLayout): ResolvedLayout {
   };
 }
 
+/**
+ * Levels whose worksheets are printed from layouts. Other stages' level
+ * worksheets come from a different generator that does not know about layouts,
+ * so using one there would change some of a level's papers and not others.
+ */
+export function levelPrintsFromLayouts(levelNumber: number): boolean {
+  return isBalvatikaStage(levelNumber);
+}
+
 export async function generateQuestionsFromLayouts(
   conceptId: string,
   opts: { count: number; levelNumber: number; subLevel: number },
 ): Promise<Question[]> {
+  if (!levelPrintsFromLayouts(opts.levelNumber)) return [];
   let layouts: LayoutTemplate[] = [];
   try {
     layouts = await dbStore.getApprovedLayoutTemplatesByConcept(conceptId);
@@ -47,20 +58,21 @@ export async function generateQuestionsFromLayouts(
 
   const questions: Question[] = [];
   const seen = new Set<string>();
-  const maxAttempts = opts.count * 8;
+  const maxAttempts = opts.count * 40 * layouts.length;
   for (let attempt = 0, cursor = 0; questions.length < opts.count && attempt < maxAttempts; attempt++, cursor++) {
     const layout = layouts[cursor % layouts.length];
     let resolved: ResolvedLayout;
+    let questionKey: string;
     try {
-      resolved = resolveLayout(layout, randomUUID());
+      ({ layout: resolved, questionKey } = resolveLayoutWithKey(layout, randomUUID(), { loadSvg: false }));
     } catch (err: any) {
       // A layout that validated on save can still fail on a rare draw; skip that draw, not the paper.
       console.warn(`[layoutTemplates] ${layout.id} failed to resolve: ${err?.message || err}`);
       continue;
     }
     // A paper must not carry the same question twice (#760).
-    if (seen.has(resolved.plainText)) continue;
-    seen.add(resolved.plainText);
+    if (seen.has(questionKey)) continue;
+    seen.add(questionKey);
 
     questions.push({
       question_id: `${conceptId}_Q${questions.length + 1}`,
@@ -78,7 +90,8 @@ export async function generateQuestionsFromLayouts(
   }
 
   if (questions.length < opts.count) {
-    console.warn(`[layoutTemplates] ${conceptId} produced ${questions.length} distinct question(s), wanted ${opts.count}.`);
+    console.warn(`[layoutTemplates] ${conceptId} produced ${questions.length} distinct question(s), wanted ${opts.count}; using the next source.`);
+    return [];
   }
   return questions;
 }

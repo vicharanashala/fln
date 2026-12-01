@@ -37,6 +37,9 @@ export interface ResolvedLayout {
   values: Record<string, string | number>;
   plainText: string;
   answerType: string;
+  /** Different questions this layout can make, counted up to questionsNeeded. */
+  distinctQuestions?: number;
+  questionsNeeded?: number;
 }
 
 export interface Catalog {

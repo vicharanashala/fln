@@ -225,6 +225,9 @@ export function placeholderExpressions(text: string): string[] {
 
 const MAX_DRAWS = 200;
 
+const allExcludedMessage = (name: string) =>
+  `"${name}": all values are excluded. Widen the range or exclude fewer values.`;
+
 /** Draws every variable in order, retrying until all constraints hold. */
 export function drawValues(template: Pick<LayoutTemplate, 'variables' | 'constraints'>, rng: Rng): Scope {
   for (let attempt = 0; attempt < MAX_DRAWS; attempt++) {
@@ -234,6 +237,13 @@ export function drawValues(template: Pick<LayoutTemplate, 'variables' | 'constra
         const excluded = new Set(v.exclude ?? []);
         let n = rng.int(v.min, v.max);
         for (let k = 0; k < 50 && excluded.has(n); k++) n = rng.int(v.min, v.max);
+        if (excluded.has(n)) {
+          // Almost everything is excluded: choose from what is left instead of guessing.
+          const allowed: number[] = [];
+          for (let x = v.min; x <= v.max; x++) if (!excluded.has(x)) allowed.push(x);
+          if (allowed.length === 0) throw new ExpressionError(allExcludedMessage(v.name));
+          n = rng.pick(allowed);
+        }
         scope[v.name] = n;
       } else if (v.kind === 'calc') {
         scope[v.name] = evaluate(v.expr, scope);
@@ -277,9 +287,10 @@ export function nearbyDistractors(answer: string, count: number, rng: Rng): stri
 const SIZE_PX = { sm: 28, md: 44, lg: 64 } as const;
 export const PICTURE_SIZE_PT = SIZE_PX;
 
+/** A missing width means full width; any other width is kept within 1-12 (0 is not "missing"). */
 function clampSpan(n: unknown): number {
-  const s = Math.round(Number(n) || 12);
-  return Math.min(12, Math.max(1, s));
+  const s = n == null ? 12 : Math.round(Number(n));
+  return Number.isFinite(s) ? Math.min(12, Math.max(1, s)) : 12;
 }
 
 /**
@@ -287,6 +298,20 @@ function clampSpan(n: unknown): number {
  * message an author can act on when the template cannot be resolved.
  */
 export function resolveLayout(template: LayoutTemplate, seed: string): ResolvedLayout {
+  return resolveLayoutWithKey(template, seed).layout;
+}
+
+/**
+ * Also returns the question's repeat key: two draws with the same key ask the
+ * child the same question. It leaves out everything random that does not change
+ * what is asked: generated wrong options, option order, the shuffle of match and
+ * arrange items, and which drawing of a picture theme was used.
+ */
+export function resolveLayoutWithKey(
+  template: LayoutTemplate, seed: string, opts: { loadSvg?: boolean } = {},
+): { layout: ResolvedLayout; questionKey: string } {
+  const loadSvg = opts.loadSvg !== false;
+  const key: unknown[] = [];
   const rng = createRng(`${template.id}:${seed}`);
   const scope = drawValues(template, rng);
   const answers: string[] = [];
@@ -301,11 +326,13 @@ export function resolveLayout(template: LayoutTemplate, seed: string): ResolvedL
       case 'text': {
         const t = fill(p.text, scope);
         text.push(t);
+        key.push(['text', t]);
         return { type: 'text', span, text: t, size: p.size ?? 'md', bold: !!p.bold, align: p.align ?? 'left' };
       }
       case 'number': {
         const value = fill(p.value, scope);
         text.push(value);
+        key.push(['text', value]);
         return { type: 'number', span, value, boxed: p.boxed !== false, size: p.size ?? 'lg' };
       }
       case 'picture': {
@@ -313,8 +340,9 @@ export function resolveLayout(template: LayoutTemplate, seed: string): ResolvedL
         const count = Math.max(0, Math.min(30, Math.round(Number(fill(p.count, scope)) || 0)));
         // One picture per variable, not per block: "{{a}} apples + {{b}} apples" must show the same apple twice.
         const variant = themeId ? pickVariant(themeId, `${seed}:${p.svgVar}`) : undefined;
-        const svg = variant ? readVariantSvg(variant) : null;
+        const svg = variant && loadSvg ? readVariantSvg(variant) : null;
         text.push(`[${count} × ${themeId ?? 'picture'}]`);
+        key.push(['picture', themeId, count]);
         return { type: 'picture', span, svg, variant: variant ? { variantId: variant.variantId, file: variant.file } : null, themeId, count, size: p.size ?? 'md', perRow: Math.max(1, Math.min(10, Number(p.perRow) || 5)) };
       }
       case 'answerBox': {
@@ -322,6 +350,7 @@ export function resolveLayout(template: LayoutTemplate, seed: string): ResolvedL
         const label = fill(p.label ?? '', scope);
         if (label) text.push(label);
         text.push('____');
+        key.push(['answerBox', label]);
         return { type: 'answerBox', span, label, boxes: Math.max(1, Math.min(6, Number(p.boxes) || 1)) };
       }
       case 'mcq': {
@@ -333,6 +362,8 @@ export function resolveLayout(template: LayoutTemplate, seed: string): ResolvedL
         if (wrong.length < want) {
           wrong = [...wrong, ...nearbyDistractors(correct, want - wrong.length + 4, rng).filter(d => !wrong.includes(d))].slice(0, want);
         }
+        // Options the author wrote are part of the question; generated ones are not.
+        key.push(['mcq', correct, [...new Set<string>(authored)].slice(0, want).sort()]);
         const options = rng.shuffle([correct, ...wrong]);
         const letter = String.fromCharCode(65 + options.indexOf(correct));
         answers.push(letter);
@@ -345,6 +376,7 @@ export function resolveLayout(template: LayoutTemplate, seed: string): ResolvedL
         const truth = evaluate(String(p.truth || '0'), scope);
         answers.push((typeof truth === 'number' ? truth !== 0 : truth !== '') ? 'True' : 'False');
         text.push(`${statement} (True / False)`);
+        key.push(['trueFalse', statement]);
         return { type: 'trueFalse', span, statement };
       }
       case 'match': {
@@ -353,6 +385,7 @@ export function resolveLayout(template: LayoutTemplate, seed: string): ResolvedL
         const right = order.map((i: number) => pairs[i].right);
         // Key: for left item i, the letter of its partner on the right.
         answers.push(pairs.map((_: unknown, i: number) => `${i + 1}-${String.fromCharCode(65 + order.indexOf(i))}`).join(', '));
+        key.push(['match', pairs.map((pr: any) => JSON.stringify([pr.left, pr.right])).sort()]);
         text.push(pairs.map((pr: any) => pr.left).join(' | '));
         return { type: 'match', span, left: pairs.map((pr: any) => pr.left), right };
       }
@@ -362,6 +395,7 @@ export function resolveLayout(template: LayoutTemplate, seed: string): ResolvedL
         const filled = (p.answers ?? []).map((a: string) => fill(a, scope));
         answers.push(filled.slice(0, blanks).join(', '));
         text.push(parts.join('____'));
+        key.push(['fillBlank', parts]);
         return { type: 'fillBlank', span, parts };
       }
       case 'arrange': {
@@ -374,6 +408,7 @@ export function resolveLayout(template: LayoutTemplate, seed: string): ResolvedL
         answers.push(sorted.join(', '));
         const shown = rng.shuffle(items);
         text.push(shown.join(', '));
+        key.push(['arrange', p.order === 'desc' ? 'desc' : 'asc', [...items].sort()]);
         return { type: 'arrange', span, items: shown, order: p.order === 'desc' ? 'desc' : 'asc' };
       }
       case 'spacer':
@@ -390,7 +425,7 @@ export function resolveLayout(template: LayoutTemplate, seed: string): ResolvedL
   for (const [k, v] of Object.entries(scope)) values[k] = v;
 
   const numeric = answers.length === 1 && Number.isFinite(Number(answers[0])) && mcqCount === 0;
-  return {
+  const layout: ResolvedLayout = {
     templateId: template.id,
     seed,
     rows,
@@ -400,6 +435,24 @@ export function resolveLayout(template: LayoutTemplate, seed: string): ResolvedL
     choices: mcqCount === 1 ? choices : undefined,
     answerType: mcqCount === 1 && answers.length === 1 ? 'choice' : numeric ? 'number' : 'text',
   };
+  return { layout, questionKey: JSON.stringify(key) };
+}
+
+/**
+ * How many different questions the layout gave in a fixed set of sample draws,
+ * stopping at `limit`. Below the limit this is what the author should expect
+ * from it on a paper.
+ */
+export function countDistinctQuestions(template: LayoutTemplate, limit: number): number {
+  const keys = new Set<string>();
+  for (let i = 0; i < limit * 40 && keys.size < limit; i++) {
+    try {
+      keys.add(resolveLayoutWithKey(template, `distinct-${i}`, { loadSvg: false }).questionKey);
+    } catch {
+      // A rare draw that cannot be resolved adds no question.
+    }
+  }
+  return keys.size;
 }
 
 // ---------------------------------------------------------------- validation
@@ -434,6 +487,13 @@ export function validateLayoutTemplate(t: Partial<LayoutTemplate>): string[] {
       if (!Number.isInteger(v.min) || !Number.isInteger(v.max)) errors.push(`"${v.name}": min and max must be whole numbers.`);
       else if (v.min > v.max) errors.push(`"${v.name}": min is bigger than max.`);
       else if (v.max - v.min > 100000) errors.push(`"${v.name}": range is too wide.`);
+      else if (v.exclude != null) {
+        if (!Array.isArray(v.exclude) || !v.exclude.every(x => Number.isInteger(x))) errors.push(`"${v.name}": excluded values must be whole numbers.`);
+        else {
+          const { min, max } = v;
+          if (new Set(v.exclude.filter(x => x >= min && x <= max)).size === max - min + 1) errors.push(allExcludedMessage(v.name));
+        }
+      }
     }
     if (v.kind === 'calc' && !String(v.expr ?? '').trim()) errors.push(`"${v.name}": write a formula, e.g. a + b.`);
     if (v.kind === 'pick' && (!Array.isArray(v.values) || v.values.filter(x => String(x).trim()).length === 0)) errors.push(`"${v.name}": add at least one value to pick from.`);
@@ -454,6 +514,7 @@ export function validateLayoutTemplate(t: Partial<LayoutTemplate>): string[] {
     const total = blocks.reduce((s, b) => s + clampSpan(b?.span), 0);
     if (total > 12) errors.push(`Row ${ri + 1} is wider than the page (widths add up to ${total}/12).`);
     for (const b of blocks) {
+      if (b?.span != null && !(Number.isInteger(b.span) && b.span >= 1 && b.span <= 12)) errors.push(`Row ${ri + 1}: a block's width must be a whole number from 1 to 12.`);
       if (!(LAYOUT_BLOCK_TYPES as readonly string[]).includes(b?.type)) errors.push(`Row ${ri + 1} has an unknown block "${b?.type}".`);
       if (ANSWER_BLOCK_TYPES.includes(b?.type)) answerBlocks++;
       if (b?.type === 'picture') {

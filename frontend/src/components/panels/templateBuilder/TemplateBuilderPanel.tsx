@@ -77,6 +77,7 @@ export const TemplateBuilderPanel: React.FC = () => {
     setDraft(d => (d ? { ...d, ...patch } : d));
     setDirty(true);
     setNotice(null);
+    setSaveErrors([]);
   };
 
   // Live preview: ask the server to resolve the draft shortly after each edit.
@@ -251,6 +252,7 @@ export const TemplateBuilderPanel: React.FC = () => {
             <option value="">Choose a level…</option>
             {catalog?.levels.map(l => <option key={l.conceptId} value={l.conceptId}>L{l.levelNumber} · {l.levelName} ({l.conceptId})</option>)}
           </select>
+          <span className="w-64 text-[10px] font-normal text-slate-500 dark:text-slate-400">Only Balvatika levels (19–46) are listed: other levels are not printed from layouts yet.</span>
         </label>
         <label className="flex flex-col gap-0.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">Question family
           <select className={input} value={draft.questionFamily} onChange={e => edit({ questionFamily: e.target.value })}>
@@ -314,6 +316,11 @@ export const TemplateBuilderPanel: React.FC = () => {
               <ul role="alert" className="mb-2 list-disc rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950 p-2 pl-6 text-xs text-amber-800 dark:text-amber-200">
                 {previewErrors.map((e, i) => <li key={i}>{e}</li>)}
               </ul>
+            )}
+            {preview?.distinctQuestions != null && preview.questionsNeeded != null && preview.distinctQuestions < preview.questionsNeeded && (
+              <p role="status" className="mb-2 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950 p-2 text-xs text-amber-800 dark:text-amber-200">
+                This layout can make only {preview.distinctQuestions} different question{preview.distinctQuestions === 1 ? '' : 's'}; a paper needs {preview.questionsNeeded}. Widen the numbers or add another approved layout for this level, or worksheets will use the usual questions instead.
+              </p>
             )}
             {preview ? <LayoutPreview layout={preview} /> : previewErrors.length === 0 && <p className="text-xs text-slate-500 dark:text-slate-400">Add blocks to the sheet to see a preview.</p>}
           </div>

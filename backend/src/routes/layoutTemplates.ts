@@ -9,7 +9,9 @@ import {
   LAYOUT_ANSWER_FORMATS, LAYOUT_BLOCK_TYPES, LAYOUT_STATUSES,
   type LayoutTemplate,
 } from '../types/layoutTemplate';
-import { ExpressionError, resolveLayout, validateLayoutTemplate } from '../services/layoutTemplateEngine';
+import { levelPrintsFromLayouts } from '../services/layoutTemplateGeneration';
+import { questionsPerLevel } from '../levelGenerator';
+import { ExpressionError, countDistinctQuestions, resolveLayout, validateLayoutTemplate } from '../services/layoutTemplateEngine';
 
 const SUBJECT = 'question layout templates';
 /** A template is a few KB; anything far beyond this is a mistake or abuse. */
@@ -33,6 +35,14 @@ function tooLarge(body: unknown): boolean {
   try { return JSON.stringify(body ?? {}).length > MAX_TEMPLATE_BYTES; } catch { return true; }
 }
 
+/** Why a template cannot be saved for this level, or null when it can. */
+function levelProblem(conceptId: string | undefined): string | null {
+  const level = getLevelForConcept(conceptId ?? '');
+  if (!level) return 'Choose a level that exists in the curriculum.';
+  if (!levelPrintsFromLayouts(level.levelNumber)) return `Level ${level.levelNumber} is not printed from layouts yet.`;
+  return null;
+}
+
 /** Fills the level alias fields from the concept, so they can never disagree. */
 function withLevel(t: Partial<LayoutTemplate>): Partial<LayoutTemplate> {
   const level = t.conceptId ? getLevelForConcept(t.conceptId) : undefined;
@@ -44,6 +54,7 @@ export function registerLayoutTemplateRoutes(app: express.Express) {
   app.get('/api/layout-templates/catalog', (req, res) => {
     if (!requireSuperadmin(req, res, SUBJECT)) return;
     const levels = Object.values(CURRICULUM_MAPPING)
+      .filter(l => levelPrintsFromLayouts(l.levelNumber))
       .sort((a, b) => a.levelNumber - b.levelNumber)
       .map(l => ({ levelNumber: l.levelNumber, levelName: l.levelTitle, conceptId: l.conceptId, stage: l.stage, strand: l.strand }));
     res.json({
@@ -83,7 +94,10 @@ export function registerLayoutTemplateRoutes(app: express.Express) {
     const errors = validateLayoutTemplate({ ...draft, name: draft.name || 'Untitled', status: 'draft' });
     if (errors.length) return res.status(422).json({ errors });
     try {
-      res.json(resolveLayout(draft, seed));
+      const questionsNeeded = questionsPerLevel(draft.levelNumber);
+      // Observed layouts are never printed on a child's paper, so repeats there do not matter.
+      const distinctQuestions = draft.answerFormat === 'observed' ? questionsNeeded : countDistinctQuestions(draft, questionsNeeded);
+      res.json({ ...resolveLayout(draft, seed), distinctQuestions, questionsNeeded });
     } catch (err: any) {
       res.status(422).json({ errors: [err instanceof ExpressionError ? err.message : String(err?.message ?? err)] });
     }
@@ -104,7 +118,8 @@ export function registerLayoutTemplateRoutes(app: express.Express) {
       updatedByEmail: user.email,
       deletedAt: null,
     } as LayoutTemplate;
-    if (!getLevelForConcept(template.conceptId ?? '')) return res.status(400).json({ errors: ['Choose a level that exists in the curriculum.'] });
+    const problem = levelProblem(template.conceptId);
+    if (problem) return res.status(400).json({ errors: [problem] });
     const errors = validateLayoutTemplate(template);
     if (errors.length) return res.status(400).json({ errors });
     await dbStore.addLayoutTemplate(template);
@@ -119,7 +134,8 @@ export function registerLayoutTemplateRoutes(app: express.Express) {
     if (!current || current.deletedAt) return res.status(404).json({ error: 'Layout template not found.' });
     // Validate the merged document, so a partial PATCH cannot leave it half-valid.
     const merged = { ...current, ...withLevel({ ...current, ...authoredFields(req.body) }) } as LayoutTemplate;
-    if (!getLevelForConcept(merged.conceptId)) return res.status(400).json({ errors: ['Choose a level that exists in the curriculum.'] });
+    const problem = levelProblem(merged.conceptId);
+    if (problem) return res.status(400).json({ errors: [problem] });
     const errors = validateLayoutTemplate(merged);
     if (errors.length) return res.status(400).json({ errors });
     const updated = await dbStore.updateLayoutTemplate(current.id, {
