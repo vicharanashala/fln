@@ -51,3 +51,22 @@ See [STYLE_GUIDE.md](STYLE_GUIDE.md) for the rules every illustration follows.
 2. Each draft is rendered and reviewed by a person.
 3. Only approved SVGs are moved into `svg-library/<category>/` and committed.
 
+4. Run `npm run build:svg-catalog` from the repo root. It checks every drawing and rewrites
+   `svg-library/manifest.json`. Commit the new SVG and the updated manifest together.
+
+## How worksheets use the library
+
+The worksheet templates (the Template Builder's Picture variables and question templates) read
+`manifest.json`, never the folders directly. So a drawing exists for worksheets only once it is in the
+manifest.
+
+- **Ids:** a category is its folder name (`fruits`) and a drawing is `<category>/<file name>`
+  (`fruits/apple`). Templates store these ids. Renaming a file or folder breaks templates that use
+  it, so don't rename approved drawings.
+- **Printing:** every drawing must print in one ink. Only black or near-black (like `#1A1A1A`) and
+  white are allowed. Supported elements are `path`, `circle`, `ellipse`, `rect`, `g`, `defs`,
+  `clipPath` (one outline each), `title` and `desc`. Transforms, `clip-path` and `stroke-dasharray`
+  are supported.
+- **Checks:** `build:svg-catalog` refuses to write the manifest if any drawing breaks these rules,
+  and names the file. CI runs `npm run build:svg-catalog -- --check` and fails when the manifest is
+  out of date.

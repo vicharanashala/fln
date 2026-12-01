@@ -62,6 +62,8 @@
     "test:student-history": "tsx --test tests/student-history.test.ts",
     "test:worksheet-content": "tsx --test tests/worksheet-content.test.ts",
     "test:svg-pdf": "tsx --test tests/svg-pdf.test.ts",
+    "test:svg-asset-catalog": "tsx --test tests/svg-asset-catalog.test.ts",
+    "test:svg-library-route": "tsx --test tests/svg-library-route.test.ts",
     "test:concept-worksheet": "tsx --test tests/concept-worksheet.test.ts",
     "test:template-renderer": "tsx src/services/questionTemplateRenderer.test.ts",
     "test:layout-templates": "tsx --test tests/layout-templates.test.ts",

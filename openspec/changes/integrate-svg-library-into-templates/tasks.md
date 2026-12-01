@@ -20,14 +20,14 @@
 
 ## 3. Picture catalogue (picture-library)
 
-- [ ] 3.1 Add `scripts/build-svg-catalog.ts` and the npm script `build:svg-catalog`. The script:
+- [x] 3.1 Add `scripts/build-svg-catalog.ts` and the npm script `build:svg-catalog`. The script:
   - walks `svg-library/`
   - validates each file with `validateSvgMarkup` and `parseSimpleSvg`
   - takes labels from `<title>`
   - writes `svg-library/manifest.json`, failing with the file name on any bad drawing
 
   Verify it generates 17 categories and 276 drawings, and fails on a temporary fixture with a `<script>`.
-- [ ] 3.2 Rewrite `backend/src/svgAssetCatalog.ts`:
+- [x] 3.2 Rewrite `backend/src/svgAssetCatalog.ts`:
   - read `svg-library/manifest.json` (`SVG_LIBRARY_DIR` override)
   - support category ids, `category/drawing` ids and the `LEGACY_THEME_ALIASES` table from design D3
   - add `expandPictureChoice`
@@ -39,10 +39,10 @@
   - every alias expands to existing drawings
   - the pick is deterministic per seed and varies across seeds
   - `..` and unknown ids are refused
-- [ ] 3.3 Add the library-wide print check to `svg-asset-catalog.test.ts`: every catalogued drawing parses and draws into a pdf-lib page with no fallback. Verify it passes for all 276.
-- [ ] 3.4 Add `backend/src/routes/svgLibrary.ts` (`GET /api/svg-library/:category/:drawing.svg`, lookup by manifest id, `image/svg+xml`, cache headers, 404 otherwise) and register it in `backend/src/index.ts`. Verify with a route test for 200, unknown id, and `..` traversal, and with curl against the dev server for `school/slate`.
-- [ ] 3.5 Delete `frontend/public/assets/svg/questions/`, and remove or adjust code and docs that point at it (for example the `svgAssetCatalog.ts` header and `extractQuestionBankSvgs.ts` comments). Verify `grep -r "assets/svg/questions"` over `backend/src`, `frontend/src`, `scripts` and `docs` returns nothing live.
-- [ ] 3.6 Add a CI check that `build:svg-catalog` output matches the committed manifest (wire it into `scripts/ci/pr-checks.sh`). Document the "add a drawing" steps in `svg-library/README.md`. Verify the check fails when one SVG is added without regenerating.
+- [x] 3.3 Add the library-wide print check to `svg-asset-catalog.test.ts`: every catalogued drawing parses and draws into a pdf-lib page with no fallback. Verify it passes for all 276.
+- [x] 3.4 Add `backend/src/routes/svgLibrary.ts` (`GET /api/svg-library/:category/:drawing.svg`, lookup by manifest id, `image/svg+xml`, cache headers, 404 otherwise) and register it in `backend/src/index.ts`. Verify with a route test for 200, unknown id, and `..` traversal, and with curl against the dev server for `school/slate`.
+- [x] 3.5 Delete `frontend/public/assets/svg/questions/`, and remove or adjust code and docs that point at it (for example the `svgAssetCatalog.ts` header and `extractQuestionBankSvgs.ts` comments). Verify `grep -r "assets/svg/questions"` over `backend/src`, `frontend/src`, `scripts` and `docs` returns nothing live.
+- [x] 3.6 Add a CI check that `build:svg-catalog` output matches the committed manifest (wire it into `scripts/ci/pr-checks.sh`). Document the "add a drawing" steps in `svg-library/README.md`. Verify the check fails when one SVG is added without regenerating.
 
 ## 4. Template engine and authoring API (template-picture-selection)
 

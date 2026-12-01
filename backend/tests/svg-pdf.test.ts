@@ -9,18 +9,6 @@ import { listThemes, readVariantSvg } from '../src/svgAssetCatalog';
 const wrap = (inner: string, attrs = 'viewBox="0 0 64 64"') =>
   `<svg xmlns="http://www.w3.org/2000/svg" ${attrs}>${inner}</svg>`;
 
-test('every artwork file in the manifest can be read and has something to draw', () => {
-  const variants = listThemes().flatMap(t => t.variants);
-  assert.ok(variants.length >= 40, 'the manifest lists the artwork library');
-  for (const v of variants) {
-    const markup = readVariantSvg(v);
-    assert.ok(markup, `${v.file} is readable`);
-    const parsed = parseSimpleSvg(markup!);
-    assert.ok(parsed.shapes.length > 0, `${v.file} has shapes`);
-    assert.deepEqual(parsed.viewBox, { minX: 0, minY: 0, width: 64, height: 64 });
-  }
-});
-
 test('inherited style from a group, and the shapes it turns into', () => {
   const p = parseSimpleSvg(wrap(
     '<g fill="none" stroke="#111" stroke-width="2.5"><circle cx="10" cy="10" r="5"/><rect x="1" y="2" width="8" height="6" rx="2"/>'
@@ -87,10 +75,10 @@ test('drawing puts vector content on the page', async () => {
 });
 
 test('readVariantSvg refuses names that could leave the artwork folder', () => {
-  for (const file of ['../manifest.json', '../../package.json', 'sub/dir.svg', '/etc/passwd', 'a..svg.txt', 'x.png']) {
+  for (const file of ['../manifest.json', '../../package.json', 'sub/dir.svg', '/etc/passwd', 'a..svg.txt', 'x.png', 'fruits/../../package.json']) {
     assert.equal(readVariantSvg({ variantId: 'x', file }), null, file);
   }
-  assert.equal(readVariantSvg({ variantId: 'x', file: 'does-not-exist.svg' }), null);
+  assert.equal(readVariantSvg({ variantId: 'x', file: 'fruits/does-not-exist.svg' }), null);
 });
 
 const close = (a: Matrix, b: Matrix) => a.every((v, i) => Math.abs(v - b[i]) < 1e-9);

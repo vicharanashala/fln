@@ -8,3 +8,4 @@ GET  /api/districts/by-state/:stateId                 # static geography list fo
 GET  /api/blocks/by-district/:districtId              # static geography list for the registration form
 POST /api/students/:id/aadhaar/mfa/enroll             # retired route, always answers 410 Gone
 GET  /api/students/:id/aadhaar/mfa/me                 # retired route, always answers 410 Gone
+GET  /api/svg-library/:category/:file                 # approved worksheet drawings for authoring thumbnails (<img> cannot send the login header); printed art, nothing private; only manifest ids are served
