@@ -166,7 +166,7 @@ export function registerStudentRoutes(app: express.Express) {
     const classGroup = typeof req.query.classGroup === 'string' ? req.query.classGroup.trim() : '';
     const section = typeof req.query.section === 'string' ? req.query.section.trim() : '';
 
-    const opts: { limit?: number; offset?: number; schoolId?: string | string[]; sort?: 'latest' | 'level'; q?: string; classGroup?: string; section?: string } = {
+    const opts: { limit?: number; offset?: number; schoolId?: string | string[]; sort?: 'latest' | 'level'; q?: string; classGroup?: string; section?: string; excludeGuardianPII?: boolean; excludeAssignedDiagnosticQuestions?: boolean } = {
       offset: requestedOffset,
     };
     if (limit > 0) opts.limit = limit;
@@ -174,6 +174,14 @@ export function registerStudentRoutes(app: express.Express) {
     if (sort === 'latest' || sort === 'level') opts.sort = sort;
     if (classGroup) opts.classGroup = classGroup;
     if (section) opts.section = section;
+    const canSeeGuardianPII =
+      user.role === UserRole.SUPERADMIN || user.role === UserRole.SCHOOL || user.role === UserRole.TEACHER;
+    if (!canSeeGuardianPII) opts.excludeGuardianPII = true;
+    // Student profile and diagnostic batch screens use level history and
+    // profile fields, but neither reads the embedded assigned question array.
+    // Keep it out of large full-roster reads; per-student paper endpoints
+    // continue to load the assigned questions when they are actually needed.
+    if (wantAll) opts.excludeAssignedDiagnosticQuestions = true;
     // Push the search into getStudents so it runs BEFORE the limit/offset
     // slice. A previous version of this handler applied the search AFTER
     // the page had been returned, which meant a match at position 500 of
@@ -191,8 +199,6 @@ export function registerStudentRoutes(app: express.Express) {
 
     // Mask Aadhar for non-Superadmins (§13.2 R-6); strip vault references
     // for everyone (Phase 2 hardening).
-    const canSeeGuardianPII =
-      user.role === UserRole.SUPERADMIN || user.role === UserRole.SCHOOL || user.role === UserRole.TEACHER;
     const masked = filtered.map(s => {
       const pub = toPublicStudent(s);
       if (user.role !== UserRole.SUPERADMIN) {
