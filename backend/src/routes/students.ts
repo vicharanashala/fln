@@ -153,11 +153,10 @@ export function registerStudentRoutes(app: express.Express) {
     const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const search = rawQ.toLowerCase();
 
-    // server-side sort: `?sort=latest` (default) returns the most
-    // recently registered students first. For the file-fallback store
-    // this is the natural array order (students are pushed on insert)
-    // reversed; for Mongo the `_id` ObjectId is time-prefixed, so a
-    // descending sort matches the same intent.
+    // Paged requests default to newest-first. Full-roster requests avoid
+    // sorting the entire role-scoped result unless the caller explicitly
+    // requests a sort. For Mongo, the `_id` ObjectId is time-prefixed, so a
+    // descending sort preserves the same ordering when it is requested.
     // A paged roster defaults to newest-first. A full-roster request
     // leaves Mongo's index traversal order intact unless the caller explicitly
     // requests a sort; sorting a large multi-school $in result can force a
