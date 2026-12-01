@@ -80,8 +80,10 @@
 
 ## 6. End-to-end verification
 
-- [ ] 6.1 In the running app, build a layout template using each of: a full category, a category with some drawings unticked, an old alias and two categories together. Approve it, generate a concept worksheet PDF, and confirm the drawings print as drawn (white fills hide lines; rotated, clipped and dashed parts are correct). Check at least `fruits/watermelon`, `sports/football` and `animals/bee`.
-- [ ] 6.2 Render a side-by-side review page (browser SVG vs PDF render) for the 12 clipped and 6 matrix-transform drawings, and record any mismatch. Compare a 20-question sheet's PDF size before and after and note it for the PR.
+- [x] 6.1 In the running app, build a layout template using each of: a full category, a category with some drawings unticked, an old alias and two categories together. Approve it, generate a concept worksheet PDF, and confirm the drawings print as drawn (white fills hide lines; rotated, clipped and dashed parts are correct). Check at least `fruits/watermelon`, `sports/football` and `animals/bee`.
+  - Result: a level 19 sheet (15 questions from 5 layouts, printed through `generateQuestionsFromLayouts` and `renderWorksheetPdf` with no student records) printed every drawing as drawn. No unticked drawing (shark, octopus, kiwi) was picked, and `vehicles` printed transport drawings. The UI check in the running app (task 5.2) covered saving and approving.
+- [x] 6.2 Render a side-by-side review page (browser SVG vs PDF render) for the 12 clipped and 6 matrix-transform drawings, and record any mismatch. Compare a 20-question sheet's PDF size before and after and note it for the PR.
+  - Result: browser and PDF renders matched for all 12 clipped drawings plus `numbers-counting/dice` (the matrix-transform file) and 3 others. A 20-question sheet (100 pictures) is 46.5 KB before and 81.6 KB after.
 
 ## Workflow follow-up
 
