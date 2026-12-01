@@ -158,6 +158,20 @@ test('full roster requests skip the global newest-first sort by default', () => 
   assert.match(roster, /requestedSort \|\| \(wantAll \? '' : 'latest'\)/);
 });
 
+test('full-roster queries project out embedded question arrays and restricted PII', () => {
+  const route = read('backend/src/routes/students.ts');
+  const db = read('backend/src/db.ts');
+  const profile = read('frontend/src/components/panels/StudentProfilePanel.tsx');
+  const diagnostic = read('frontend/src/components/panels/DiagnosticTestPanel.tsx');
+  assert.match(route, /if \(wantAll\) opts\.excludeAssignedDiagnosticQuestions = true/);
+  assert.match(route, /if \(!canSeeGuardianPII\) opts\.excludeGuardianPII = true/);
+  assert.match(db, /projection\.assignedDiagnosticQuestions = 0/);
+  assert.match(db, /projection\.guardianContact = 0/);
+  assert.match(db, /projection\.address = 0/);
+  assert.doesNotMatch(profile, /assignedDiagnosticQuestions/);
+  assert.doesNotMatch(diagnostic, /assignedDiagnosticQuestions/);
+});
+
 test('student roster indexes are attempted independently', () => {
   const db = read('backend/src/db.ts');
   assert.match(db, /const ensureStudentIndex = async/);
