@@ -10,9 +10,9 @@ import {
 } from './certificateView';
 
 const concepts: CertificateConcept[] = [
-  { id: 'S3.1', title: 'Numerals to 10', competency: 'C-8.5', core: true },
-  { id: 'S3.2', title: 'Counts to 10', competency: 'C-8.3', core: true },
-  { id: 'S3.8', title: 'Number games', competency: 'C-8.5', core: false },
+  { id: 'S3.1', title: 'Numerals to 10', competency: 'Numeral representation', core: true },
+  { id: 'S3.2', title: 'Counts to 10', competency: 'Numbers and operations on numbers', core: true },
+  { id: 'S3.8', title: 'Number games', competency: 'Numeral representation', core: false },
 ];
 
 const completeRecord: CertificateRecord = {
@@ -49,7 +49,7 @@ describe('buildCertificateView', () => {
 
   it('groups concepts by competency and reports the lowest level in each group', () => {
     const view = buildCertificateView(completeRecord, concepts);
-    const numberCompetency = view.groups.find(group => group.competency === 'C-8.5');
+    const numberCompetency = view.groups.find(group => group.competency === 'Numeral representation');
 
     expect(numberCompetency?.level).toBe('Beginner');
     expect(numberCompetency?.concepts.map(row => row.id)).toEqual(['S3.1', 'S3.8']);
@@ -57,7 +57,7 @@ describe('buildCertificateView', () => {
 
   it('places core concepts before non-core concepts within a competency', () => {
     const view = buildCertificateView(completeRecord, concepts);
-    const numberCompetency = view.groups.find(group => group.competency === 'C-8.5');
+    const numberCompetency = view.groups.find(group => group.competency === 'Numeral representation');
 
     expect(numberCompetency?.concepts.map(row => row.core)).toEqual([true, false]);
   });
@@ -87,16 +87,17 @@ describe('buildCertificateView', () => {
     expect(view.groups[0].concepts[0].title).toBe('S9.9');
   });
 
-  it('handles legacy records without per-concept levels without throwing', () => {
+  it('does not allow printing when an eligible legacy record has no conceptLevels', () => {
     const legacyRecord: CertificateRecord = {
       id: 'legacy-record',
-      decisionSnapshot: { outcome: 'complete' },
+      decisionSnapshot: { outcome: 'eligible' },
     };
 
     const view = buildCertificateView(legacyRecord, concepts);
 
-    expect(view.canPrint).toBe(true);
-    expect(view.groups.flatMap(group => group.concepts).every(row => row.level === 'Not available')).toBe(true);
+    expect(view.canPrint).toBe(false);
+    expect(view.hasConceptLevels).toBe(false);
+    expect(view.groups).toEqual([]);
     expect(view.certificateId).toBe('legacy-record');
     expect(view.issuedAt).toBe('Not available');
   });
@@ -110,16 +111,17 @@ describe('buildCertificateView', () => {
     }
   });
 
-  it('treats the certification engine eligible outcome as a complete skill certificate', () => {
-    const legacyEligibilityRecord: CertificateRecord = {
+  it('does not allow printing for an old eligible outcome, even when it has some levels', () => {
+    const oldEngineRecord: CertificateRecord = {
       ...completeRecord,
       decisionSnapshot: {
         ...completeRecord.decisionSnapshot,
         outcome: 'eligible',
+        conceptLevels: { 'S3.1': 'Proficient' },
       },
     };
 
-    expect(buildCertificateView(legacyEligibilityRecord, concepts).canPrint).toBe(true);
+    expect(buildCertificateView(oldEngineRecord, concepts).canPrint).toBe(false);
   });
 
   it('supports the current engine insufficient_evidence outcome and unassessedTopics field', () => {
@@ -169,7 +171,7 @@ describe('buildCertificateView', () => {
     const view = buildCertificateView(recordWithMissingCoreLevel, concepts);
     const coreRow = view.groups.flatMap(group => group.concepts).find(row => row.id === 'S3.1');
 
-    expect(view.canPrint).toBe(true);
+    expect(view.canPrint).toBe(false);
     expect(coreRow?.level).toBe('Not available');
     expect(coreRow?.core).toBe(true);
   });
@@ -210,6 +212,16 @@ describe('buildCertificateView', () => {
     }, longConceptList);
 
     expect(view.groups.reduce((count, group) => count + group.concepts.length, 0)).toBe(48);
+  });
+
+  it('places the Other competency group last', () => {
+    const view = buildCertificateView(completeRecord, [
+      { id: 'S9.9', title: 'Unmapped concept', competency: null, core: false },
+      { id: 'S3.1', title: 'Numerals to 10', competency: 'Numeral representation', core: true },
+      { id: 'S3.2', title: 'Counts to 10', competency: 'Numbers and operations on numbers', core: true },
+    ]);
+
+    expect(view.groups.at(-1)?.competency).toBe('Other');
   });
 
   it('provides skill-certificate and level labels in English and Hindi', () => {
