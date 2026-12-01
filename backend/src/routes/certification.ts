@@ -19,7 +19,6 @@ import { randomUUID } from 'crypto';
 import { dbStore, Certification, CertificationStatus, UserRole, Student } from '../db';
 import { getAuthUser, canAccessStudent } from '../auth';
 import { CURRICULUM_MAPPING } from '../config/curriculumMap';
-import { getCompetencyForConcept } from '../config/ncfCompetencies';
 import { getCompetencyName } from '../config/ncfCompetencyLabels';
 import {
   runCertificationEligibility,
