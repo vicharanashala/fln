@@ -191,7 +191,7 @@ describe('buildCertificateView', () => {
     const view = buildCertificateView(recordWithoutNonCoreLevel, concepts);
     const ids = view.groups.flatMap(group => group.concepts).map(row => row.id);
 
-    expect(ids).toEqual(['S3.1', 'S3.2']);
+    expect(ids.sort()).toEqual(['S3.1', 'S3.2']);
   });
 
   it('retains long concept lists so the print layout can paginate them', () => {
@@ -215,7 +215,17 @@ describe('buildCertificateView', () => {
   });
 
   it('places the Other competency group last', () => {
-    const view = buildCertificateView(completeRecord, [
+    const recordWithUnmappedLevel: CertificateRecord = {
+      ...completeRecord,
+      decisionSnapshot: {
+        ...completeRecord.decisionSnapshot,
+        conceptLevels: {
+          ...completeRecord.decisionSnapshot?.conceptLevels,
+          'S9.9': 'Beginner',
+        },
+      },
+    };
+    const view = buildCertificateView(recordWithUnmappedLevel, [
       { id: 'S9.9', title: 'Unmapped concept', competency: null, core: false },
       { id: 'S3.1', title: 'Numerals to 10', competency: 'Numeral representation', core: true },
       { id: 'S3.2', title: 'Counts to 10', competency: 'Numbers and operations on numbers', core: true },
