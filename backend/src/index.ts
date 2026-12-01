@@ -245,8 +245,8 @@ async function startServer() {
 
   const app = express();
   app.set('trust proxy', 1);
-  // Compress large JSON responses such as the role-scoped student roster.
-  app.use(compression());
+  // Favor throughput for large concurrent JSON rosters; GZIP remains enabled.
+  app.use(compression({ level: 1 }));
   app.use(express.json({ limit: '100mb' }));
   app.use(express.urlencoded({ limit: '100mb', extended: true }));
 
