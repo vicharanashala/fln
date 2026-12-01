@@ -26,7 +26,7 @@ test('certificate concept metadata uses the Balvatika core concept list and NCF 
   const coreIds = concepts.filter((concept) => concept.core).map((concept) => concept.id).sort();
 
   assert.deepEqual(coreIds, ['S3.1', 'S3.2', 'S3.3', 'S3.4', 'S3.5', 'S3.7']);
-  assert.equal(concepts.find((concept) => concept.id === 'S3.1')?.competency, 'C-8.5');
+  assert.equal(concepts.find((concept) => concept.id === 'S3.1')?.competency, 'Numeral representation');
   assert.equal(concepts.find((concept) => concept.id === 'S3.8')?.core, false);
 });
 
