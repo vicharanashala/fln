@@ -531,14 +531,18 @@ export const CertificatesPanel: React.FC<{
           ) : hasEligibilityFeedback ? (
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 dark:border-amber-900 dark:bg-amber-950/30">
               <h3 className="font-bold text-amber-900 dark:text-amber-200">
-                {feedbackOutcome === 'not_eligible'
-                  ? t('certificate.skill.requirementsNotMetTitle')
-                  : t('certificate.skill.incompleteTitle')}
+                {feedbackOutcome === 'eligible'
+                  ? t('certificate.skill.levelsUnavailableTitle')
+                  : feedbackOutcome === 'not_eligible'
+                    ? t('certificate.skill.requirementsNotMetTitle')
+                    : t('certificate.skill.incompleteTitle')}
               </h3>
               <p className="mt-1 text-sm text-amber-800 dark:text-amber-300">
-                {feedbackOutcome === 'not_eligible'
-                  ? t('certificate.skill.requirementsNotMetMessage')
-                  : t('certificate.skill.incompleteMessage')}
+                {feedbackOutcome === 'eligible'
+                  ? t('certificate.skill.levelsUnavailableMessage')
+                  : feedbackOutcome === 'not_eligible'
+                    ? t('certificate.skill.requirementsNotMetMessage')
+                    : t('certificate.skill.incompleteMessage')}
               </p>
               {metTopics.length > 0 && (
                 <div className="mt-3">
