@@ -995,13 +995,13 @@ export async function renderConceptWorksheet({
     const cached = artwork.get(q.svgVariant.file);
     if (cached) return cached;
     const markup = readVariantSvg(q.svgVariant);
-    if (!markup) throw new Error(`Artwork file ${q.svgVariant.file} for ${q.questionId} cannot be read.`);
+    if (!markup) throw new Error(`Picture ${q.svgVariant.variantId} (${q.svgVariant.file}) for question ${q.questionId} cannot be read.`);
     try {
       const parsed = parseSimpleSvg(markup);
       artwork.set(q.svgVariant.file, parsed);
       return parsed;
     } catch (err: any) {
-      throw new Error(`Artwork file ${q.svgVariant.file} for ${q.questionId} cannot be drawn: ${err.message}`);
+      throw new Error(`Picture ${q.svgVariant.variantId} (${q.svgVariant.file}) for question ${q.questionId} cannot be drawn: ${err.message}`);
     }
   };
 

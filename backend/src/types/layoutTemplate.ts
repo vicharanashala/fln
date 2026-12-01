@@ -35,8 +35,13 @@ export interface IntVariable { name: string; kind: 'int'; min: number; max: numb
 export interface CalcVariable { name: string; kind: 'calc'; expr: string }
 /** One word or value picked from a list, e.g. apples / mangoes / bananas. */
 export interface PickVariable { name: string; kind: 'pick'; values: string[] }
-/** A picture drawn from one of the SVG themes in the asset manifest. */
-export interface SvgVariable { name: string; kind: 'svg'; themeIds: string[] }
+/**
+ * A picture drawn from the SVG library. `themeIds` holds picture categories
+ * (`fruits`), single drawings (`fruits/apple`) or old theme ids kept as aliases.
+ * `excludedDrawingIds` lists drawings the author unticked for this variable
+ * only; every other drawing in the chosen categories can be used.
+ */
+export interface SvgVariable { name: string; kind: 'svg'; themeIds: string[]; excludedDrawingIds?: string[] }
 
 export type LayoutVariable = IntVariable | CalcVariable | PickVariable | SvgVariable;
 export const VARIABLE_KINDS = ['int', 'calc', 'pick', 'svg'] as const;

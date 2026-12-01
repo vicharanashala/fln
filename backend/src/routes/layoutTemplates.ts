@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import { dbStore } from '../db';
 import { requireSuperadmin } from './superadminGuard';
 import { CURRICULUM_MAPPING, getLevelForConcept } from '../config/curriculumMap';
-import { listThemes } from '../svgAssetCatalog';
+import { listPictureCategories, listThemes } from '../svgAssetCatalog';
 import { QUESTION_FAMILIES } from '../types/questionTemplateParams';
 import {
   LAYOUT_ANSWER_FORMATS, LAYOUT_BLOCK_TYPES, LAYOUT_STATUSES,
@@ -63,7 +63,15 @@ export function registerLayoutTemplateRoutes(app: express.Express) {
       answerFormats: LAYOUT_ANSWER_FORMATS,
       blockTypes: LAYOUT_BLOCK_TYPES,
       statuses: LAYOUT_STATUSES,
-      svgThemes: listThemes().map(t => ({ id: t.id, label: t.label, printSafe: t.printSafe })),
+      // The builder shows every drawing of a chosen category as a thumbnail (GET /api/svg-library/<id>.svg).
+      pictureCatalog: {
+        categories: listPictureCategories().map(c => ({
+          id: c.id, label: c.label, sampleDrawingId: c.drawings[0]?.id ?? null,
+          drawings: c.drawings.map(d => ({ id: d.id, label: d.label })),
+        })),
+        // Old theme ids still stored in some templates: shown as the drawings they stand for, never offered.
+        aliases: listThemes().filter(t => t.legacy).map(t => ({ id: t.id, label: t.label, drawingIds: t.variants.map(v => v.variantId) })),
+      },
     });
   });
 

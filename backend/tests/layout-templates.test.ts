@@ -131,7 +131,7 @@ test('validation explains what to fix', () => {
   assert.match(errs({ rows: [] }), /at least one row/);
   assert.match(errs({ constraints: ['a > 100'] }), /No values satisfied/);
   assert.match(errs({ variables: [{ name: 'a', kind: 'int', min: 9, max: 1 }] }), /min is bigger than max/);
-  assert.match(errs({ variables: [{ name: 'pic', kind: 'svg', themeIds: ['no-such-theme'] }] }), /unknown picture theme/);
+  assert.match(errs({ variables: [{ name: 'pic', kind: 'svg', themeIds: ['no-such-theme'] }] }), /unknown picture "no-such-theme"/);
   assert.match(errs({ rows: [{ id: 'r', blocks: [{ id: 'x', type: 'text', span: 12, props: { text: 'hi', size: 'md', bold: false, align: 'left' } }] }] }), /Add a block the child answers in/);
   assert.match(errs({ rows: [{ id: 'r', blocks: [
     { id: 'x', type: 'answerBox', span: 8, props: { label: '', answer: '1', boxes: 1 } },
@@ -258,4 +258,58 @@ test('a block width of 0 is refused, not read as full width', () => {
   t.rows[0].blocks[0].span = 0;
   assert.match(validateLayoutTemplate(t).join(' | '), /width must be a whole number from 1 to 12/);
   assert.equal(resolveLayout(t, 's').rows[0].blocks[0].span, 1);
+});
+
+// ------------------------------------------------------------ pictures from the SVG library
+
+const withPicture = (pic: Record<string, unknown>) => template({
+  variables: template().variables.map(v => (v.name === 'pic' ? { name: 'pic', kind: 'svg', ...pic } as any : v)),
+});
+const pictureOf = (t: LayoutTemplate, seed: string) =>
+  (resolveLayout(t, seed).rows.flatMap(r => r.blocks).filter(b => b.type === 'picture') as any[]);
+const seeds = (n: number) => Array.from({ length: n }, (_, i) => `seed-${i}`);
+
+test('an unticked drawing never appears, and every other drawing in the category can', () => {
+  const t = withPicture({ themeIds: ['animals'], excludedDrawingIds: ['animals/shark', 'animals/octopus'] });
+  assert.deepEqual(validateLayoutTemplate(t), []);
+  const used = new Set(seeds(500).map(s => pictureOf(t, s)[0].variant.variantId));
+  assert.ok(!used.has('animals/shark') && !used.has('animals/octopus'));
+  assert.equal(used.size, 21);
+});
+
+test('several categories with unticks: every question shows a ticked drawing from one of them', () => {
+  const t = withPicture({ themeIds: ['fruits', 'transport'], excludedDrawingIds: ['fruits/kiwi', 'transport/rocket', 'transport/ship'] });
+  const used = new Set(seeds(400).map(s => pictureOf(t, s)[0].variant.variantId));
+  for (const id of used) assert.match(id, /^(fruits|transport)\//);
+  assert.ok(!used.has('fruits/kiwi') && !used.has('transport/rocket') && !used.has('transport/ship'));
+  assert.ok([...used].some(id => id.startsWith('fruits/')) && [...used].some(id => id.startsWith('transport/')));
+});
+
+test('one picture variable shows the same drawing in every block of a question', () => {
+  const t = withPicture({ themeIds: ['animals', 'birds'], excludedDrawingIds: ['animals/ant'] });
+  for (const s of seeds(50)) {
+    const [first, second] = pictureOf(t, s);
+    assert.equal(first.variant.variantId, second.variant.variantId);
+    assert.ok(first.svg?.startsWith('<svg'), 'the preview carries the drawing');
+  }
+});
+
+test('templates saved before unticking existed, and old theme ids, resolve as before', () => {
+  const plain = withPicture({ themeIds: ['vehicles'] });
+  assert.deepEqual(validateLayoutTemplate(plain), []);
+  for (const s of seeds(30)) assert.match(pictureOf(plain, s)[0].variant.variantId, /^transport\//);
+  assert.deepEqual(pictureOf(plain, 'same').map(b => b.variant), pictureOf(withPicture({ themeIds: ['vehicles'], excludedDrawingIds: [] }), 'same').map(b => b.variant));
+  assert.equal(pictureOf(withPicture({ themeIds: ['vegetables/carrot'] }), 'x')[0].variant.variantId, 'vegetables/carrot');
+});
+
+test('picture choices that leave nothing to show are refused with a clear message', () => {
+  const errs = (pic: Record<string, unknown>) => validateLayoutTemplate(withPicture(pic)).join(' | ');
+  assert.match(errs({ themeIds: [] }), /choose at least one picture category/);
+  assert.match(errs({ themeIds: ['fruits/dragonfruit'] }), /unknown picture "fruits\/dragonfruit"/);
+  assert.match(errs({ themeIds: ['fruits'], excludedDrawingIds: ['fruits/dragonfruit'] }), /unknown unticked picture "fruits\/dragonfruit"/);
+  assert.match(errs({ themeIds: ['fruits'], excludedDrawingIds: 'fruits/apple' }), /must be a list of picture ids/);
+  const allFruits = ['apple', 'cherries', 'coconut', 'grapes', 'kiwi', 'mango', 'orange', 'pear', 'pineapple', 'strawberry', 'watermelon'].map(f => `fruits/${f}`);
+  assert.match(errs({ themeIds: ['fruits', 'transport'], excludedDrawingIds: allFruits }), /every picture in "Fruits" is unticked/);
+  // The other category still has pictures, but a fully unticked category is still refused so the author notices.
+  assert.doesNotMatch(errs({ themeIds: ['fruits', 'transport'], excludedDrawingIds: allFruits }), /Transport/);
 });

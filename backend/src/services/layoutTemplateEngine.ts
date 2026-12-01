@@ -12,10 +12,26 @@
 
 import {
   ANSWER_BLOCK_TYPES, LAYOUT_ANSWER_FORMATS, LAYOUT_BLOCK_TYPES, LAYOUT_STATUSES, VARIABLE_KINDS,
-  type LayoutBlock, type LayoutTemplate, type LayoutVariable, type ResolvedBlock, type ResolvedLayout,
+  type LayoutBlock, type LayoutTemplate, type LayoutVariable, type ResolvedBlock, type ResolvedLayout, type SvgVariable,
 } from '../types/layoutTemplate';
 import { QUESTION_FAMILIES } from '../types/questionTemplateParams';
-import { isKnownThemeId, pickVariant, readVariantSvg } from '../svgAssetCatalog';
+import { expandPictureChoice, getDrawing, isKnownThemeId, listThemes, pickVariant, readVariantSvg } from '../svgAssetCatalog';
+
+/** The drawings an svg variable has unticked, as a set. */
+function excludedOf(v: Pick<SvgVariable, 'excludedDrawingIds'> | undefined): Set<string> {
+  return new Set(Array.isArray(v?.excludedDrawingIds) ? v!.excludedDrawingIds.filter(x => typeof x === 'string') : []);
+}
+
+/** The entries of an svg variable that still have at least one ticked drawing. */
+function usablePictureChoices(v: SvgVariable): string[] {
+  const excluded = excludedOf(v);
+  return (v.themeIds ?? []).filter(id => (expandPictureChoice(id) ?? []).some(d => !excluded.has(d.id)));
+}
+
+/** How an author knows a picture choice: the category, alias or drawing label. */
+function pictureChoiceLabel(id: string): string {
+  return listThemes().find(t => t.id === id)?.label ?? getDrawing(id)?.label ?? id;
+}
 
 // ---------------------------------------------------------------- seeded RNG
 
@@ -250,7 +266,10 @@ export function drawValues(template: Pick<LayoutTemplate, 'variables' | 'constra
       } else if (v.kind === 'pick') {
         scope[v.name] = rng.pick(v.values);
       } else if (v.kind === 'svg') {
-        scope[v.name] = rng.pick(v.themeIds);
+        // Only entries with a ticked drawing left can be shown.
+        const usable = usablePictureChoices(v);
+        if (usable.length === 0) throw new ExpressionError(`"${v.name}": every picture is unticked. Tick at least one picture.`);
+        scope[v.name] = rng.pick(usable);
       }
     }
     const ok = (template.constraints ?? []).every(c => {
@@ -339,7 +358,8 @@ export function resolveLayoutWithKey(
         const themeId = typeof scope[p.svgVar] === 'string' ? String(scope[p.svgVar]) : null;
         const count = Math.max(0, Math.min(30, Math.round(Number(fill(p.count, scope)) || 0)));
         // One picture per variable, not per block: "{{a}} apples + {{b}} apples" must show the same apple twice.
-        const variant = themeId ? pickVariant(themeId, `${seed}:${p.svgVar}`) : undefined;
+        const pictureVar = template.variables?.find(v => v.name === p.svgVar && v.kind === 'svg') as SvgVariable | undefined;
+        const variant = themeId ? pickVariant(themeId, `${seed}:${p.svgVar}`, excludedOf(pictureVar)) : undefined;
         const svg = variant && loadSvg ? readVariantSvg(variant) : null;
         text.push(`[${count} × ${themeId ?? 'picture'}]`);
         key.push(['picture', themeId, count]);
@@ -498,8 +518,22 @@ export function validateLayoutTemplate(t: Partial<LayoutTemplate>): string[] {
     if (v.kind === 'calc' && !String(v.expr ?? '').trim()) errors.push(`"${v.name}": write a formula, e.g. a + b.`);
     if (v.kind === 'pick' && (!Array.isArray(v.values) || v.values.filter(x => String(x).trim()).length === 0)) errors.push(`"${v.name}": add at least one value to pick from.`);
     if (v.kind === 'svg') {
-      if (!Array.isArray(v.themeIds) || v.themeIds.length === 0) errors.push(`"${v.name}": choose at least one picture theme.`);
-      else for (const id of v.themeIds) if (!isKnownThemeId(id)) errors.push(`"${v.name}": unknown picture theme "${id}".`);
+      const excluded = v.excludedDrawingIds;
+      if (excluded != null && (!Array.isArray(excluded) || !excluded.every(x => typeof x === 'string'))) {
+        errors.push(`"${v.name}": unticked pictures must be a list of picture ids.`);
+      } else {
+        for (const id of excluded ?? []) if (!getDrawing(id)) errors.push(`"${v.name}": unknown unticked picture "${id}".`);
+      }
+      if (!Array.isArray(v.themeIds) || v.themeIds.length === 0) errors.push(`"${v.name}": choose at least one picture category.`);
+      else {
+        const left = excludedOf(v);
+        for (const id of v.themeIds) {
+          if (!isKnownThemeId(id)) errors.push(`"${v.name}": unknown picture "${id}".`);
+          else if ((expandPictureChoice(id) ?? []).every(d => left.has(d.id))) {
+            errors.push(`"${v.name}": every picture in "${pictureChoiceLabel(id)}" is unticked, so it has no pictures left. Tick at least one, or remove it.`);
+          }
+        }
+      }
     }
   }
 

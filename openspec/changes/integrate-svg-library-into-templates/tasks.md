@@ -46,7 +46,7 @@
 
 ## 4. Template engine and authoring API (template-picture-selection)
 
-- [ ] 4.1 Add the optional `excludedDrawingIds` to the layout-template Picture variable type (backend and the route's save and update validation). Update `layoutTemplateEngine.ts`:
+- [x] 4.1 Add the optional `excludedDrawingIds` to the layout-template Picture variable type (backend and the route's save and update validation). Update `layoutTemplateEngine.ts`:
   - Picture variables resolve through `expandPictureChoice` minus the exclusions, picking the entry and then the drawing by seed, with one drawing per variable per question
   - validation accepts category, drawing and alias ids, and rejects with author-readable messages: no entries, unknown ids, unknown excluded ids, and a category with every drawing excluded
 
@@ -56,8 +56,8 @@
   - same drawing in two blocks
   - a template with no exclusions behaves as before
   - each error case
-- [ ] 4.2 Replace `svgThemes` in the `/api/layout-templates` catalogue with `pictureCatalog` (categories, drawings, aliases) per design D5. Keep `/api/question-templates` returning `svgThemes` derived from categories and aliases. Verify with a route test or curl showing both payloads, and confirm the 14 stored `fruits` question templates still validate via `npm run test:template-renderer`.
-- [ ] 4.3 Update `seedBalvatikaQuestionTemplates.ts` theme filtering and any test fixtures that pin old file names (`concept-worksheet`, `observation-sheet-with-worksheet`, `questionTemplateRenderer.test`). Verify that `npm run test:concept-worksheet`, `test:observation-sheet-with-worksheet`, `test:seed-balvatika` and `test:template-renderer` pass.
+- [x] 4.2 Replace `svgThemes` in the `/api/layout-templates` catalogue with `pictureCatalog` (categories, drawings, aliases) per design D5. Keep `/api/question-templates` returning `svgThemes` derived from categories and aliases. Verify with a route test or curl showing both payloads, and confirm the 14 stored `fruits` question templates still validate via `npm run test:template-renderer`.
+- [x] 4.3 Update `seedBalvatikaQuestionTemplates.ts` theme filtering and any test fixtures that pin old file names (`concept-worksheet`, `observation-sheet-with-worksheet`, `questionTemplateRenderer.test`). Verify that `npm run test:concept-worksheet`, `test:observation-sheet-with-worksheet`, `test:seed-balvatika` and `test:template-renderer` pass.
 
 ## 5. Template Builder picker (template-picture-selection)
 
