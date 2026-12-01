@@ -179,7 +179,7 @@ test('student roster indexes are attempted independently', () => {
   assert.match(db, /ensureStudentIndex\('school_latest_roster'/);
   assert.match(db, /ensureStudentIndex\('school_class_section_latest'/);
   assert.match(db, /ensureStudentIndex\('teacherId'/);
-  assert.match(db, /catch \\(indexError:\\s*any\\)/);
+  assert.match(db, /catch \(indexError:\s*any\)/);
 });
 
 test('shared all-student hook is retained only for profile and diagnostic workflows', () => {
