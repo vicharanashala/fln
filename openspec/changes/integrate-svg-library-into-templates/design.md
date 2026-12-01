@@ -101,6 +101,7 @@ The library has no dog, and nothing like the street items old themes had, so `pe
 
   Both still resolve, but the picker never creates either kind.
 - **Defaults:** `starters.ts` keeps its ids, which are still valid as aliases or categories. New Picture variables default to the `fruits` category, all ticked.
+- **Placement (decided during implementation):** the variables column is 220px wide, too narrow for a thumbnail grid. So the column shows compact chips ("Animals 22/23") and a "Choose pictures" button. The button opens a near-full-screen dialog with the categories as a list on the left and the grid filling the rest. The tick and untick rules live in `pictureChoice.ts`, separate from the UI, so they can be unit-tested.
 
 ### D7. Extend `parseSimpleSvg` and the drawing code, not pre-flatten the files
 - **Paint:** `#1A1A1A` and other near-black greys (luma < 0.2) become `ink`. `#FFFFFF` and `white` become `paper`. `SvgShape.fill` and `SvgShape.stroke` change from boolean to `'ink' | 'paper' | null`.

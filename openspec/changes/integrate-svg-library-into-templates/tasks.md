@@ -61,7 +61,7 @@
 
 ## 5. Template Builder picker (template-picture-selection)
 
-- [ ] 5.1 Update `frontend/src/components/panels/templateBuilder/types.ts` for `pictureCatalog` and `excludedDrawingIds`, and add a `PicturePicker` component with:
+- [x] 5.1 Update `frontend/src/components/panels/templateBuilder/types.ts` for `pictureCatalog` and `excludedDrawingIds`, and add a `PicturePicker` component with:
   - category chips showing "n of total"
   - a thumbnail grid per chosen category, all ticked at first
   - Select all / Clear all and a filter box
@@ -70,13 +70,13 @@
   - stored alias and single-drawing ids shown as described in design D6
 
   Verify that `npm run lint` passes.
-- [ ] 5.2 Use `PicturePicker` in `VariablesEditor.tsx`, default new Picture variables to `fruits` (all ticked), and keep `starters.ts` ids working. Verify in the running app (superadmin, Template Builder) that:
+- [x] 5.2 Use `PicturePicker` in `VariablesEditor.tsx`, default new Picture variables to `fruits` (all ticked), and keep `starters.ts` ids working. Verify in the running app (superadmin, Template Builder) that:
   - ticking Animals shows all 23 drawings ticked
   - unticking shark and saving shows "22 of 23", and the shark never appears across 20+ preview refreshes
   - a second template using Animals still includes the shark
   - Clear all in a category blocks saving with the "no pictures left" message
   - a starter using `vehicles` previews a transport drawing
-- [ ] 5.3 Check `QuestionTemplatePanel.tsx` still lists themes from the derived `svgThemes`. Verify in the running app that the theme chips appear and saving a template with `transport` succeeds.
+- [x] 5.3 Check `QuestionTemplatePanel.tsx` still lists themes from the derived `svgThemes`. Verify in the running app that the theme chips appear and saving a template with `transport` succeeds.
 
 ## 6. End-to-end verification
 

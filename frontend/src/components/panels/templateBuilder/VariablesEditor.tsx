@@ -1,6 +1,7 @@
 import React from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import type { Catalog, LayoutVariable, VariableKind } from './types';
+import { PictureVariableField } from './PicturePicker';
 
 const KIND_LABEL: Record<VariableKind, string> = {
   int: 'Random number',
@@ -20,7 +21,10 @@ function blank(kind: VariableKind, name: string, catalog: Catalog | null): Layou
   if (kind === 'int') return { name, kind, min: 1, max: 9 };
   if (kind === 'calc') return { name, kind, expr: 'a + b' };
   if (kind === 'pick') return { name, kind, values: ['apples', 'mangoes', 'bananas'] };
-  return { name: name === 'a' ? 'pic' : name, kind: 'svg', themeIds: catalog?.svgThemes[0] ? [catalog.svgThemes[0].id] : [] };
+  // A new picture starts with every fruit ticked; the author changes it in the picker.
+  const categories = catalog?.pictureCatalog.categories ?? [];
+  const first = categories.find(c => c.id === 'fruits') ?? categories[0];
+  return { name: name === 'a' ? 'pic' : name, kind: 'svg', themeIds: first ? [first.id] : [] };
 }
 
 export function VariablesEditor({
@@ -78,22 +82,7 @@ export function VariablesEditor({
             />
           )}
           {v.kind === 'svg' && (
-            <div className="flex flex-wrap gap-1">
-              {(catalog?.svgThemes ?? []).map(t => {
-                const on = v.themeIds.includes(t.id);
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => update(i, { ...v, themeIds: on ? v.themeIds.filter(x => x !== t.id) : [...v.themeIds, t.id] })}
-                    className={`rounded-full border px-2 py-0.5 text-[11px] ${on ? 'border-indigo-600 bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300' : 'border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300'}`}
-                  >
-                    {t.label}
-                  </button>
-                );
-              })}
-            </div>
+            <PictureVariableField variable={v} catalog={catalog?.pictureCatalog ?? null} onChange={nv => update(i, nv)} />
           )}
         </div>
       ))}

@@ -6,7 +6,12 @@ export type LayoutVariable =
   | { name: string; kind: 'int'; min: number; max: number; exclude?: number[] }
   | { name: string; kind: 'calc'; expr: string }
   | { name: string; kind: 'pick'; values: string[] }
-  | { name: string; kind: 'svg'; themeIds: string[] };
+  /**
+   * themeIds: chosen picture categories (`fruits`); older templates may also hold an old theme id
+   * (`vehicles`) or one drawing (`fruits/apple`). excludedDrawingIds: drawings unticked for this
+   * variable only.
+   */
+  | { name: string; kind: 'svg'; themeIds: string[]; excludedDrawingIds?: string[] };
 
 export type BlockType =
   | 'text' | 'number' | 'picture' | 'answerBox' | 'mcq' | 'trueFalse' | 'match' | 'fillBlank' | 'arrange' | 'spacer' | 'divider';
@@ -46,8 +51,17 @@ export interface Catalog {
   levels: { levelNumber: number; levelName: string; conceptId: string; stage: number; strand: string }[];
   questionFamilies: string[];
   answerFormats: string[];
-  svgThemes: { id: string; label: string; printSafe: boolean }[];
+  pictureCatalog: PictureCatalog;
 }
+
+export interface PictureCatalog {
+  categories: { id: string; label: string; sampleDrawingId: string | null; drawings: { id: string; label: string }[] }[];
+  /** Old theme ids that may still be stored: shown as the drawings they stand for, never offered. */
+  aliases: { id: string; label: string; drawingIds: string[] }[];
+}
+
+/** Where the browser loads a library drawing from (served read-only by the backend). */
+export const drawingUrl = (drawingId: string) => `/api/svg-library/${drawingId}.svg`;
 
 export const MAX_BLOCKS_PER_ROW = 4;
 

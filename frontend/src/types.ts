@@ -487,6 +487,8 @@ export interface SvgTheme {
   supportedAnswerShapes: string[];
   printSafe: boolean;
   viewBox: string;
+  /** An old theme id kept so stored templates still work; offered only where already chosen. */
+  legacy?: boolean;
 }
 
 export interface QuestionOption {
