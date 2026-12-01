@@ -392,48 +392,54 @@ export class DBStore {
           console.warn('Collection check info:', e.message);
         }
 
-        // Ensure indexes on students collection for performance
-        try {
-          const studentsColl = db.collection('students');
-          await studentsColl.createIndex({ id: 1 }, { unique: true });
-          await studentsColl.createIndex({ schoolId: 1 });
-          // Compound indexes support scoped latest pages and class/section counts.
-          await studentsColl.createIndex({ schoolId: 1, _id: -1 }, { name: 'school_latest_roster' });
-          await studentsColl.createIndex({ schoolId: 1, classGroup: 1, section: 1, _id: -1 }, { name: 'school_class_section_latest' });
-          await studentsColl.createIndex({ schoolId: 1, classGroup: 1, section: 1 }, { name: 'school_class_section_count' });
-          await studentsColl.createIndex({ teacherId: 1 });
-          await studentsColl.createIndex({ aadharMasked: 1 });
-          // Phase 2 hardening: layer-2 duplicate detection queries this field
-          // on every registration (routes/students.ts → getExistingAadhaar-
-          // IdentityIds). Deliberately NON-unique for now: legacy records may
-          // predate aadhaarIdentityId or contain duplicate values, and a
-          // unique constraint introduced blind would turn reads/writes of
-          // those rows into errors. Revisit uniqueness only after
-          // scripts/audit-aadhaar-at-rest.ts reports the data is clean.
-          await studentsColl.createIndex({ aadhaarIdentityId: 1 });
-          // Case-insensitive search indexes for the Aadhaar Reveal / admin
-          // student search. The route's $or uses BSON range ({$gte: $lt})
-          // on these six fields; the index collation lets the range scan
-          // be case-insensitive, and the index OR uses one IXSCAN per
-          // branch. Without these, an 86k-row collection would COLLSCAN
-          // on every keystroke. The same collation must be set on the
-          // cursor (see getStudents) — a strength:2 index compared with
-          // the simple-binary default ignores the index entirely.
-          // The choice of strength:2 (case + accent insensitive but
-          // still case-folded for ordering) is a deliberate compromise:
-          // full case+accent insensitive would be strength:1, but
-          // school/class identifiers do carry case information some
-          // admins rely on, and strength:1 would also make 'a' and 'ä'
-          // indistinguishable, which is wrong for names. Strength:2 is
-          // the standard for "case-insensitive prefix search".
-          const searchCollation = { locale: 'en', strength: 2 };
-          for (const f of ['name', 'displayId', 'aadharMasked', 'schoolId', 'classGroup', 'section']) {
-            await studentsColl.createIndex({ [f]: 1 }, { collation: searchCollation, name: f + '_ci' });
+        // Ensure student indexes independently. A pre-existing duplicate ID can
+        // make the unique index fail; that must not prevent the roster indexes
+        // below from being created on a large MongoDB deployment.
+        const studentsColl = db.collection('students');
+        const ensureStudentIndex = async (label: string, keys: any, options: any = {}) => {
+          try {
+            await studentsColl.createIndex(keys, options);
+          } catch (indexError: any) {
+            console.warn(`Failed to ensure student index "${label}":`, indexError.message);
           }
-          console.log('Successfully ensured indexes on "students" collection');
-        } catch (e: any) {
-          console.warn('Failed to ensure indexes on "students" collection:', e.message);
+        };
+
+        await ensureStudentIndex('id_unique', { id: 1 }, { unique: true });
+        await ensureStudentIndex('schoolId', { schoolId: 1 });
+        // Compound indexes support scoped latest pages and class/section counts.
+        await ensureStudentIndex('school_latest_roster', { schoolId: 1, _id: -1 }, { name: 'school_latest_roster' });
+        await ensureStudentIndex('school_class_section_latest', { schoolId: 1, classGroup: 1, section: 1, _id: -1 }, { name: 'school_class_section_latest' });
+        await ensureStudentIndex('school_class_section_count', { schoolId: 1, classGroup: 1, section: 1 }, { name: 'school_class_section_count' });
+        await ensureStudentIndex('teacherId', { teacherId: 1 });
+        await ensureStudentIndex('aadharMasked', { aadharMasked: 1 });
+        // Phase 2 hardening: layer-2 duplicate detection queries this field
+        // on every registration (routes/students.ts → getExistingAadhaar-
+        // IdentityIds). Deliberately NON-unique for now: legacy records may
+        // predate aadhaarIdentityId or contain duplicate values, and a
+        // unique constraint introduced blind would turn reads/writes of
+        // those rows into errors. Revisit uniqueness only after
+        // scripts/audit-aadhaar-at-rest.ts reports the data is clean.
+        await ensureStudentIndex('aadhaarIdentityId', { aadhaarIdentityId: 1 });
+        // Case-insensitive search indexes for the Aadhaar Reveal / admin
+        // student search. The route's $or uses BSON range ({$gte: $lt})
+        // on these six fields; the index collation lets the range scan
+        // be case-insensitive, and the index OR uses one IXSCAN per
+        // branch. Without these, an 86k-row collection would COLLSCAN
+        // on every keystroke. The same collation must be set on the
+        // cursor (see getStudents) — a strength:2 index compared with
+        // the simple-binary default ignores the index entirely.
+        // The choice of strength:2 (case + accent insensitive but
+        // still case-folded for ordering) is a deliberate compromise:
+        // full case+accent insensitive would be strength:1, but
+        // school/class identifiers do carry case information some
+        // admins rely on, and strength:1 would also make 'a' and 'ä'
+        // indistinguishable, which is wrong for names. Strength:2 is
+        // the standard for "case-insensitive prefix search".
+        const searchCollation = { locale: 'en', strength: 2 };
+        for (const f of ['name', 'displayId', 'aadharMasked', 'schoolId', 'classGroup', 'section']) {
+          await ensureStudentIndex(f + '_ci', { [f]: 1 }, { collation: searchCollation, name: f + '_ci' });
         }
+        console.log('Finished ensuring student roster indexes');
 
         // Ensure indexes on users collection for performance
         try {
