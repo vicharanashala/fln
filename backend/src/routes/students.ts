@@ -158,7 +158,12 @@ export function registerStudentRoutes(app: express.Express) {
     // this is the natural array order (students are pushed on insert)
     // reversed; for Mongo the `_id` ObjectId is time-prefixed, so a
     // descending sort matches the same intent.
-    const sort = String(req.query.sort ?? 'latest');
+    // A paged roster defaults to newest-first. A full-roster request
+    // leaves Mongo's index traversal order intact unless the caller explicitly
+    // requests a sort; sorting a large multi-school $in result can force a
+    // blocking in-memory sort across tens of thousands of documents.
+    const requestedSort = typeof req.query.sort === 'string' ? req.query.sort : '';
+    const sort = requestedSort || (wantAll ? '' : 'latest');
     const classGroup = typeof req.query.classGroup === 'string' ? req.query.classGroup.trim() : '';
     const section = typeof req.query.section === 'string' ? req.query.section.trim() : '';
 
@@ -187,10 +192,18 @@ export function registerStudentRoutes(app: express.Express) {
 
     // Mask Aadhar for non-Superadmins (§13.2 R-6); strip vault references
     // for everyone (Phase 2 hardening).
+    const canSeeGuardianPII =
+      user.role === UserRole.SUPERADMIN || user.role === UserRole.SCHOOL || user.role === UserRole.TEACHER;
     const masked = filtered.map(s => {
       const pub = toPublicStudent(s);
       if (user.role !== UserRole.SUPERADMIN) {
         pub.aadharMasked = 'XXXX-XXXX-' + String(pub.aadharMasked || '').slice(-4);
+      }
+      // Aggregate-scope roles do not need guardian contact details in a roster.
+      // This also aligns the list endpoint with the Student model's PII policy.
+      if (!canSeeGuardianPII) {
+        delete pub.guardianContact;
+        delete pub.address;
       }
       return pub;
     });
