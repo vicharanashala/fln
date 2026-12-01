@@ -1,4 +1,4 @@
-import type { NcfCompetencyCode } from './ncfCompetencies';
+import { getCompetencyForConcept, type NcfCompetencyCode } from './ncfCompetencies';
 
 /** Display names for the NCF-FS Annexure 1 competency headings. */
 export const NCF_COMPETENCY_NAME_BY_CODE: Record<NcfCompetencyCode, string> = {
@@ -18,10 +18,6 @@ export const NCF_COMPETENCY_NAME_BY_CODE: Record<NcfCompetencyCode, string> = {
 };
 
 export function getCompetencyName(conceptId: string): string | null {
-  const code = Object.prototype.hasOwnProperty.call(
-    NCF_COMPETENCY_NAME_BY_CODE,
-    conceptId
-  ) ? conceptId as NcfCompetencyCode : null;
-  if (code) return NCF_COMPETENCY_NAME_BY_CODE[code];
-  return null;
+  const code = getCompetencyForConcept(conceptId);
+  return code ? NCF_COMPETENCY_NAME_BY_CODE[code] : null;
 }
