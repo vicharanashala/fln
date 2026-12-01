@@ -657,7 +657,7 @@ export class DBStore {
     if (this.mongoDb) return await this.mongoDb.collection<ClassGroup>('classes').find({}).toArray();
     return this.data?.classes || [];
   }
-  async getStudents(opts?: { limit?: number; offset?: number; schoolId?: string | string[]; teacherId?: string; sort?: 'latest' | 'level'; q?: string; classGroup?: string; section?: string }) {
+  async getStudents(opts?: { limit?: number; offset?: number; schoolId?: string | string[]; teacherId?: string; sort?: 'latest' | 'level'; q?: string; classGroup?: string; section?: string; excludeGuardianPII?: boolean; excludeAssignedDiagnosticQuestions?: boolean }) {
     // Search must run BEFORE limit/offset. A previous version of this
     // function only sorted/paged, and the caller (routes/students.ts)
     // applied the search AFTER the paged result had been returned. On an
@@ -711,7 +711,22 @@ export class DBStore {
       }
       const skip = opts?.offset || 0;
       const limit = opts?.limit || 0;
-      const cursor = this.mongoDb.collection<Student>('students').find(filter);
+      // Full-roster screens need identity, class, profile and level-history
+      // fields, but never consume the embedded question payload. Excluding
+      // these fields at Mongo's projection stage avoids transferring large
+      // assigned-paper arrays through the DB driver and into JSON serialization.
+      const projection: Record<string, 0> = {};
+      if (opts?.excludeGuardianPII) {
+        projection.guardianContact = 0;
+        projection.address = 0;
+      }
+      if (opts?.excludeAssignedDiagnosticQuestions) {
+        projection.assignedDiagnosticQuestions = 0;
+      }
+      const cursor = this.mongoDb.collection<Student>('students').find(
+        filter,
+        Object.keys(projection).length ? { projection } : {},
+      );
       // When the query has a search, use the same collation as the
       // `*_ci` indexes above. Without this, Mongo falls back to the
       // simple-binary collation, the index OR is unusable, and we
@@ -764,6 +779,19 @@ export class DBStore {
     // path.
     if (opts?.sort === 'latest') result = [...result].reverse();
     else if (opts?.sort === 'level') result = [...result].sort((a, b) => (b.currentLevel || 0) - (a.currentLevel || 0));
+    if (opts?.excludeGuardianPII || opts?.excludeAssignedDiagnosticQuestions) {
+      result = result.map(student => {
+        const projected = { ...student };
+        if (opts?.excludeGuardianPII) {
+          delete projected.guardianContact;
+          delete projected.address;
+        }
+        if (opts?.excludeAssignedDiagnosticQuestions) {
+          delete projected.assignedDiagnosticQuestions;
+        }
+        return projected;
+      });
+    }
     if (opts?.offset) result = result.slice(opts.offset);
     if (opts?.limit) result = result.slice(0, opts.limit);
     return result;
