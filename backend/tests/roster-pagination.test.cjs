@@ -139,13 +139,16 @@ test('TeacherDashboard shares its roster summary with ClassSummaryBar', () => {
   assert.doesNotMatch(bar, /apiFetch\('\/api\/students\/summary'/);
 });
 
-test('roster benchmark enforces the 1-second median and gzip for every response', () => {
+test('roster benchmark covers both roles, both concurrency levels, latency and gzip', () => {
   const src = read('backend/scripts/benchmark-student-roster.mjs');
   assert.match(src, /MAX_MEDIAN_MS/);
   assert.match(src, /for \(const concurrency of \[10, 30\]\)/);
-  assert.match(src, /results\.every\(result => result\.status === 200\)/);
-  assert.match(src, /results\.every\(result => result\.encoding === 'gzip'\)/);
-  assert.match(src, /medianElapsedMs >= maxMedianMs/);
+  assert.match(src, /TEACHER_AUTH_TOKEN/);
+  assert.match(src, /STATE_ADMIN_AUTH_TOKEN/);
+  assert.match(src, /allSuccessful = results\.every\(result => result\.status === 200\)/);
+  assert.match(src, /allCompressed = results\.every\(result => result\.encoding === 'gzip'\)/);
+  assert.match(src, /medianElapsedMs < maxMedianMs/);
+  assert.match(src, /return allSuccessful && allCompressed && medianUnderTarget/);
 });
 
 test('shared all-student hook is retained only for profile and diagnostic workflows', () => {
