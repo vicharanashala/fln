@@ -123,11 +123,14 @@
       "requirementsNotMetMessage": "The following required topics are below the expected competency level. Continue supporting the learner and reassess when ready.",
       "belowThreshold": "Needs further development",
       "notYetAssessed": "Not yet assessed",
-      "legacyRecord": "This certification record uses an earlier result format. A skill certificate requires a complete concept-level snapshot.",
+      "legacyRecord": "This certification record does not include the required per-concept skill levels. A printable certificate will appear when those levels are available.",
       "print": "Print skill certificate",
       "notActive": "This certification is not active. Please contact an administrator before issuing a certificate.",
       "legacyTitle": "Skill certificate unavailable",
-      "noRecordDescription": "A certificate appears here when an end-of-year certification record is available for this class."
+      "noRecordDescription": "A certificate appears here when an end-of-year certification record is available for this class.",
+      "topicsMet": "Topics already demonstrated",
+      "levelsUnavailableTitle": "Skill levels not available yet",
+      "levelsUnavailableMessage": "This record does not contain a level for every core concept. Printing is disabled until the complete concept-level certification data is available."
     },
     "level": {
       "Beginner": "Beginner",
