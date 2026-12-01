@@ -109,8 +109,8 @@ test('Mongo class stats use valid $let variables, supporting indexes and shared 
   assert.ok(db.includes("$arrayElemAt: ['$$history', -1]"));
   assert.ok(db.includes("'$$lastEntry.level'"));
   assert.ok(db.includes("'$$previousEntry.level'"));
-  assert.match(db, /createIndex\(\{ schoolId:\s*1, _id:\s*-1 \}/);
-  assert.match(db, /createIndex\(\{ schoolId:\s*1, classGroup:\s*1, section:\s*1, _id:\s*-1 \}/);
+  assert.match(db, /ensureStudentIndex\('school_latest_roster',\s*\{ schoolId:\s*1, _id:\s*-1 \}/);
+  assert.match(db, /ensureStudentIndex\('school_class_section_latest',\s*\{ schoolId:\s*1, classGroup:\s*1, section:\s*1, _id:\s*-1 \}/);
   assert.match(db, /CERTIFICATION_LEVEL_THRESHOLD/);
 });
 
@@ -179,7 +179,7 @@ test('student roster indexes are attempted independently', () => {
   assert.match(db, /ensureStudentIndex\('school_latest_roster'/);
   assert.match(db, /ensureStudentIndex\('school_class_section_latest'/);
   assert.match(db, /ensureStudentIndex\('teacherId'/);
-  assert.match(db, /catch \(indexError\)/);
+  assert.match(db, /catch \\(indexError:\\s*any\\)/);
 });
 
 test('shared all-student hook is retained only for profile and diagnostic workflows', () => {
