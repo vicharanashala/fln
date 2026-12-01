@@ -70,6 +70,7 @@ export interface CertificateCompetencyGroup {
 
 export interface CertificateView {
   canPrint: boolean;
+  hasConceptLevels: boolean;
   certificateId: string;
   issuedAt: string;
   groups: CertificateCompetencyGroup[];
@@ -99,12 +100,12 @@ export function buildCertificateView(
 ): CertificateView {
   const snapshot = cert.decisionSnapshot;
   const conceptLevels = snapshot?.conceptLevels;
-  const hasLegacyLevels = !conceptLevels;
-  // `eligible` is the persisted outcome emitted by certificationEligibility.ts
-  // when every mandatory requirement is assessed and meets its threshold.
-  // Accept it as the equivalent of a complete certificate decision while
-  // retaining `complete` for the newer certificate-record contract.
-  const isComplete = snapshot?.outcome === 'complete' || snapshot?.outcome === 'eligible';
+  const hasConceptLevels = !!conceptLevels
+    && Object.values(conceptLevels).some(isConceptLevel);
+  const isComplete = snapshot?.outcome === 'complete';
+  const coreConcepts = concepts.filter(concept => concept.core === true);
+  const allCoreConceptsHaveLevels = coreConcepts.length > 0
+    && coreConcepts.every(concept => isConceptLevel(conceptLevels?.[concept.id]));
   const rowsByCompetency = new Map<string, Array<{
     row: CertificateViewRow;
     rawLevel?: CertificateConceptLevel;
@@ -112,9 +113,12 @@ export function buildCertificateView(
 
   for (const concept of concepts) {
     const rawLevel = conceptLevels?.[concept.id];
-    // Legacy records have no per-concept levels; retain their curriculum rows
-    // with "Not available" rather than inventing a level.
-    if (!hasLegacyLevels && !isConceptLevel(rawLevel) && !(isComplete && concept.core === true)) {
+    // A legacy/empty record must not be rendered as a certificate of skills
+    // whose levels are unavailable.
+    if (!hasConceptLevels) continue;
+    // Keep missing core rows visible on a complete record, but never print it
+    // until every core concept has a real level.
+    if (!isConceptLevel(rawLevel) && !(isComplete && concept.core === true)) {
       continue;
     }
 
@@ -146,8 +150,15 @@ export function buildCertificateView(
     };
   });
 
+  groups.sort((a, b) => {
+    if (a.competency === 'Other') return b.competency === 'Other' ? 0 : 1;
+    if (b.competency === 'Other') return -1;
+    return a.competency.localeCompare(b.competency);
+  });
+
   return {
-    canPrint: isComplete,
+    canPrint: isComplete && hasConceptLevels && allCoreConceptsHaveLevels,
+    hasConceptLevels,
     certificateId: cert.certificateId || cert.id || 'Not available',
     issuedAt: cert.issuedAt || 'Not available',
     groups,
