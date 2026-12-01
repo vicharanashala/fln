@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import bcrypt from 'bcrypt';
 import { MongoClient, Db, ClientSession } from 'mongodb';
 import { CURRICULUM_MAPPING } from './config/curriculumMap';
+import { CERTIFICATION_LEVEL_THRESHOLD } from './config/certificationRules';
 import type { StudentCycleLock } from './paperLock';
 import type { ScanQualityResult } from './scanQuality';
 import type { QuestionFamily } from './types/questionTemplateParams';
@@ -396,6 +397,10 @@ export class DBStore {
           const studentsColl = db.collection('students');
           await studentsColl.createIndex({ id: 1 }, { unique: true });
           await studentsColl.createIndex({ schoolId: 1 });
+          // Compound indexes support scoped latest pages and class/section counts.
+          await studentsColl.createIndex({ schoolId: 1, _id: -1 }, { name: 'school_latest_roster' });
+          await studentsColl.createIndex({ schoolId: 1, classGroup: 1, section: 1, _id: -1 }, { name: 'school_class_section_latest' });
+          await studentsColl.createIndex({ schoolId: 1, classGroup: 1, section: 1 }, { name: 'school_class_section_count' });
           await studentsColl.createIndex({ teacherId: 1 });
           await studentsColl.createIndex({ aadharMasked: 1 });
           // Phase 2 hardening: layer-2 duplicate detection queries this field
@@ -646,7 +651,7 @@ export class DBStore {
     if (this.mongoDb) return await this.mongoDb.collection<ClassGroup>('classes').find({}).toArray();
     return this.data?.classes || [];
   }
-  async getStudents(opts?: { limit?: number; offset?: number; schoolId?: string | string[]; teacherId?: string; sort?: 'latest'; q?: string }) {
+  async getStudents(opts?: { limit?: number; offset?: number; schoolId?: string | string[]; teacherId?: string; sort?: 'latest' | 'level'; q?: string; classGroup?: string; section?: string }) {
     // Search must run BEFORE limit/offset. A previous version of this
     // function only sorted/paged, and the caller (routes/students.ts)
     // applied the search AFTER the paged result had been returned. On an
@@ -667,6 +672,8 @@ export class DBStore {
         }
       }
       if (opts?.teacherId) filter.teacherId = opts.teacherId;
+      if (opts?.classGroup) filter.classGroup = opts.classGroup;
+      if (opts?.section) filter.section = opts.section;
       if (search) {
         // Case-insensitive PREFIX match on the same six fields the panel
         // advertises. The previous version used an unanchored case-insensitive
@@ -713,6 +720,7 @@ export class DBStore {
       // not exposed — the route layer is the only place that names
       // sort orders.
       if (opts?.sort === 'latest') cursor.sort({ _id: -1 });
+      else if (opts?.sort === 'level') cursor.sort({ currentLevel: -1, _id: 1 });
       if (skip) cursor.skip(skip);
       if (limit) cursor.limit(limit);
       return await cursor.toArray();
@@ -723,6 +731,8 @@ export class DBStore {
       result = result.filter(s => wanted.includes(s.schoolId));
     }
     if (opts?.teacherId) result = result.filter(s => s.teacherId === opts.teacherId);
+    if (opts?.classGroup) result = result.filter(s => s.classGroup === opts.classGroup);
+    if (opts?.section) result = result.filter(s => s.section === opts.section);
     if (search) {
       // Same six fields, same case-insensitive PREFIX semantics as the
       // Mongo $or above (see comment in the Mongo branch). The previous
@@ -747,6 +757,7 @@ export class DBStore {
     // gives "latest first" — matching the Mongo sort({ _id: -1 })
     // path.
     if (opts?.sort === 'latest') result = [...result].reverse();
+    else if (opts?.sort === 'level') result = [...result].sort((a, b) => (b.currentLevel || 0) - (a.currentLevel || 0));
     if (opts?.offset) result = result.slice(opts.offset);
     if (opts?.limit) result = result.slice(0, opts.limit);
     return result;
@@ -764,7 +775,7 @@ export class DBStore {
     }
     return (this.data?.students || []).find(s => s.id === id) || null;
   }
-  async countStudents(opts?: { schoolId?: string | string[]; teacherId?: string; q?: string }) {
+  async countStudents(opts?: { schoolId?: string | string[]; teacherId?: string; q?: string; classGroup?: string; section?: string }) {
     // Mirrors getStudents' search semantics so the route's X-Total-Count
     // header reflects the full match count, not the post-pagination
     // page count. The previous version took no `q` and the route fell
@@ -775,6 +786,8 @@ export class DBStore {
       const filter: any = {};
       if (opts?.schoolId) filter.schoolId = Array.isArray(opts.schoolId) ? { $in: opts.schoolId } : opts.schoolId;
       if (opts?.teacherId) filter.teacherId = opts.teacherId;
+      if (opts?.classGroup) filter.classGroup = opts.classGroup;
+      if (opts?.section) filter.section = opts.section;
       if (search) {
         // Mirror the BSON-range + collation pattern from getStudents
         // exactly. countStudents drives the route's X-Total-Count
@@ -804,6 +817,8 @@ export class DBStore {
     let result = this.data?.students || [];
     if (opts?.schoolId) { const ids = ([] as string[]).concat(opts.schoolId); result = result.filter(s => ids.includes(s.schoolId)); }
     if (opts?.teacherId) result = result.filter(s => s.teacherId === opts.teacherId);
+    if (opts?.classGroup) result = result.filter(s => s.classGroup === opts.classGroup);
+    if (opts?.section) result = result.filter(s => s.section === opts.section);
     if (search) {
       // Same prefix-only semantics as getStudents' in-memory path.
       result = result.filter(s => {
@@ -926,6 +941,134 @@ export class DBStore {
     return counts;
   }
 
+  /**
+   * Compact per-school student aggregates for dashboards. This avoids sending
+   * the full student roster to admin analytics screens when they only need
+   * counts and level summaries (Issue #754).
+   */
+  async getSchoolStudentStats(schoolIds?: string[]): Promise<Map<string, { students: number; certified: number; pendingDiagnostic: number; averageLevel: number; totalLevel: number }>> {
+    if (schoolIds && schoolIds.length === 0) return new Map();
+
+    if (this.mongoDb) {
+      const match = schoolIds ? { schoolId: { $in: schoolIds } } : {};
+      const rows = await this.mongoDb.collection<Student>('students').aggregate([
+        { $match: match },
+        {
+          $group: {
+            _id: '$schoolId',
+            students: { $sum: 1 },
+            certified: { $sum: { $cond: [{ $gte: [{ $ifNull: ['$currentLevel', 0] }, CERTIFICATION_LEVEL_THRESHOLD] }, 1, 0] } },
+            pendingDiagnostic: {
+              $sum: {
+                $cond: [
+                  { $eq: [{ $size: { $ifNull: ['$levelHistory', []] } }, 0] },
+                  1,
+                  0,
+                ],
+              },
+            },
+            averageLevel: { $avg: { $ifNull: ['$currentLevel', 0] } },
+            totalLevel: { $sum: { $ifNull: ['$currentLevel', 0] } },
+          },
+        },
+      ]).toArray();
+      return new Map(rows.map(row => [String(row._id), {
+        students: Number(row.students || 0),
+        certified: Number(row.certified || 0),
+        pendingDiagnostic: Number(row.pendingDiagnostic || 0),
+        averageLevel: Math.round(Number(row.averageLevel || 0)),
+        totalLevel: Number(row.totalLevel || 0),
+      }]));
+    }
+
+    const allowed = schoolIds ? new Set(schoolIds) : null;
+    const stats = new Map<string, { students: number; certified: number; pendingDiagnostic: number; levelTotal: number }>();
+    for (const student of this.data?.students || []) {
+      if (allowed && !allowed.has(student.schoolId)) continue;
+      const current = stats.get(student.schoolId) || { students: 0, certified: 0, pendingDiagnostic: 0, levelTotal: 0 };
+      current.students += 1;
+      if ((student.currentLevel || 0) >= CERTIFICATION_LEVEL_THRESHOLD) current.certified += 1;
+      if (!student.levelHistory || student.levelHistory.length === 0) current.pendingDiagnostic += 1;
+      current.levelTotal += student.currentLevel || 0;
+      stats.set(student.schoolId, current);
+    }
+    return new Map(Array.from(stats, ([schoolId, value]) => [schoolId, {
+      students: value.students,
+      certified: value.certified,
+      pendingDiagnostic: value.pendingDiagnostic,
+      averageLevel: Math.round(value.levelTotal / Math.max(1, value.students)),
+      totalLevel: value.levelTotal,
+    }]));
+  }
+
+  /** Compact class-level counters used by teacher dashboard summaries. */
+  async getStudentClassStats(schoolIds?: string[]): Promise<Record<string, { students: number; assessed: number; onTrack: number; regressed: number }>> {
+    if (schoolIds && schoolIds.length === 0) return {};
+    if (this.mongoDb) {
+      const match = schoolIds ? { schoolId: { $in: schoolIds } } : {};
+      const rows = await this.mongoDb.collection<Student>('students').aggregate([
+        { $match: match },
+        { $group: {
+          _id: '$classGroup',
+          students: { $sum: 1 },
+          assessed: { $sum: { $cond: [{ $gt: [{ $size: { $ifNull: ['$levelHistory', []] } }, 0] }, 1, 0] } },
+          onTrack: { $sum: { $cond: [{ $eq: ['$currentSubLevel', 0] }, 1, 0] } },
+          regressed: { $sum: { $let: {
+            vars: { history: { $ifNull: ['$levelHistory', []] } },
+            in: { $cond: [
+              { $gte: [{ $size: '$$history' }, 2] },
+              { $let: {
+                vars: {
+                  lastEntry: { $arrayElemAt: ['$$history', -1] },
+                  previousEntry: { $arrayElemAt: ['$$history', -2] },
+                },
+                in: { $cond: [{ $lt: ['$$lastEntry.level', '$$previousEntry.level'] }, 1, 0] },
+              } },
+              0,
+            ] },
+          } } },
+        } },
+      ]).toArray();
+      const result: Record<string, { students: number; assessed: number; onTrack: number; regressed: number }> = {};
+      rows.forEach(row => {
+        if (!row._id) return;
+        result[String(row._id)] = {
+          students: Number(row.students || 0), assessed: Number(row.assessed || 0),
+          onTrack: Number(row.onTrack || 0), regressed: Number(row.regressed || 0),
+        };
+      });
+      return result;
+    }
+    const allowed = schoolIds ? new Set(schoolIds) : null;
+    const result: Record<string, { students: number; assessed: number; onTrack: number; regressed: number }> = {};
+    for (const student of this.data?.students || []) {
+      if (allowed && !allowed.has(student.schoolId)) continue;
+      const classGroup = student.classGroup || 'Unknown';
+      const row = result[classGroup] || { students: 0, assessed: 0, onTrack: 0, regressed: 0 };
+      const history = student.levelHistory || [];
+      row.students += 1;
+      if (history.length > 0) row.assessed += 1;
+      if (student.currentSubLevel === 0) row.onTrack += 1;
+      if (history.length >= 2 && history[history.length - 1].level < history[history.length - 2].level) row.regressed += 1;
+      result[classGroup] = row;
+    }
+    return result;
+  }
+  /** Return only the highest-level students needed by the performance card. */
+  async getTopStudentsByLevel(limit = 5, schoolIds?: string[]): Promise<Student[]> {
+    const safeLimit = Math.max(1, Math.min(50, Math.floor(limit) || 5));
+    if (schoolIds && schoolIds.length === 0) return [];
+    if (this.mongoDb) {
+      const filter = schoolIds ? { schoolId: { $in: schoolIds } } : {};
+      return await this.mongoDb.collection<Student>('students')
+        .find(filter).sort({ currentLevel: -1, _id: 1 }).limit(safeLimit).toArray();
+    }
+    const allowed = schoolIds ? new Set(schoolIds) : null;
+    return [...(this.data?.students || [])]
+      .filter(student => !allowed || allowed.has(student.schoolId))
+      .sort((a, b) => (b.currentLevel || 0) - (a.currentLevel || 0))
+      .slice(0, safeLimit);
+  }
   /**
    * Per-school evaluation aggregates, for the executive school table.
    *
