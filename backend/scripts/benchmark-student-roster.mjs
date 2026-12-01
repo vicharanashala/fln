@@ -113,10 +113,10 @@ const roleRuns = [];
 if (teacherToken || stateAdminToken) {
   if (!teacherToken || !stateAdminToken) {
     console.error('For the full acceptance run, set both TEACHER_AUTH_TOKEN and STATE_ADMIN_AUTH_TOKEN.');
-    process.exitCode = 1;
+    process.exit(1);
   }
-  if (teacherToken) roleRuns.push({ role: 'teacher', token: teacherToken });
-  if (stateAdminToken) roleRuns.push({ role: 'state-admin', token: stateAdminToken });
+  roleRuns.push({ role: 'teacher', token: teacherToken });
+  roleRuns.push({ role: 'state-admin', token: stateAdminToken });
 } else if (process.env.AUTH_TOKEN) {
   roleRuns.push({
     role: process.env.ROLE_LABEL || 'configured-role',
