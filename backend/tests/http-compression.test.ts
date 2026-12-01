@@ -76,10 +76,10 @@ test('JSON responses stay uncompressed when the client requests identity encodin
 
 test('the production API installs compression before body parsers', () => {
   const source = readFileSync(resolve(process.cwd(), 'src/index.ts'), 'utf8');
-  const install = source.indexOf('app.use(compression());');
+  const install = source.indexOf('app.use(compression({ level: 1 }));');
   const jsonParser = source.indexOf('app.use(express.json(');
   const urlEncodedParser = source.indexOf('app.use(express.urlencoded(');
-  assert.ok(install >= 0, 'expected compression middleware in backend/src/index.ts');
+  assert.ok(install >= 0, 'expected level-1 GZIP middleware in backend/src/index.ts');
   assert.ok(jsonParser > install, 'compression must be installed before express.json');
   assert.ok(urlEncodedParser > install, 'compression must be installed before express.urlencoded');
 });
