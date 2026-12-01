@@ -242,6 +242,9 @@ export const CertificatesPanel: React.FC<{
   const certificatePreviewRef =
     useRef<HTMLDivElement>(null);
 
+  const legacyCertificatePreviewRef =
+    useRef<HTMLDivElement>(null);
+
   const rankCertificatePreviewRef =
     useRef<HTMLDivElement>(null);
 
@@ -333,6 +336,7 @@ export const CertificatesPanel: React.FC<{
   const feedbackSnapshot: CertificationDecisionSnapshot | undefined =
     selectedCertification?.decisionSnapshot ?? eligibilityPreview?.decision;
   const feedbackOutcome = feedbackSnapshot?.outcome;
+  const metTopics = [...new Set(feedbackSnapshot?.metTopics ?? [])];
   const missingTopics = [...new Set(feedbackSnapshot?.missingTopics ?? [])];
   const unassessedTopics = [...new Set([
     ...(feedbackSnapshot?.unassessedConcepts ?? []),
@@ -340,6 +344,7 @@ export const CertificatesPanel: React.FC<{
   ])];
   const hasEligibilityFeedback = !!feedbackSnapshot && (
     ['incomplete', 'insufficient_evidence', 'not_eligible'].includes(feedbackOutcome ?? '') ||
+    metTopics.length > 0 ||
     missingTopics.length > 0 ||
     unassessedTopics.length > 0
   );
@@ -411,6 +416,17 @@ export const CertificatesPanel: React.FC<{
       alert(
         'The certificate could not be printed. Please try again.'
       );
+    }
+  };
+
+  const handlePrintLegacyIndividualCertificate = async () => {
+    if (!legacyCertificatePreviewRef.current) return;
+
+    try {
+      await printCertificate(legacyCertificatePreviewRef.current, 'normal');
+    } catch (error) {
+      console.error(error);
+      alert('The individual certificate could not be printed. Please try again.');
     }
   };
 
@@ -524,6 +540,20 @@ export const CertificatesPanel: React.FC<{
                   ? t('certificate.skill.requirementsNotMetMessage')
                   : t('certificate.skill.incompleteMessage')}
               </p>
+              {metTopics.length > 0 && (
+                <div className="mt-3">
+                  <p className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+                    {t('certificate.skill.topicsMet')}
+                  </p>
+                  <ul className="mt-2 flex flex-wrap gap-2">
+                    {metTopics.map(topic => (
+                      <li key={topic} className="rounded-md border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-900 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200">
+                        {topic}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {missingTopics.length > 0 && (
                 <div className="mt-3">
                   <p className="text-xs font-semibold text-amber-900 dark:text-amber-200">
@@ -569,9 +599,9 @@ export const CertificatesPanel: React.FC<{
             </div>
           ) : !certificateView.canPrint ? (
             <div className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
-              <h3 className="font-bold">{t('certificate.skill.legacyTitle')}</h3>
+              <h3 className="font-bold">{t('certificate.skill.levelsUnavailableTitle')}</h3>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                {t('certificate.skill.legacyRecord')}
+                {t('certificate.skill.levelsUnavailableMessage')}
               </p>
             </div>
           ) : (
@@ -597,6 +627,258 @@ export const CertificatesPanel: React.FC<{
           )}
         </section>
       )}
+
+      {/* Existing individual certificate design retained separately from skill certification */}
+      {variant !== 'ranked' && <div className="max-w-4xl space-y-3">
+        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+          Existing individual certificate
+        </h3>
+        <div
+          ref={legacyCertificatePreviewRef}
+          data-certificate-preview
+          className={`aspect-[297/210] overflow-hidden rounded-2xl border-4 shadow-lg ${
+            isClassOne
+              ? 'border-orange-400 bg-white'
+              : isClassTwo
+                ? 'border-[#0D99FF] bg-[#CFE9FB] p-2'
+                : 'border-amber-300 bg-[#fffdf8]'
+          }`}
+        >
+          <div
+            className={
+              isClassTwo
+                ? ''
+                : `h-3 ${
+                    isClassOne
+                      ? 'bg-gradient-to-r from-rose-500 via-orange-500 to-amber-300'
+                      : 'bg-gradient-to-r from-rose-500 via-orange-400 to-amber-300'
+                  }`
+            }
+          />
+
+          <div
+            className={`relative px-6 py-10 text-center sm:px-12 ${
+              isClassTwo
+                ? 'h-full rounded-xl border-2 border-[#0D99FF]'
+                : ''
+            }`}
+          >
+            {isClassOne ? (
+              <>
+                <div className="absolute left-4 top-3 text-6xl text-amber-400">
+                  ☀
+                </div>
+                <div className="absolute left-4 top-20 -rotate-12 text-[10px] font-black text-cyan-500">
+                  FANTASTIC!
+                </div>
+                <div className="absolute right-5 top-7 rotate-12 rounded-t-full border-8 border-b-0 border-orange-500 bg-cyan-400 px-3 py-2 text-sm font-black text-white">
+                  Brilliant!
+                </div>
+                <div className="absolute bottom-5 left-7 text-3xl text-amber-400">
+                  ★ ✦
+                </div>
+                <div className="absolute bottom-4 right-8 text-4xl">
+                  🏆
+                </div>
+              </>
+            ) : isClassTwo ? (
+              <>
+                <div className="certificate-star absolute left-3 top-2 text-3xl">
+                  ★
+                </div>
+                <div className="certificate-star absolute left-9 top-9 text-base">
+                  ★
+                </div>
+                <div className="certificate-star absolute left-14 top-6 text-xs">
+                  ★
+                </div>
+                <div className="certificate-star absolute right-4 top-2 text-3xl">
+                  ★
+                </div>
+                <div className="certificate-star absolute bottom-3 left-6 text-base">
+                  ★
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="absolute left-5 top-5 text-4xl text-amber-400">
+                  ★
+                </div>
+                <div className="absolute right-6 top-7 text-4xl text-teal-500">
+                  ✦
+                </div>
+                <div className="absolute bottom-5 left-8 text-3xl text-orange-400">
+                  ✶
+                </div>
+                <div className="absolute bottom-5 right-8 text-3xl text-rose-500">
+                  ✹
+                </div>
+                <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border-4 border-orange-500 bg-amber-300 text-3xl text-white shadow-[0_0_0_5px_#fffdf8,0_0_0_8px_#14b8a6]">
+                  ★
+                </div>
+              </>
+            )}
+
+            <p
+              className={`mt-5 text-[10px] font-bold uppercase tracking-[0.25em] ${
+                isClassTwo
+                  ? 'text-[#0D99FF]'
+                  : 'text-teal-700'
+              }`}
+            >
+              FLN Portal · Foundational Literacy &amp; Numeracy
+            </p>
+
+            <h3
+              className={`mt-3 text-3xl font-bold sm:text-4xl ${
+                isClassTwo
+                  ? 'font-script font-normal text-[#0D99FF] normal-case'
+                  : `text-slate-900 ${
+                      isClassOne
+                        ? 'font-sans'
+                        : 'font-serif'
+                    }`
+              }`}
+            >
+              Certificate of
+            </h3>
+
+            <p
+              className={`mt-1 text-3xl sm:text-5xl ${
+                isClassTwo
+                  ? 'font-hand font-bold normal-case tracking-normal text-[#0D99FF] text-4xl sm:text-6xl'
+                  : `font-black uppercase tracking-wider text-orange-500 ${
+                      isClassOne ? 'font-sans' : ''
+                    }`
+              }`}
+            >
+              Excellence
+            </p>
+
+            <p
+              className={`mt-7 text-base ${
+                isClassTwo
+                  ? 'text-[#0D99FF]'
+                  : 'text-slate-600'
+              }`}
+            >
+              This certificate is proudly presented to
+            </p>
+
+            <p
+              className={`mx-auto mt-3 max-w-xl border-b-2 px-4 pb-2 text-2xl font-bold sm:text-4xl ${
+                isClassTwo
+                  ? 'border-[#0D99FF] text-[#1E1E1E]'
+                  : 'border-slate-700 text-blue-700'
+              }`}
+            >
+              {selectedStudent.name}
+            </p>
+
+            <p
+              className={`mx-auto mt-6 max-w-2xl text-sm leading-6 ${
+                isClassTwo
+                  ? 'text-[#0D99FF]'
+                  : 'text-slate-600'
+              }`}
+            >
+              for dedication and progress in foundational literacy
+              and numeracy.
+            </p>
+
+            <div className="mx-auto mt-7 grid max-w-2xl grid-cols-1 gap-3 sm:grid-cols-3">
+              {[
+                [
+                  'Class',
+                  `${selectedStudent.classGroup} - ${selectedStudent.section}`,
+                ],
+                [
+                  'Current Level',
+                  `L${selectedStudent.currentLevel}.${selectedStudent.currentSubLevel ?? 0}`,
+                ],
+                [
+                  'Learning Streak',
+                  `${selectedStudent.streak} days`,
+                ],
+              ].map(([label, value]) => (
+                <div
+                  key={label}
+                  className={`rounded-xl border px-3 py-3 text-xs font-bold ${
+                    isClassTwo
+                      ? 'border-[#0D99FF] bg-white text-[#0D99FF]'
+                      : 'border-cyan-200 bg-cyan-50 text-cyan-900'
+                  }`}
+                >
+                  {label}
+                  <span
+                    className={`mt-1 block text-lg ${
+                      isClassTwo
+                        ? 'text-[#0D99FF]'
+                        : 'text-teal-700'
+                    }`}
+                  >
+                    {value}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div
+              className={`mx-auto mt-10 grid max-w-xl grid-cols-2 gap-10 text-xs ${
+                isClassTwo
+                  ? 'text-[#0D99FF]'
+                  : 'text-slate-600'
+              }`}
+            >
+              <div className="pt-2">
+                <strong
+                  className={`block ${
+                    isClassTwo
+                      ? 'text-[#1E1E1E]'
+                      : 'text-slate-800'
+                  }`}
+                >
+                  {new Date().toLocaleDateString('en-IN', {
+                    day: 'numeric',
+                    month: 'long',
+                    year: 'numeric',
+                  })}
+                </strong>
+                Date issued
+              </div>
+
+              <div
+                className={`border-t pt-2 ${
+                  isClassTwo
+                    ? 'border-[#0D99FF]'
+                    : 'border-slate-600'
+                }`}
+              >
+                <strong
+                  className={`block ${
+                    isClassTwo
+                      ? 'text-[#1E1E1E]'
+                      : 'text-slate-800'
+                  }`}
+                >
+                  {currentUser.name}
+                </strong>
+                Teacher signature
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-5 flex justify-end">
+          <button
+            onClick={() => void handlePrintLegacyIndividualCertificate()}
+            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700"
+          >
+            <Printer className="h-4 w-4" />
+            Print Certificate
+          </button>
+        </div>
+      </div>}
 
       {/* Ranked students */}
       {variant !== 'individual' && <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-900">
