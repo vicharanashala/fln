@@ -42,6 +42,7 @@
     "test:error-classification": "tsx src/errorClassification.test.ts",
     "test:paper-lock": "tsx src/paperLock.test.ts",
     "test:competency-prerequisites": "tsx src/competencyPrerequisites.test.ts",
+    "test:readiness-band": "tsx src/__checks__/readyForClass1Band.check.ts",
     "test:balvatika-stage": "tsx --test src/config/curriculumMap.test.ts",
     "test:choice-error-tags": "tsx --test tests/choice-error-tags.test.ts",
     "test:concept-mastery": "tsx --test tests/concept-mastery-diagnostic.test.ts",
