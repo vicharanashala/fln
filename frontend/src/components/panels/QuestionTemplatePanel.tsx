@@ -9,6 +9,12 @@ import type {
   ParamCatalog,
   ImportResult,
 } from '../../types';
+import {
+  QUESTION_FAMILIES,
+  QUESTION_FAMILY_LABELS,
+  isQuestionFamily,
+  type QuestionFamily,
+} from '../../utils/questionFamily';
 
 const MAX_INTENT_CHARS = 2000;
 
@@ -53,12 +59,15 @@ export const QuestionTemplatePanel: React.FC = () => {
   const [skills, setSkills] = useState<string[]>([]);
   const [subskills, setSubskills] = useState<string[]>([]);
   const [generationIntent, setGenerationIntent] = useState('');
-  const [questionFamily, setQuestionFamily] = useState<'counting' | 'operation'>('operation');
+  const [questionFamily, setQuestionFamily] = useState<QuestionFamily>('operation');
   const [assessmentMode, setAssessmentMode] = useState<'written' | 'observed' | 'both'>('written');
   const [svgThemeIds, setSvgThemeIds] = useState<string[]>([]);
   const [params, setParams] = useState<QuestionTemplateParams>(EMPTY_PARAMS);
   const [name, setName] = useState('');
   const [tagsText, setTagsText] = useState('');
+  const [errorTag, setErrorTag] = useState('');
+  const [errorTagTopic, setErrorTagTopic] = useState('counting');
+  const [errorTagOptions, setErrorTagOptions] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -70,6 +79,8 @@ export const QuestionTemplatePanel: React.FC = () => {
 
   // CSV import
   const [showImport, setShowImport] = useState(false);
+  const [templateStage, setTemplateStage] = useState('');
+  const selectedTemplateStage = levelMap?.stages?.find(stage => stage.stage === templateStage);
   const [csvText, setCsvText] = useState('');
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [importing, setImporting] = useState(false);
@@ -79,6 +90,7 @@ export const QuestionTemplatePanel: React.FC = () => {
   const [filterSkill, setFilterSkill] = useState('');
   const [filterTag, setFilterTag] = useState('');
   const [filterMode, setFilterMode] = useState('');
+  const [filterStatus, setFilterStatus] = useState('');
 
   const loadAll = async () => {
     try {
@@ -117,6 +129,23 @@ export const QuestionTemplatePanel: React.FC = () => {
     return () => clearTimeout(t);
   }, [toast]);
 
+  useEffect(() => {
+    if (!errorTagTopic) {
+      setErrorTagOptions([]);
+      return;
+    }
+    let cancelled = false;
+    apiFetch(`/api/error-tags?topic=${encodeURIComponent(errorTagTopic)}`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (!cancelled && data?.tags) {
+          setErrorTagOptions(data.tags);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [errorTagTopic]);
+
   const selectedLevel = useMemo(
     () => (level === '' ? undefined : levelMap?.levels.find(l => l.levelNumber === level)),
     [level, levelMap]
@@ -144,8 +173,8 @@ export const QuestionTemplatePanel: React.FC = () => {
   const isFillBlanks = params.answerType === 'fill-blanks';
   const isNumberFamily = questionFamily === 'operation' || questionFamily === 'counting';
 
-  const handleQuestionFamilyChange = (nextFamily: string) => {
-    setQuestionFamily(nextFamily as any);
+  const handleQuestionFamilyChange = (nextFamily: QuestionFamily) => {
+    setQuestionFamily(nextFamily);
     setFormError(null);
     const isNum = nextFamily === 'operation' || nextFamily === 'counting';
     if (!isNum) {
@@ -232,6 +261,7 @@ export const QuestionTemplatePanel: React.FC = () => {
     setParams(EMPTY_PARAMS);
     setName('');
     setTagsText('');
+    setErrorTag('');
     setFormError(null);
     setDuplicateWarning(null);
   };
@@ -260,6 +290,7 @@ export const QuestionTemplatePanel: React.FC = () => {
     });
     setName(t.name);
     setTagsText(t.tags.join(', '));
+    setErrorTag(t.errorTag ?? '');
     setFormError(null);
     setDuplicateWarning(null);
     setOpenGroup({ numbers: true, operations: true, answer: true, subject: true });
@@ -291,6 +322,8 @@ export const QuestionTemplatePanel: React.FC = () => {
         ...params,
         name: name.trim(),
         tags: tagsText.split(',').map(s => s.trim()).filter(Boolean),
+        errorTag: errorTag || undefined,
+        topic: errorTagTopic || undefined,
       };
 
       const res = editingId
@@ -380,12 +413,14 @@ export const QuestionTemplatePanel: React.FC = () => {
    */
   const downloadCsvTemplate = async () => {
     try {
-      const res = await apiFetch('/api/question-templates/csv-template.zip');
+      const res = await apiFetch('/api/question-templates/csv-template.zip'
+        + (templateStage ? '?stage=' + encodeURIComponent(templateStage) : ''));
       if (!res.ok) { setToast('Could not download the template and references.'); return; }
       const url = URL.createObjectURL(await res.blob());
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'question-authoring-template.zip';
+      const slug = selectedTemplateStage ? '-' + selectedTemplateStage.label.toLowerCase().replace(/\s+/g, '-') : '';
+      a.download = `question-authoring-template${slug}.zip`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -405,8 +440,9 @@ export const QuestionTemplatePanel: React.FC = () => {
     (filterLevel === '' || t.levelNumber === filterLevel) &&
     (filterSkill === '' || t.skills.includes(filterSkill)) &&
     (filterTag === '' || t.tags.includes(filterTag)) &&
-    (filterMode === '' || (t.assessmentMode ?? 'written') === filterMode)
-  ), [templates, filterLevel, filterSkill, filterTag, filterMode]);
+    (filterMode === '' || (t.assessmentMode ?? 'written') === filterMode) &&
+    (filterStatus === '' || (t.status ?? 'approved') === filterStatus)
+  ), [templates, filterLevel, filterSkill, filterTag, filterMode, filterStatus]);
 
   if (loading) {
     return <div className="p-6 text-zinc-500 dark:text-zinc-400">Loading questions…</div>;
@@ -615,10 +651,10 @@ export const QuestionTemplatePanel: React.FC = () => {
               <div>
                 <div className={labelCls}>Kind of question</div>
                 <div className="mt-1 flex flex-wrap gap-2">
-                  {(catalog?.questionFamily ?? ['counting', 'operation']).map(f => (
+                  {(catalog?.questionFamily?.filter(isQuestionFamily) ?? QUESTION_FAMILIES).map(f => (
                     <button key={f} type="button" onClick={() => handleQuestionFamilyChange(f)}
                       aria-pressed={questionFamily === f} className={chipCls(questionFamily === f)}>
-                      {f === 'counting' ? 'Counting a picture' : f === 'operation' ? 'Number operation' : f}
+                      {QUESTION_FAMILY_LABELS[f]}
                     </button>
                   ))}
                 </div>
@@ -754,6 +790,26 @@ export const QuestionTemplatePanel: React.FC = () => {
               <input id="qt-tags" value={tagsText} className={inputCls} onChange={e => setTagsText(e.target.value)}
                 placeholder="e.g. baseline, revision" />
             </div>
+            <div>
+              <label htmlFor="qt-error-topic" className={labelCls}>Error Tag Topic</label>
+              <select id="qt-error-topic" value={errorTagTopic} className={inputCls}
+                onChange={e => { setErrorTagTopic(e.target.value); setErrorTag(''); }}>
+                <option value="counting">Counting</option>
+                <option value="shapes">Shapes</option>
+                <option value="patterns">Patterns</option>
+                <option value="literacy">Literacy</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="qt-error-tag" className={labelCls}>Error Tag (optional)</label>
+              <select id="qt-error-tag" value={errorTag} className={inputCls}
+                onChange={e => setErrorTag(e.target.value)}>
+                <option value="">None</option>
+                {errorTagOptions.map(tag => (
+                  <option key={tag} value={tag}>{tag}</option>
+                ))}
+              </select>
+            </div>
           </div>
 
           {formError && (
@@ -778,13 +834,29 @@ export const QuestionTemplatePanel: React.FC = () => {
       {/* CSV import */}
       {showImport && (
         <div className={cardCls}>
-          <div className="flex items-center justify-between mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
             <h3 className="text-lg font-semibold text-zinc-900 dark:text-white">Bulk upload</h3>
+            <label className="text-sm text-zinc-600 dark:text-zinc-300">
+              Template stage
+              <select id="template-stage" value={templateStage} onChange={e => setTemplateStage(e.target.value)}
+                className="ml-2 rounded border border-zinc-300 bg-white p-2 dark:border-zinc-700 dark:bg-zinc-900">
+                <option value="">All stages</option>
+                {(levelMap?.stages ?? []).map(stage => (
+                  <option key={stage.stage} value={stage.stage}>{stage.label}</option>
+                ))}
+              </select>
+            </label>
             <button type="button" onClick={downloadCsvTemplate}
               className="text-sm text-indigo-600 dark:text-indigo-400 hover:underline">
               Download template + references (ZIP)
             </button>
           </div>
+          {selectedTemplateStage && (
+            <p className="mb-2 text-sm text-zinc-600 dark:text-zinc-300">
+              {selectedTemplateStage.label}: levels {selectedTemplateStage.firstLevel}–{selectedTemplateStage.lastLevel}
+              {' '}({selectedTemplateStage.levelCount} levels)
+            </p>
+          )}
 
           <p className="text-sm text-zinc-600 dark:text-zinc-300">
             Every row is checked before anything is saved. If any row has a problem, nothing is imported and
@@ -835,10 +907,18 @@ export const QuestionTemplatePanel: React.FC = () => {
               {importResult.dryRun && importResult.errors.length === 0 && (
                 <div className="rounded-md border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-900/20 px-3 py-2 text-emerald-800 dark:text-emerald-300">
                   {importResult.wouldImport} row(s) are ready to import.
+                  {(importResult.wouldSkip ?? 0) > 0 &&
+                    ` ${importResult.wouldSkip} row(s) are identical to existing templates and will be skipped.`}
                   {(importResult.alreadyExists?.length ?? 0) > 0 &&
                     ` ${importResult.alreadyExists!.length} of them repeat a variation that already exists.`}
                   {(importResult.repeatedInFile?.length ?? 0) > 0 &&
                     ` ${importResult.repeatedInFile!.length} variation(s) appear more than once in this file.`}
+                </div>
+              )}
+              {!importResult.dryRun && importResult.errors.length === 0 && importResult.imported !== undefined && (
+                <div className="rounded-md border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-900/20 px-3 py-2 text-emerald-800 dark:text-emerald-300">
+                  {importResult.imported} template(s) imported.
+                  {(importResult.skippedIdentical ?? 0) > 0 && ` ${importResult.skippedIdentical} skipped as identical.`}
                 </div>
               )}
             </div>
@@ -876,6 +956,14 @@ export const QuestionTemplatePanel: React.FC = () => {
               <option value="observed">observed</option>
               <option value="both">both</option>
             </select>
+            <select aria-label="Filter by status" value={filterStatus} onChange={e => setFilterStatus(e.target.value)}
+              className="rounded-md border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm text-zinc-900 dark:text-white">
+              <option value="">All statuses</option>
+              <option value="approved">approved</option>
+              <option value="pendingApproval">pendingApproval</option>
+              <option value="draft">draft</option>
+              <option value="rejected">rejected</option>
+            </select>
           </div>
         </div>
 
@@ -895,6 +983,7 @@ export const QuestionTemplatePanel: React.FC = () => {
                   <th className="py-2 pr-3 font-medium">What it asks for</th>
                   <th className="py-2 pr-3 font-medium">Skills</th>
                   <th className="py-2 pr-3 font-medium">Mode</th>
+                  <th className="py-2 pr-3 font-medium">Status</th>
                   <th className="py-2 pr-3 font-medium">Tags</th>
                   <th className="py-2 pr-3 font-medium">Created by</th>
                   <th className="py-2 font-medium">Actions</th>
@@ -915,6 +1004,19 @@ export const QuestionTemplatePanel: React.FC = () => {
                     <td className="py-3 pr-3">
                       <span className="inline-flex items-center rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/50 px-2 py-0.5 text-xs font-medium text-zinc-600 dark:text-zinc-400">
                         {t.assessmentMode ?? 'written'}
+                      </span>
+                    </td>
+                    <td className="py-3 pr-3">
+                      <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium ${
+                        (t.status ?? 'approved') === 'approved'
+                          ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                          : (t.status ?? 'approved') === 'pendingApproval'
+                          ? 'border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
+                          : (t.status ?? 'approved') === 'rejected'
+                          ? 'border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
+                          : 'border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/50 text-zinc-600 dark:text-zinc-400'
+                      }`}>
+                        {t.status ?? 'approved'}
                       </span>
                     </td>
                     <td className="py-3 pr-3 text-zinc-500 dark:text-zinc-400">{t.tags.length ? t.tags.join(', ') : '—'}</td>
