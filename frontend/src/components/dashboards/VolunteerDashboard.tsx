@@ -16,12 +16,20 @@ import { RosterSkeleton } from '../ui/RosterSkeleton';
 import { EmptyStateCard } from '../ui/EmptyStateCard';
 import { School } from 'lucide-react';
 
+const ROSTER_PAGE_SIZE = 200;
+
 
 export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) => {
   const [classes, setClasses] = useState<ClassGroup[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
   const [activeClass, setActiveClass] = useState<ClassGroup | null>(null);
   const [dashboardLoading, setDashboardLoading] = useState(true);
+  const [studentsLoading, setStudentsLoading] = useState(false);
+  const [totalStudents, setTotalStudents] = useState(0);
+  const [page, setPage] = useState(1);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [refreshVersion, setRefreshVersion] = useState(0);
 
   const [diagnosticStudent, setDiagnosticStudent] = useState<Student | null>(null);
   const [baselineStudent, setBaselineStudent] = useState<Student | null>(null);
@@ -59,29 +67,72 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
     }
   };
 
+  const refreshStudents = () => setRefreshVersion(value => value + 1);
+
   const fetchVolunteerData = async () => {
     setDashboardLoading(true);
     try {
-      const clsRes = await apiFetch('/api/classes', { headers: { 'Authorization': `Bearer ${token}` } });
+      const clsRes = await apiFetch('/api/classes', { headers: { Authorization: 'Bearer ' + token } });
+      if (!clsRes.ok) throw new Error('Unable to load assigned classes');
       const clsData = await clsRes.json();
       if (Array.isArray(clsData)) {
         setClasses(clsData);
-        if (clsData.length > 0) setActiveClass(clsData[0]);
+        setActiveClass(current => current && clsData.some((item: ClassGroup) => item.id === current.id) ? current : (clsData[0] || null));
       }
-
-      const stdRes = await apiFetch('/api/students', { headers: { 'Authorization': `Bearer ${token}` } });
-      const stdData = await stdRes.json();
-      if (Array.isArray(stdData)) setStudents(stdData);
     } catch (err) {
       console.error(err);
     } finally {
       setDashboardLoading(false);
     }
   };
-
   useEffect(() => {
     fetchVolunteerData();
   }, [token]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(searchQuery.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  useEffect(() => { setPage(1); }, [activeClass?.id, debouncedSearch]);
+
+  useEffect(() => {
+    if (!activeClass) {
+      setStudents([]);
+      setTotalStudents(0);
+      setStudentsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setStudentsLoading(true);
+    const params = new URLSearchParams({
+      limit: String(ROSTER_PAGE_SIZE),
+      offset: String((page - 1) * ROSTER_PAGE_SIZE),
+      sort: 'latest',
+      classGroup: activeClass.className,
+      section: activeClass.section,
+    });
+    if (activeClass.schoolId) params.set('schoolId', activeClass.schoolId);
+    if (debouncedSearch) params.set('q', debouncedSearch);
+    apiFetch('/api/students?' + params.toString(), { headers: { Authorization: 'Bearer ' + token } })
+      .then(async response => {
+        if (!response.ok) throw new Error('Unable to load classroom roster');
+        const data = await response.json();
+        if (cancelled) return;
+        if (!Array.isArray(data)) throw new Error('Unexpected student list response');
+        setStudents(data as Student[]);
+        const count = Number(response.headers.get('X-Total-Count') || data.length);
+        setTotalStudents(Number.isFinite(count) ? count : data.length);
+      }).catch(err => {
+        if (cancelled) return;
+        console.error(err);
+        setStudents([]);
+        setTotalStudents(0);
+      }).finally(() => {
+        if (!cancelled) setStudentsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [token, activeClass?.id, activeClass?.className, activeClass?.section, activeClass?.schoolId, page, debouncedSearch, refreshVersion]);
 
   if (diagnosticStudent) {
     return (
@@ -90,7 +141,7 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
         token={token}
         onComplete={() => {
           setDiagnosticStudent(null);
-          fetchVolunteerData();
+          refreshStudents();
         }}
         onCancel={() => {
           setDiagnosticStudent(null);
@@ -104,13 +155,13 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
       <BaselineUpload
         student={baselineStudent}
         token={token}
-        onPlaced={() => fetchVolunteerData()}
+        onPlaced={() => setRefreshVersion(value => value + 1)}
         onBack={() => setBaselineStudent(null)}
       />
     );
   }
 
-  const classStudents = activeClass ? students.filter(s => s.classGroup === activeClass.className && s.section === activeClass.section) : [];
+  const classStudents = students;
 
   if (dashboardLoading) {
     return (
@@ -176,7 +227,24 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
         ))}
       </div>
 
-      {activeClass && (classStudents.length > 0 ? (
+      {activeClass && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={event => setSearchQuery(event.target.value)}
+            placeholder="Search classroom students by name or ID"
+            aria-label="Search classroom students"
+            className="w-full max-w-md px-3 py-2 text-sm border border-zinc-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-slate-900"
+          />
+          <span className="text-xs text-zinc-500 dark:text-zinc-400">
+            {studentsLoading ? 'Loading…' : totalStudents.toLocaleString() + ' students'}
+          </span>
+        </div>
+      )}
+      {activeClass && (studentsLoading ? (
+        <div className="py-8 text-center text-sm text-zinc-500 dark:text-zinc-400">Loading classroom students…</div>
+      ) : classStudents.length > 0 ? (
         <div className="space-y-6">
           {/* Issue #166: Diagnostic Paper Generator + Level-Wise Paper Generator
               + Exam Worksheets Engine cards removed from this dashboard. They
@@ -191,7 +259,7 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
 
           <div className="bg-white dark:bg-slate-900 border border-zinc-200 dark:border-slate-700 rounded-xl shadow-sm overflow-hidden">
             <div className="p-4 border-b border-zinc-150 dark:border-zinc-800 flex justify-between items-center bg-zinc-50/50 dark:bg-zinc-800/50">
-              <h3 className="font-display font-medium text-zinc-900 dark:text-white text-sm">Classroom Student Roster ({classStudents.length})</h3>
+              <h3 className="font-display font-medium text-zinc-900 dark:text-white text-sm">Classroom Student Roster ({totalStudents})</h3>
             </div>
             <div className="p-4">
               {(() => {
@@ -254,9 +322,17 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
                   }
                 ];
                 return (
-                  <Table data={classStudents} columns={studentColumns} searchPlaceholder="Search roster by name..." searchKey="name" />
+                  <Table data={classStudents} columns={studentColumns} searchPlaceholder="Search this page by name..." searchKey="name" />
                 );
               })()}
+              <div className="mt-4 flex items-center justify-between gap-3 text-xs text-zinc-500 dark:text-zinc-400">
+                <span>{totalStudents === 0 ? '0 records' : 'Showing ' + ((page - 1) * ROSTER_PAGE_SIZE + 1).toLocaleString() + '–' + Math.min(page * ROSTER_PAGE_SIZE, totalStudents).toLocaleString() + ' of ' + totalStudents.toLocaleString()}</span>
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => setPage(value => Math.max(1, value - 1))} disabled={page <= 1 || studentsLoading} className="px-3 py-1.5 rounded border border-zinc-200 dark:border-zinc-700 disabled:opacity-40">Previous</button>
+                  <span>Page {page} of {Math.max(1, Math.ceil(totalStudents / ROSTER_PAGE_SIZE))}</span>
+                  <button type="button" onClick={() => setPage(value => Math.min(Math.max(1, Math.ceil(totalStudents / ROSTER_PAGE_SIZE)), value + 1))} disabled={studentsLoading || page >= Math.max(1, Math.ceil(totalStudents / ROSTER_PAGE_SIZE))} className="px-3 py-1.5 rounded border border-zinc-200 dark:border-zinc-700 disabled:opacity-40">Next</button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
