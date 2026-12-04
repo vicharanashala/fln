@@ -1,5 +1,5 @@
 import { computeConceptMastery, ConceptMasteryResult } from './skillStatus';
-import { getLevelForConcept } from '../config/curriculumMap';
+import { getLevelForConcept, isBalvatikaStage } from '../config/curriculumMap';
 import { dbStore, CycleName } from '../db';
 
 /**
@@ -99,7 +99,10 @@ export async function computeClass1ReadinessBand(
   const student = await dbStore.getStudentById(studentId);
   if (!student) return null;
 
-  const conceptRatings = (await computeConceptMastery(studentId)) || {};
+  // The band is only for children in the year before Class 1 (Balvatika stage).
+  if (!student.currentLevel || !isBalvatikaStage(student.currentLevel)) return null;
+
+  const conceptRatings = (await computeConceptMastery(studentId, cycle)) || {};
   const observations = await dbStore.getObservationRecordsForStudent(studentId, cycle);
 
   const mergedRatings: Record<string, ConceptMasteryResult> = { ...conceptRatings };
