@@ -37,7 +37,8 @@ function summariseForReview(decision: EligibilityDecision): string {
  */
 export async function runCertificationEligibilityForStudent(
   student: Student,
-  evaluatedAt: string = new Date().toISOString()
+  evaluatedAt: string = new Date().toISOString(),
+  levels: Record<string, import('../db').ConceptLevel | 'not_yet_assessed'> = {}
 ): Promise<void> {
   const classNumber = parseClassNumber(student.classGroup);
   if (classNumber === null || classNumber < 0 || classNumber > 3) {
@@ -54,8 +55,9 @@ export async function runCertificationEligibilityForStudent(
 
   // #838 supplies the evidence resolver. Do not convert legacy topic strings
   // (e.g. "Number Sense") into concept ids: that would fabricate evidence.
-  const decision = decideCertification(core, {}, evaluatedAt);
-  const hasEvidence = Object.keys(decision.conceptLevels).length > 0;
+  const decision = decideCertification(core, levels, evaluatedAt);
+  const hasEvidence = Object.keys(decision.conceptLevels).length > 0 ||
+    decision.unassessedConcepts.length < core.length;
   if (!hasEvidence) return;
 
   const existing = await dbStore.getCertificationByStudentClassLevel(
