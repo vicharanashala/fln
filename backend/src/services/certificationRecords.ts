@@ -55,10 +55,10 @@ export async function runCertificationEligibilityForStudent(
 
   // #838 supplies the evidence resolver. Do not convert legacy topic strings
   // (e.g. "Number Sense") into concept ids: that would fabricate evidence.
+  // An explicit not_yet_assessed value is still evidence that this concept was
+  // considered, so only an entirely empty input is treated as "no trigger".
+  if (Object.keys(levels).length === 0) return;
   const decision = decideCertification(core, levels, evaluatedAt);
-  const hasEvidence = Object.keys(decision.conceptLevels).length > 0 ||
-    decision.unassessedConcepts.length < core.length;
-  if (!hasEvidence) return;
 
   const existing = await dbStore.getCertificationByStudentClassLevel(
     student.id,
@@ -120,10 +120,12 @@ export async function runCertificationEligibilityForStudent(
     });
     return;
   } else if (existing.status === 'review_needed') {
+    // Keep the manual review state, but refresh the stored levels and missing
+    // concept list so the reviewer sees the latest evidence.
     reviewReason = summariseForReview(decision);
   }
 
-  if (nextStatus !== existing.status || reviewReason !== existing.reviewReason) {
+  if (nextStatus !== existing.status || reviewReason !== existing.reviewReason || existing.status === 'review_needed') {
     const updated = await dbStore.updateCertification(existing.id, {
       decisionSnapshot: decision,
       status: nextStatus,
