@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { getSeedCompetencyRequirements } from '../db';
 import { CURRICULUM_MAPPING } from '../config/curriculumMap';
+import { getAssessmentMode } from '../config/assessmentMode';
 
 const VALID_MODES = new Set(['written', 'observed', 'both']);
 const EXPECTED_CORE_COUNTS: Record<number, number> = { 0: 6, 1: 7, 2: 8, 3: 9 };
@@ -22,6 +23,8 @@ function main(): void {
     seen.add(requirement.conceptId);
     assert.equal(requirement.isCore, true, `all current seed rows are core: ${requirement.conceptId}`);
     assert.ok(VALID_MODES.has(requirement.assessmentMode), `invalid assessmentMode: ${requirement.conceptId}`);
+    assert.equal(requirement.assessmentMode, getAssessmentMode(requirement.conceptId),
+      `seed assessmentMode must match merged #850 registry for ${requirement.conceptId}`);
 
     const curriculum = Object.values(CURRICULUM_MAPPING).find(item => item.conceptId === requirement.conceptId);
     assert.ok(curriculum, `unknown curriculum concept: ${requirement.conceptId}`);
