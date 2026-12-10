@@ -19,11 +19,10 @@ interface Certification {
   classNumber: number;
   level: number;
   decisionSnapshot: {
-    outcome: 'eligible' | 'not_eligible' | 'insufficient_evidence';
     evaluatedAt: string;
-    metTopics: string[];
-    missingTopics: string[];
-    unassessedTopics: string[];
+    /** Optional for legacy records written before the concept-level contract. */
+    conceptLevels?: Record<string, 'Beginner' | 'Progressive' | 'Proficient'>;
+    unassessedConcepts?: string[];
   };
   status: CertificationStatus;
   version: number;
@@ -109,7 +108,7 @@ export const CertificationHistoryCard: React.FC<Props> = ({ studentId, token }) 
           <h4 className="text-xs font-mono font-bold text-slate-500 dark:text-slate-400 uppercase">Certification History</h4>
         </div>
         <p className="text-sm text-slate-500 dark:text-slate-400">
-          Not yet eligible — engine has not completed a re-evaluation.
+          No certification record is available yet.
         </p>
       </div>
     );
@@ -144,10 +143,21 @@ export const CertificationHistoryCard: React.FC<Props> = ({ studentId, token }) 
                 {c.issuedAt && (
                   <span className="opacity-70 ml-2">· issued {new Date(c.issuedAt).toLocaleDateString()}</span>
                 )}
-                {c.decisionSnapshot.outcome && (
-                  <span className="opacity-70 ml-2">· verdict: {c.decisionSnapshot.outcome.replace('_', ' ')}</span>
-                )}
+                <span className="opacity-70 ml-2">· evaluated {new Date(c.decisionSnapshot.evaluatedAt).toLocaleDateString()}</span>
               </div>
+              {Object.entries(c.decisionSnapshot.conceptLevels ?? {}).length > 0 && (
+                <ul className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1 text-xs">
+                  {Object.entries(c.decisionSnapshot.conceptLevels ?? {}).map(([conceptId, level]) => (
+                    <li key={conceptId} className="flex justify-between gap-2">
+                      <span className="font-mono">{conceptId}</span>
+                      <span>{level}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {(c.decisionSnapshot.unassessedConcepts ?? []).length > 0 && (
+                <p className="mt-2 text-xs">Not yet assessed: {(c.decisionSnapshot.unassessedConcepts ?? []).join(', ')}</p>
+              )}
               {c.reviewReason && (
                 <div className="mt-1 text-xs opacity-80">
                   Review reason: {c.reviewReason}
