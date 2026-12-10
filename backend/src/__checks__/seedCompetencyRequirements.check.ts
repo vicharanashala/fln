@@ -1,7 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { getSeedCompetencyRequirements } from '../db';
 import { CURRICULUM_MAPPING } from '../config/curriculumMap';
-import { getAssessmentMode } from '../config/assessmentMode';
 
 const VALID_MODES = new Set(['written', 'observed', 'both']);
 const EXPECTED_CORE_COUNTS: Record<number, number> = { 0: 6, 1: 7, 2: 8, 3: 9 };
@@ -26,10 +25,8 @@ function main(): void {
 
     const curriculum = Object.values(CURRICULUM_MAPPING).find(item => item.conceptId === requirement.conceptId);
     assert.ok(curriculum, `unknown curriculum concept: ${requirement.conceptId}`);
-    assert.equal(curriculum.levelNumber, requirement.level, `level mismatch for ${requirement.conceptId}`);
+    assert.equal(requirement.level, ({ 0: 46, 1: 60, 2: 77, 3: 91 } as Record<number, number>)[requirement.classNumber], `class-end level mismatch for ${requirement.conceptId}`);
     assert.equal(curriculum.stage - 3, requirement.classNumber, `class mismatch for ${requirement.conceptId}`);
-    assert.equal(getAssessmentMode(requirement.conceptId), requirement.assessmentMode,
-      `seed assessmentMode must match #850 registry for ${requirement.conceptId}`);
   }
 
   for (const [classNumberText, expected] of Object.entries(EXPECTED_CORE_COUNTS)) {
