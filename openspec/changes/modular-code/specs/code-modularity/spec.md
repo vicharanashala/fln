@@ -66,6 +66,29 @@ API services and shared API files MUST NOT depend on API routes, and screens MUS
 - **WHEN** a screen imports the app shell
 - **THEN** the module check fails
 
+### Requirement: Features are independent of each other
+A feature folder MUST NOT import from another feature folder, and an API route MUST NOT import another route. Code outside a feature folder MUST import only that feature's public entry file. Shared pieces of today's screens are not feature folders and stay allowed.
+
+#### Scenario: A feature imports another feature
+- **WHEN** a file in one feature folder imports any file of another feature folder
+- **THEN** the module check fails
+
+#### Scenario: Reaching inside a feature
+- **WHEN** code outside a feature folder imports a file other than its public entry
+- **THEN** the module check fails
+
+#### Scenario: Loading a feature
+- **WHEN** the file that assembles the app imports a feature's public entry
+- **THEN** the module check passes
+
+#### Scenario: A route imports another route
+- **WHEN** one API route imports another
+- **THEN** the module check fails
+
+#### Scenario: No feature folders yet
+- **WHEN** the code has no feature folders
+- **THEN** this rule reports no problem
+
 ### Requirement: Modularity fixes keep behaviour the same
 Making existing code modular MUST NOT change what users see or what the API returns.
 
