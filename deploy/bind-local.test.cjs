@@ -33,7 +33,9 @@ test('an explicit local address stays, and Express-style app.listen is covered',
   assert.strictEqual(addressOf(code).address, '127.0.0.1');
 });
 test('a socket path is left alone', () => {
-  const sock = path.join(require('node:os').tmpdir(), `bind-local-${process.pid}.sock`);
+  // Windows has named pipes instead of socket files.
+  const name = `bind-local-${process.pid}.sock`;
+  const sock = process.platform === 'win32' ? `\\\\.\\pipe\\${name}` : path.join(require('node:os').tmpdir(), name);
   const r = addressOf(serve(`s.listen(${JSON.stringify(sock)})`));
   assert.strictEqual(r, sock);
 });
