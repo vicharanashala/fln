@@ -62,8 +62,9 @@ Both gaps are tracked in [issue #740](https://github.com/vicharanashala/fln/issu
 
 On branch `fix/740-authorize-before-paper-lock`, I moved the student lookup and authorization ahead of the diagnostic lock and added a permission check before the single-student worksheet lock. The routes preserve the duplicate-request check for an authorized caller.
 
-To verify this, I wrote and executed a hermetic Node test script using mocked database stores. I proved mathematically that:
+To verify this, I wrote and executed a hermetic Node test script using mocked database stores. I checked that:
 - Requests for an unknown student return `404` with 0 locks written.
 - Requests from an unauthorized teacher return `403` with 0 locks written.
+- The automated test `backend/tests/authorize-before-lock.test.ts` is included in this pull request.
 
 I also successfully launched the backend server locally (`npm run dev`) connected to MongoDB and tested the local PDF generation fallback. Finally, I ensured the codebase remained clean by running the static type checker (`npm run lint` / `tsc --noEmit`), which passed with zero errors.

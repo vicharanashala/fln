@@ -43,6 +43,8 @@ const scenarios = [
   'unknown-student',
   'other-school-teacher',
   'other-block-admin',
+  'other-district-admin',
+  'other-state-admin',
   'own-block-admin',
   'superadmin',
   'existing-lock',
@@ -54,11 +56,26 @@ for (const route of routes) {
       const user =
         scenario === 'other-block-admin'
           ? { id: 'ba-2', email: 'ba2@example.test', role: UserRole.BLOCK_ADMIN, stateCode: 'ST1', districtCode: 'DT1', blockCode: 'BL2' }
-          : scenario === 'own-block-admin'
-            ? { id: 'ba-1', email: 'ba1@example.test', role: UserRole.BLOCK_ADMIN, stateCode: 'ST1', districtCode: 'DT1', blockCode: 'BL1' }
-            : scenario === 'superadmin'
-              ? { id: 'sa-1', email: 'sa@example.test', role: UserRole.SUPERADMIN }
-              : { id: 'teacher-1', email: 'teacher@example.test', role: UserRole.TEACHER, schoolId: 'school-1' };
+          : scenario === 'other-district-admin'
+            ? {
+                id: 'da-2',
+                email: 'da2@example.test',
+                role: UserRole.DISTRICT_ADMIN,
+                stateCode: 'ST1',
+                districtCode: 'DT2',
+              }
+            : scenario === 'other-state-admin'
+              ? {
+                  id: 'admin-2',
+                  email: 'admin2@example.test',
+                  role: UserRole.ADMIN,
+                  stateCode: 'ST2',
+                }
+              : scenario === 'own-block-admin'
+                ? { id: 'ba-1', email: 'ba1@example.test', role: UserRole.BLOCK_ADMIN, stateCode: 'ST1', districtCode: 'DT1', blockCode: 'BL1' }
+                : scenario === 'superadmin'
+                  ? { id: 'sa-1', email: 'sa@example.test', role: UserRole.SUPERADMIN }
+                  : { id: 'teacher-1', email: 'teacher@example.test', role: UserRole.TEACHER, schoolId: 'school-1' };
 
       const student = {
         id: 'student-1',
@@ -122,7 +139,12 @@ for (const route of routes) {
         assert.equal(response.status, 404, JSON.stringify(body));
         assert.equal(getLocks.mock.callCount(), 0);
         assert.equal(addLock.mock.callCount(), 0);
-      } else if (scenario === 'other-school-teacher' || scenario === 'other-block-admin') {
+      } else if (
+        scenario === 'other-school-teacher' ||
+        scenario === 'other-block-admin' ||
+        scenario === 'other-district-admin' ||
+        scenario === 'other-state-admin'
+      ) {
         assert.equal(response.status, 403, JSON.stringify(body));
         assert.equal(getLocks.mock.callCount(), 0);
         assert.equal(addLock.mock.callCount(), 0);
