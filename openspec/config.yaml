@@ -3,6 +3,8 @@ schema: spec-driven
 context: |
   FLN v2 rules, set by the project owner.
   - Modular code is a hard rule: changing one part must not break another.
+  - A new feature gets its own folder, src/features/<name>/ in its app, with one public entry file, index.ts or index.tsx. Features never import each other.
+  - Write each rule and fixed list once and use it everywhere. Do not add a second copy. Reviewers check this, because the module check cannot see copies.
   - Neat, readable code is expected. About 200 lines a file and 40 lines a function are guidelines, not limits. Never split a file only to meet a number.
   - Moving code must not change what the app does. Keep existing tests unchanged unless they import a moved name.
   - One file per commit (package.json may travel with package-lock.json), at most 10 commits per pull request.
