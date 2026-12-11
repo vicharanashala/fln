@@ -22,7 +22,7 @@ function walk(dir: string, out: string[] = []): string[] {
 
 const problems: string[] = [];
 for (const file of walk(ROOT)) {
-  const rel = path.relative(ROOT, file);
+  const rel = path.relative(ROOT, file).replaceAll(path.sep, '/'); // Windows uses backslashes
   if (ALLOWED.some(a => rel.startsWith(a)) || rel === 'scripts/check-levels.ts') continue;
   fs.readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
     if (PATTERNS.some(p => p.test(line))) problems.push(`${rel}:${i + 1}: ${line.trim()}`);
