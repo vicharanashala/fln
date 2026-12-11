@@ -1,0 +1,32 @@
+schema: spec-driven
+
+context: |
+  FLN v2 rules, set by the project owner.
+  - Modular code is a hard rule: changing one part must not break another.
+  - Neat, readable code is expected. About 200 lines a file and 40 lines a function are guidelines, not limits. Never split a file only to meet a number.
+  - Moving code must not change what the app does. Keep existing tests unchanged unless they import a moved name.
+  - One file per commit (package.json may travel with package-lock.json), at most 10 commits per pull request.
+  - Commit message: "area: what changed", at most 72 characters. The test commit comes first or last.
+  - Pull requests go to rebuild/v2 and name a board task as "Task: P2-06". The board, not OpenSpec, records who does what and whether it is done.
+  - Only Jinal mam merges and deploys. Never force-push.
+  - Content and curriculum decisions belong to Jinal mam and Amrita ma'am. Do not settle them in a spec.
+  - MongoDB, Express, React and Node only. No lint suppressions.
+  - Never write a password, key, connection string or child's personal data in any file.
+
+rules:
+  proposal:
+    - Name the board task, or say that one is still needed.
+    - Say what is out of scope.
+  specs:
+    - Cover the normal case, the empty case and wrong input where they apply.
+  design:
+    - List every file that uses the shared code being changed.
+  tasks:
+    - Give each pull request its own group, with at most 10 files.
+    - Each task changes one file, so that it can be one commit.
+
+operations:
+  apply:
+    guidance:
+      - Run npm run check before saying a group is finished.
+      - Ask before committing, pushing or opening a pull request.
