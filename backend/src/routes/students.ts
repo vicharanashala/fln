@@ -33,10 +33,70 @@ function toPublicStudent(s: Student): PublicStudent {
 }
 
 export function registerStudentRoutes(app: express.Express) {
+  // Compact roster metrics for dashboards. The response contains per-school
+  // aggregates rather than student documents, keeping analytics fast at scale.
+  app.get('/api/students/summary', async (req, res) => {
+    const user = getAuthUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+
+    try {
+
+    let schoolScope: string[] | undefined = [];
+    if (user.role === UserRole.SUPERADMIN) {
+      schoolScope = undefined;
+    } else if (user.role === UserRole.TEACHER || user.role === UserRole.SCHOOL) {
+      schoolScope = user.schoolId ? [user.schoolId] : [];
+    } else if (user.role === UserRole.VOLUNTEER) {
+      schoolScope = Array.isArray(user.assignedSchools) ? user.assignedSchools : [];
+    } else if ([UserRole.ADMIN, UserRole.DISTRICT_ADMIN, UserRole.BLOCK_ADMIN].includes(user.role)) {
+      const schools = await dbStore.getSchools({ fields: ['id', 'stateCode', 'districtCode', 'blockCode'] });
+      schoolScope = schools.filter(sc => adminAreaIncludesSchool(user, sc)).map(sc => sc.id);
+    }
+
+    const scopedStats = await dbStore.getSchoolStudentStats(schoolScope);
+    const bySchool: Record<string, { students: number; certified: number; pendingDiagnostic: number; averageLevel: number }> = {};
+    let students = 0;
+    let certified = 0;
+    let pendingDiagnostic = 0;
+    let levelTotal = 0;
+    for (const [schoolId, stats] of scopedStats) {
+      bySchool[schoolId] = stats;
+      students += stats.students;
+      certified += stats.certified;
+      pendingDiagnostic += stats.pendingDiagnostic;
+      levelTotal += stats.totalLevel;
+    }
+
+    const topStudents = await dbStore.getTopStudentsByLevel(5, schoolScope);
+    const byClass = await dbStore.getStudentClassStats(schoolScope);
+    res.json({
+      totals: {
+        students,
+        certified,
+        pendingDiagnostic,
+        averageLevel: students ? Math.round(levelTotal / students) : 0,
+      },
+      bySchool,
+      byClass,
+      topStudents: topStudents.map(student => ({
+        id: student.id,
+        name: student.name,
+        classGroup: student.classGroup,
+        currentLevel: student.currentLevel || 0,
+      })),
+    });
+    } catch (error) {
+      console.error('GET /api/students/summary failed:', error);
+      return res.status(500).json({ error: 'Unable to load student summary.' });
+    }
+  });
+
   // Students
   app.get('/api/students', async (req, res) => {
     const user = getAuthUser(req);
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
+
+    try {
 
     // The students collection has 86400+ docs in Atlas; without a server-side
     // limit a single query takes multi-seconds and the dashboard hangs. Push the
@@ -48,6 +108,11 @@ export function registerStudentRoutes(app: express.Express) {
     const requestedLimit = parseInt(String(req.query.limit ?? ''), 10);
     const requestedOffset = parseInt(String(req.query.offset ?? ''), 10) || 0;
     const wantAll = req.query.all === '1' || req.query.all === 'true';
+    // A full-roster request has no current superadmin screen consumer and can
+    // hold an unbounded Mongo cursor open for minutes. Require bounded pages.
+    if (wantAll && user.role === UserRole.SUPERADMIN) {
+      return res.status(400).json({ error: 'Superadmin roster requests must be paginated.' });
+    }
     const limit = wantAll
       ? 0
       : (Number.isFinite(requestedLimit) && requestedLimit > 0
@@ -55,18 +120,32 @@ export function registerStudentRoutes(app: express.Express) {
           : DEFAULT_LIMIT);
 
     // server-side role scoping
-    let schoolScope: string | string[] | undefined;
-    if (user.role === UserRole.TEACHER || user.role === UserRole.SCHOOL) {
-      schoolScope = user.schoolId;
+    let schoolScope: string | string[] | undefined = [];
+    if (user.role === UserRole.SUPERADMIN) {
+      schoolScope = undefined;
+    } else if (user.role === UserRole.TEACHER || user.role === UserRole.SCHOOL) {
+      schoolScope = user.schoolId ? [user.schoolId] : [];
+    } else if (user.role === UserRole.VOLUNTEER) {
+      schoolScope = Array.isArray(user.assignedSchools) ? user.assignedSchools : [];
     } else if (user.role === UserRole.ADMIN || user.role === UserRole.DISTRICT_ADMIN || user.role === UserRole.BLOCK_ADMIN) {
       // A state, district or block admin sees only the schools of their own area
       // (FLN #737); an account with no area code sees none.
-      const inArea = (await dbStore.getSchools()).filter(sc => adminAreaIncludesSchool(user, sc)).map(sc => sc.id);
-      if (inArea.length === 0) {
-        res.set('X-Total-Count', '0');
-        return res.json([]);
-      }
+      const scopedSchools = await dbStore.getSchools({ fields: ['id', 'stateCode', 'districtCode', 'blockCode'] });
+      const inArea = scopedSchools.filter(sc => adminAreaIncludesSchool(user, sc)).map(sc => sc.id);
       schoolScope = inArea;
+    }
+
+    const requestedSchoolId = typeof req.query.schoolId === 'string' ? req.query.schoolId.trim() : '';
+    if (requestedSchoolId) {
+      if (schoolScope && !schoolScope.includes(requestedSchoolId)) {
+        return res.status(403).json({ error: 'Forbidden: school is outside your assigned scope.' });
+      }
+      schoolScope = [requestedSchoolId];
+    }
+
+    if (schoolScope && schoolScope.length === 0) {
+      res.set('X-Total-Count', '0');
+      return res.json([]);
     }
 
     // server-side search: `?q=foo` does a case-insensitive substring
@@ -80,19 +159,37 @@ export function registerStudentRoutes(app: express.Express) {
     const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const search = rawQ.toLowerCase();
 
-    // server-side sort: `?sort=latest` (default) returns the most
-    // recently registered students first. For the file-fallback store
-    // this is the natural array order (students are pushed on insert)
-    // reversed; for Mongo the `_id` ObjectId is time-prefixed, so a
-    // descending sort matches the same intent.
-    const sort = String(req.query.sort ?? 'latest');
+    // Paged requests default to newest-first. Full-roster requests avoid
+    // sorting the entire role-scoped result unless the caller explicitly
+    // requests a sort. For Mongo, the `_id` ObjectId is time-prefixed, so a
+    // descending sort preserves the same ordering when it is requested.
+    // A paged roster defaults to newest-first. A full-roster request
+    // leaves Mongo's index traversal order intact unless the caller explicitly
+    // requests a sort; sorting a large multi-school $in result can force a
+    // blocking in-memory sort across tens of thousands of documents.
+    const requestedSort = typeof req.query.sort === 'string' ? req.query.sort : '';
+    const sort = requestedSort || (wantAll ? '' : 'latest');
+    const classGroup = typeof req.query.classGroup === 'string' ? req.query.classGroup.trim() : '';
+    const section = typeof req.query.section === 'string' ? req.query.section.trim() : '';
 
-    const opts: { limit?: number; offset?: number; schoolId?: string | string[]; sort?: 'latest'; q?: string } = {
+    const opts: { limit?: number; offset?: number; schoolId?: string | string[]; sort?: 'latest' | 'level'; q?: string; classGroup?: string; section?: string; excludeGuardianPII?: boolean; excludeAssignedDiagnosticQuestions?: boolean } = {
       offset: requestedOffset,
     };
     if (limit > 0) opts.limit = limit;
     if (schoolScope) opts.schoolId = schoolScope;
-    if (sort === 'latest') opts.sort = 'latest';
+    if (sort === 'latest' || sort === 'level') opts.sort = sort;
+    if (classGroup) opts.classGroup = classGroup;
+    if (section) opts.section = section;
+    const canSeeGuardianPII =
+      user.role === UserRole.SUPERADMIN || user.role === UserRole.SCHOOL || user.role === UserRole.TEACHER;
+    if (!canSeeGuardianPII) opts.excludeGuardianPII = true;
+    // Student profile and diagnostic batch screens use level history and
+    // profile fields, but neither reads the embedded assigned question array.
+    // Keep it out of large full-roster reads; per-student paper endpoints
+    // continue to load the assigned questions when they are actually needed.
+    // Roster consumers do not render embedded diagnostic question payloads.
+    // Exclude it from paged and full-roster queries to reduce Atlas transfer size.
+    opts.excludeAssignedDiagnosticQuestions = true;
     // Push the search into getStudents so it runs BEFORE the limit/offset
     // slice. A previous version of this handler applied the search AFTER
     // the page had been returned, which meant a match at position 500 of
@@ -103,7 +200,7 @@ export function registerStudentRoutes(app: express.Express) {
 
     let students = await dbStore.getStudents(opts);
 
-    // volunteer filter still applied in JS (assignedSchools list, not a single key)
+    // Keep a final volunteer scope check as defence in depth; the query itself is already scoped.
     let filtered = (user.role === UserRole.VOLUNTEER)
       ? students.filter(s => user.assignedSchools?.includes(s.schoolId))
       : students;
@@ -115,6 +212,12 @@ export function registerStudentRoutes(app: express.Express) {
       if (user.role !== UserRole.SUPERADMIN) {
         pub.aadharMasked = 'XXXX-XXXX-' + String(pub.aadharMasked || '').slice(-4);
       }
+      // Aggregate-scope roles do not need guardian contact details in a roster.
+      // This also aligns the list endpoint with the Student model's PII policy.
+      if (!canSeeGuardianPII) {
+        delete pub.guardianContact;
+        delete pub.address;
+      }
       return pub;
     });
 
@@ -123,12 +226,19 @@ export function registerStudentRoutes(app: express.Express) {
     // panel can show "Page 1 of N matching 'foo'" with the right N.
     // Done in the DB (not from `masked.length`) because masked only
     // holds the current page.
-    const countOpts: { schoolId?: string | string[]; q?: string } = {};
+    const countOpts: { schoolId?: string | string[]; q?: string; classGroup?: string; section?: string } = {};
     if (schoolScope) countOpts.schoolId = schoolScope;
     if (search) countOpts.q = rawQ;
-    const total = await dbStore.countStudents(countOpts);
+    if (classGroup) countOpts.classGroup = classGroup;
+    if (section) countOpts.section = section;
+    // The all=1 caller already has the complete scoped result; skip a duplicate count query.
+    const total = wantAll ? masked.length : await dbStore.countStudents(countOpts);
     res.set('X-Total-Count', String(total));
     res.json(masked);
+    } catch (error) {
+      console.error('GET /api/students failed:', error);
+      return res.status(500).json({ error: 'Unable to load students.' });
+    }
   });
 
   // Returns a map of studentId -> { generatedByEmail, createdAt } for
@@ -195,7 +305,7 @@ export function registerStudentRoutes(app: express.Express) {
       scoped = maskedStudents.filter(s => user.assignedSchools?.includes(s.schoolId));
     } else if (user.role === UserRole.ADMIN || user.role === UserRole.DISTRICT_ADMIN || user.role === UserRole.BLOCK_ADMIN) {
       // Geo-scope by the admin's own state/district/block, joined via each student's school.
-      const schools = await dbStore.getSchools();
+      const schools = await dbStore.getSchools({ fields: ['id', 'stateCode', 'districtCode', 'blockCode'] });
       const schoolById = new Map(schools.map(sc => [sc.id, sc]));
       scoped = maskedStudents.filter(s => {
         const school = schoolById.get(s.schoolId);
@@ -363,7 +473,7 @@ export function registerStudentRoutes(app: express.Express) {
     const trimmedClassGroup = String(classGroup).trim();
     const trimmedSection = String(section).trim();
     let displayId: string | undefined;
-    const school = (await dbStore.getSchools()).find(sc => sc.id === schoolId);
+    const school = await dbStore.getSchoolById(schoolId);
     if (school) {
       const classmates = (await dbStore.getStudents({ schoolId })).filter(
         s => s.classGroup === trimmedClassGroup && s.section === trimmedSection

@@ -3,7 +3,7 @@
 import { LogbookView } from '../LogbookView';
 import React, { useState, useEffect } from 'react';
 import { apiFetch } from '../../services/apiClient';
-import { User, UserRole, Student, School,DashboardProps } from '../../types';
+import { User, UserRole, School, DashboardProps } from '../../types';
 import { STATE_NAMES, DISTRICT_NAMES} from '../RoleDashboards';
 import {RegionalAnalyticsView} from '../dashboards/RegionalAnalyticsView'
 import { DashboardSkeleton } from '../ui/DashboardSkeleton';
@@ -14,7 +14,7 @@ import { School as SchoolIcon, UsersRound } from 'lucide-react';
 export const AdminDashboard: React.FC<DashboardProps> = ({ user, token }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'analytics' | 'access' | 'logbook'>('overview');
   const [schools, setSchools] = useState<School[]>([]);
-  const [students, setStudents] = useState<Student[]>([]);
+  const [studentStatsBySchool, setStudentStatsBySchool] = useState<Record<string, { students: number; certified: number }>>({});
   const [allUsers, setAllUsers] = useState<User[]>([]);
   const [dashboardLoading, setDashboardLoading] = useState(true);
 
@@ -26,9 +26,14 @@ export const AdminDashboard: React.FC<DashboardProps> = ({ user, token }) => {
         const schData = await schRes.json();
         if (Array.isArray(schData)) setSchools(schData);
 
-        const stdRes = await apiFetch('/api/students', { headers: { 'Authorization': `Bearer ${token}` } });
-        const stdData = await stdRes.json();
-        if (Array.isArray(stdData)) setStudents(stdData);
+        const summaryRes = await apiFetch('/api/students/summary', { headers: { 'Authorization': `Bearer ${token}` } });
+        if (!summaryRes.ok) throw new Error('Unable to load scoped student summary');
+        const summaryData = await summaryRes.json();
+        if (summaryData && summaryData.bySchool && typeof summaryData.bySchool === 'object') {
+          setStudentStatsBySchool(summaryData.bySchool);
+        } else {
+          setStudentStatsBySchool({});
+        }
 
         const uRes = await apiFetch('/api/admin/coordinators', { headers: { 'Authorization': `Bearer ${token}` } });
         const uData = await uRes.json();
@@ -77,19 +82,26 @@ export const AdminDashboard: React.FC<DashboardProps> = ({ user, token }) => {
   });
 
   const scopedSchoolIds = scopedSchools.map(s => s.id);
-  const scopedStudents = students.filter(s => scopedSchoolIds.includes(s.schoolId));
+  const scopedStudentStats = scopedSchools.reduce((totals, school) => {
+    const stats = studentStatsBySchool[school.id];
+    if (stats) {
+      totals.students += stats.students;
+      totals.certified += stats.certified;
+    }
+    return totals;
+  }, { students: 0, certified: 0 });
 
-  // Calculate dynamic pipeline metrics
-  const studentsCount = scopedStudents.length;
-  const certifiedCount = scopedStudents.filter(s => s.currentLevel !== null && s.currentLevel >= 5).length;
+  // Calculate dynamic pipeline metrics from the complete, server-side aggregate.
+  const studentsCount = scopedStudentStats.students;
+  const certifiedCount = scopedStudentStats.certified;
   const conductedExams = scopedSchools.length * 3 || 0;
   const ingestedSheets = studentsCount * 2 || 0;
 
   // Compile performance & lagging metrics per school
   const schoolPerformance = scopedSchools.map(sch => {
-    const schStudents = students.filter(s => s.schoolId === sch.id);
-    const total = schStudents.length;
-    const certified = schStudents.filter(s => s.currentLevel !== null && s.currentLevel >= 5).length;
+    const schStats = studentStatsBySchool[sch.id] || { students: 0, certified: 0 };
+    const total = schStats.students;
+    const certified = schStats.certified;
     const rate = total > 0 ? Math.round((certified / total) * 100) : 0;
     
     let statusText = '';

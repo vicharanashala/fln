@@ -201,7 +201,7 @@ export const StudentProfilePanel: React.FC<{
                   <div className="fixed inset-0 z-10" onClick={() => setShowDropdown(false)} />
                   <div className="absolute right-0 top-full mt-1 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-20 overflow-hidden">
                     <div className="p-2 border-b border-slate-100 dark:border-slate-800">
-                      <input autoFocus value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="Search students..." className="w-full text-sm border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-1.5 outline-none focus:border-indigo-400 bg-white dark:bg-slate-800 text-slate-900 dark:text-white" />
+                      <input autoFocus value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="Find a student profile by name or ID" aria-label="Find a student profile" className="w-full text-sm border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-1.5 outline-none focus:border-indigo-400 bg-white dark:bg-slate-800 text-slate-900 dark:text-white" />
                     </div>
                     <div className="max-h-56 overflow-y-auto">
                       {filteredStudents.length === 0 ? (
