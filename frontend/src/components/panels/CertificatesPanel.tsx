@@ -1,11 +1,29 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Award, Printer, Search, ChevronDown } from 'lucide-react';
 import { Student, User, UserRole } from '../../types';
+import { useTranslation } from 'react-i18next';
+import { apiFetch } from '../../services/apiClient';
+import {
+  buildCertificateView,
+  type CertificateConcept,
+  type CertificateEligibilityPreview,
+  type CertificateRecord,
+  type CertificationDecisionSnapshot,
+  shouldShowEligibilityFeedback,
+} from '../../utils/certificateView';
+import { SkillCertificate } from './SkillCertificate';
 
 type RankedStudent = {
   student: Student;
   rank: number;
   issuedAt?: string;
+};
+
+const getCertificationClassNumber = (classGroup: string): number | null => {
+  const label = classGroup.trim();
+  if (/^balvatika$/i.test(label)) return 0;
+  const match = label.match(/^class\s*([1-3])(?:\D|$)/i);
+  return match ? Number(match[1]) : null;
 };
 
 const ordinal = (rank: number) => {
@@ -14,7 +32,7 @@ const ordinal = (rank: number) => {
   return `${rank}${endings[(remainder - 20) % 10] || endings[remainder] || endings[0]}`;
 };
 
-const printCertificate = async (certificate?: HTMLDivElement | null) => {
+const printCertificate = async (certificate?: HTMLDivElement | null, kind: 'normal' | 'skill' = 'normal') => {
   if (!certificate) return;
 
   await document.fonts?.ready;
@@ -27,6 +45,7 @@ const printCertificate = async (certificate?: HTMLDivElement | null) => {
   const cleanup = () => {
     document.body.classList.remove('printing-certificate');
     document.body.classList.remove('printing-normal-certificate');
+    document.body.classList.remove('printing-skill-certificate');
 
     if (originalParent) {
       originalParent.insertBefore(
@@ -37,7 +56,7 @@ const printCertificate = async (certificate?: HTMLDivElement | null) => {
   };
 
   document.body.classList.add('printing-certificate');
-  document.body.classList.add('printing-normal-certificate');
+  document.body.classList.add(kind === 'skill' ? 'printing-skill-certificate' : 'printing-normal-certificate');
 
   window.addEventListener('afterprint', cleanup, { once: true });
   window.print();
@@ -64,7 +83,6 @@ function RankCertificate({
     year: 'numeric',
   });
 
-  const weekOfMonth = Math.ceil(issuedAt.getDate() / 7);
   const month = issuedAt.toLocaleDateString('en-IN', {
     month: 'long',
   });
@@ -108,10 +126,7 @@ function RankCertificate({
 
           <p className="rank-certificate__title">
             <span className="rank-certificate__title-main">
-              Certificate
-            </span>
-            <span className="rank-certificate__title-sub">
-              of Appreciation
+              Weekly Recognition
             </span>
           </p>
 
@@ -126,7 +141,7 @@ function RankCertificate({
           <div className="rank-certificate__divider" />
 
           <p className="rank-certificate__achievement">
-            For earning a top class rank as of {ordinal(weekOfMonth)} week of {month}
+            In recognition of consistent learning progress during {month}
           </p>
 
           <div className="rank-certificate__facts">
@@ -218,8 +233,18 @@ export const CertificatesPanel: React.FC<{
   const [showDropdown, setShowDropdown] = useState(false);
   const [rankCertificate, setRankCertificate] =
     useState<RankedStudent | null>(null);
+  const [certificateRecords, setCertificateRecords] = useState<CertificateRecord[]>([]);
+  const [eligibilityPreview, setEligibilityPreview] = useState<CertificateEligibilityPreview | null>(null);
+  const [certificateConcepts, setCertificateConcepts] = useState<CertificateConcept[]>([]);
+  const [certificateLoading, setCertificateLoading] = useState(false);
+  const [certificateError, setCertificateError] = useState<string | null>(null);
+  const [printError, setPrintError] = useState<string | null>(null);
+  const { t } = useTranslation();
 
   const certificatePreviewRef =
+    useRef<HTMLDivElement>(null);
+
+  const legacyCertificatePreviewRef =
     useRef<HTMLDivElement>(null);
 
   const rankCertificatePreviewRef =
@@ -235,6 +260,97 @@ export const CertificatesPanel: React.FC<{
       setSelectedStudentId(students[0].id);
     }
   }, [students, selectedStudentId]);
+
+  const selectedStudent =
+    students.find(student => student.id === selectedStudentId) ??
+    students[0];
+  const selectedClassNumber = selectedStudent
+    ? getCertificationClassNumber(selectedStudent.classGroup)
+    : null;
+
+  useEffect(() => {
+    if (!canIssueCertificates || variant === 'ranked' || !selectedStudent || selectedClassNumber === null) {
+      setCertificateRecords([]);
+      setCertificateConcepts([]);
+      setEligibilityPreview(null);
+      setCertificateLoading(false);
+      setCertificateError(null);
+      return;
+    }
+
+    let cancelled = false;
+    setCertificateLoading(true);
+    setCertificateError(null);
+    setCertificateRecords([]);
+    setCertificateConcepts([]);
+    setEligibilityPreview(null);
+
+    Promise.all([
+      apiFetch(`/api/certifications?studentId=${encodeURIComponent(selectedStudent.id)}`),
+      apiFetch(`/api/certification/concepts?classNumber=${selectedClassNumber}`),
+      apiFetch(`/api/certification/eligibility?studentId=${encodeURIComponent(selectedStudent.id)}`),
+    ])
+      .then(async ([recordsResponse, conceptsResponse, eligibilityResponse]) => {
+        if (!recordsResponse.ok) throw new Error(`Certifications request failed (${recordsResponse.status}).`);
+        if (!conceptsResponse.ok) throw new Error(`Curriculum request failed (${conceptsResponse.status}).`);
+        if (!eligibilityResponse.ok) throw new Error(`Eligibility request failed (${eligibilityResponse.status}).`);
+        const [records, concepts, preview] = await Promise.all([
+          recordsResponse.json() as Promise<CertificateRecord[]>,
+          conceptsResponse.json() as Promise<CertificateConcept[]>,
+          eligibilityResponse.json() as Promise<CertificateEligibilityPreview | null>,
+        ]);
+        if (cancelled) return;
+        setCertificateRecords(Array.isArray(records) ? records : []);
+        setCertificateConcepts(Array.isArray(concepts) ? concepts : []);
+        setEligibilityPreview(preview && typeof preview === 'object' ? preview : null);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setCertificateError(error instanceof Error ? error.message : 'Unable to load certificate data.');
+      })
+      .finally(() => {
+        if (!cancelled) setCertificateLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedStudent?.id, selectedClassNumber, variant, canIssueCertificates]);
+
+  const selectedCertification = useMemo(() => {
+    if (selectedClassNumber === null) return null;
+    return certificateRecords
+      .filter(record => record.classNumber === selectedClassNumber)
+      .sort((a, b) => {
+        const aDate = Date.parse(a.issuedAt ?? a.updatedAt ?? a.createdAt ?? '');
+        const bDate = Date.parse(b.issuedAt ?? b.updatedAt ?? b.createdAt ?? '');
+        return bDate - aDate;
+      })[0] ?? null;
+  }, [certificateRecords, selectedClassNumber]);
+
+  const certificateView = useMemo(
+    () => selectedCertification
+      ? buildCertificateView(selectedCertification, certificateConcepts)
+      : null,
+    [selectedCertification, certificateConcepts]
+  );
+
+  const feedbackSnapshot: CertificationDecisionSnapshot | undefined =
+    selectedCertification?.decisionSnapshot ?? eligibilityPreview?.decision;
+  const feedbackOutcome = feedbackSnapshot?.outcome;
+  const metTopics = [...new Set(feedbackSnapshot?.metTopics ?? [])];
+  const missingTopics = [...new Set(feedbackSnapshot?.missingTopics ?? [])];
+  const unassessedTopics = [...new Set([
+    ...(feedbackSnapshot?.unassessedConcepts ?? []),
+    ...(feedbackSnapshot?.unassessedTopics ?? []),
+  ])];
+  const certificateCanPrint = selectedCertification?.status === 'active'
+    && certificateView?.canPrint === true;
+  const hasEligibilityFeedback = shouldShowEligibilityFeedback(
+    feedbackSnapshot,
+    certificateCanPrint,
+    selectedCertification?.status,
+  );
 
   if (!canIssueCertificates) {
     return (
@@ -260,10 +376,6 @@ export const CertificatesPanel: React.FC<{
       </div>
     );
   }
-
-  const selectedStudent =
-    students.find(student => student.id === selectedStudentId) ??
-    students[0];
 
   const filteredStudents = students.filter(student =>
     student.name
@@ -298,15 +410,26 @@ export const CertificatesPanel: React.FC<{
     }));
 
   const handlePrintCertificate = async () => {
-    if (!certificatePreviewRef.current) return;
+    if (!certificateView?.canPrint || !certificatePreviewRef.current) return;
 
+    setPrintError(null);
     try {
-      await printCertificate(certificatePreviewRef.current);
+      await printCertificate(certificatePreviewRef.current, 'skill');
     } catch (error) {
       console.error(error);
-      alert(
-        'The certificate could not be printed. Please try again.'
-      );
+      setPrintError(t('certificate.skill.printError'));
+    }
+  };
+
+  const handlePrintLegacyIndividualCertificate = async () => {
+    if (!legacyCertificatePreviewRef.current) return;
+
+    setPrintError(null);
+    try {
+      await printCertificate(legacyCertificatePreviewRef.current, 'normal');
+    } catch (error) {
+      console.error(error);
+      setPrintError(t('certificate.skill.printError'));
     }
   };
 
@@ -318,20 +441,24 @@ export const CertificatesPanel: React.FC<{
       return;
     }
 
+    setPrintError(null);
     try {
       await printCertificate(
         rankCertificatePreviewRef.current
       );
     } catch (error) {
       console.error(error);
-      alert(
-        'The certificate could not be printed. Please try again.'
-      );
+      setPrintError(t('certificate.skill.printError'));
     }
   };
 
   return (
     <div className="space-y-6">
+      {printError && (
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300">
+          {printError}
+        </div>
+      )}
       {variant === 'all' && <div>
         <h2 className="text-lg font-bold text-slate-900 dark:text-white">
           Certificates
@@ -396,10 +523,146 @@ export const CertificatesPanel: React.FC<{
         )}
       </div>}
 
-      {/* Normal certificate */}
-      {variant !== 'ranked' && <div className="max-w-4xl">
+      {/* Skill-based certificate */}
+      {variant !== 'ranked' && (
+        <section className="max-w-6xl space-y-4" aria-live="polite">
+          {certificateLoading ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+              <span className="mr-2 inline-block h-4 w-4 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent align-middle" />
+              {t('certificate.skill.loading')}
+            </div>
+          ) : certificateError ? (
+            <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300">
+              {t('certificate.skill.error')} {certificateError}
+            </div>
+          ) : hasEligibilityFeedback ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 dark:border-amber-900 dark:bg-amber-950/30">
+              <h3 className="font-bold text-amber-900 dark:text-amber-200">
+                {feedbackOutcome === 'eligible'
+                  ? t('certificate.skill.levelsUnavailableTitle')
+                  : feedbackOutcome === 'not_eligible'
+                    ? t('certificate.skill.requirementsNotMetTitle')
+                    : t('certificate.skill.incompleteTitle')}
+              </h3>
+              <p className="mt-1 text-sm text-amber-800 dark:text-amber-300">
+                {feedbackOutcome === 'eligible'
+                  ? t('certificate.skill.levelsUnavailableMessage')
+                  : feedbackOutcome === 'not_eligible'
+                    ? t('certificate.skill.requirementsNotMetMessage')
+                    : t('certificate.skill.incompleteMessage')}
+              </p>
+              {metTopics.length > 0 && (
+                <div className="mt-3">
+                  <p className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+                    {t('certificate.skill.topicsMet')}
+                  </p>
+                  <ul className="mt-2 flex flex-wrap gap-2">
+                    {metTopics.map(topic => (
+                      <li key={topic} className="rounded-md border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-900 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200">
+                        {topic}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {missingTopics.length > 0 && (
+                <div className="mt-3">
+                  <p className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                    {t('certificate.skill.belowThreshold')}
+                  </p>
+                  <ul className="mt-2 flex flex-wrap gap-2">
+                    {missingTopics.map(topic => (
+                      <li key={topic} className="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 dark:border-amber-800 dark:bg-slate-900 dark:text-amber-200">
+                        {topic}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {unassessedTopics.length > 0 && (
+                <div className="mt-3">
+                  <p className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                    {t('certificate.skill.notYetAssessed')}
+                  </p>
+                  <ul className="mt-2 flex flex-wrap gap-2">
+                    {unassessedTopics.map(id => {
+                      const concept = certificateConcepts.find(item => item.id === id);
+                      return (
+                        <li key={id} className="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 dark:border-amber-800 dark:bg-slate-900 dark:text-amber-200">
+                          {concept ? t(`certificate.concepts.${id.replace(/\./g, '_')}`, { defaultValue: concept.title || id }) : id}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+            </div>
+          ) : !selectedCertification || !certificateView ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+              <h3 className="font-bold">{t('certificate.skill.noRecord')}</h3>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {t('certificate.skill.noRecordDescription')}
+              </p>
+            </div>
+          ) : selectedCertification.status !== 'active' ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+              {t('certificate.skill.notActive')}
+            </div>
+          ) : !certificateView.canPrint ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+              <h3 className="font-bold">{t('certificate.skill.levelsUnavailableTitle')}</h3>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {t('certificate.skill.levelsUnavailableMessage')}
+              </p>
+              {certificateView.notYetAssessed.length > 0 && (
+                <div className="mt-3">
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    {t('certificate.skill.notYetAssessed')}
+                  </p>
+                  <ul className="mt-2 flex flex-wrap gap-2">
+                    {certificateView.notYetAssessed.map(id => {
+                      const concept = certificateConcepts.find(item => item.id === id);
+                      return (
+                        <li key={id} className="rounded-md border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                          {t(`certificate.concepts.${id.replace(/\./g, '_')}`, { defaultValue: concept?.title || id })}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              <SkillCertificate
+                student={selectedStudent}
+                teacherName={currentUser.name}
+                view={certificateView}
+                isClassOne={isClassOne}
+                isClassTwo={isClassTwo}
+                certificateRef={certificatePreviewRef}
+              />
+              <div className="flex justify-end">
+                <button
+                  onClick={() => void handlePrintCertificate()}
+                  className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700"
+                >
+                  <Printer className="h-4 w-4" />
+                  {t('certificate.skill.print')}
+                </button>
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      {/* Existing individual certificate design retained separately from skill certification */}
+      {variant !== 'ranked' && <div className="max-w-4xl space-y-3">
+        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+          {t('certificate.skill.legacyTitle')}
+        </h3>
         <div
-          ref={certificatePreviewRef}
+          ref={legacyCertificatePreviewRef}
           data-certificate-preview
           className={`aspect-[297/210] overflow-hidden rounded-2xl border-4 shadow-lg ${
             isClassOne
@@ -547,23 +810,24 @@ export const CertificatesPanel: React.FC<{
                   : 'text-slate-600'
               }`}
             >
-              for dedication and progress in foundational literacy
-              and numeracy.
+              {t('certificate.skill.legacyAchievement')}
             </p>
 
             <div className="mx-auto mt-7 grid max-w-2xl grid-cols-1 gap-3 sm:grid-cols-3">
               {[
                 [
-                  'Class',
+                  t('certificate.skill.class'),
                   `${selectedStudent.classGroup} - ${selectedStudent.section}`,
                 ],
                 [
-                  'Current Level',
+                  t('certificate.skill.currentLevel'),
                   `L${selectedStudent.currentLevel}.${selectedStudent.currentSubLevel ?? 0}`,
                 ],
                 [
-                  'Learning Streak',
-                  `${selectedStudent.streak} days`,
+                  t('certificate.skill.learningStreak'),
+                  typeof selectedStudent.streak === 'number' && Number.isFinite(selectedStudent.streak)
+                    ? `${selectedStudent.streak} ${t('certificate.skill.days')}`
+                    : t('certificate.skill.notRecorded'),
                 ],
               ].map(([label, value]) => (
                 <div
@@ -609,7 +873,7 @@ export const CertificatesPanel: React.FC<{
                     year: 'numeric',
                   })}
                 </strong>
-                Date issued
+                {t('certificate.skill.dateIssued')}
               </div>
 
               <div
@@ -628,7 +892,7 @@ export const CertificatesPanel: React.FC<{
                 >
                   {currentUser.name}
                 </strong>
-                Teacher signature
+                {t('certificate.skill.teacherSignature')}
               </div>
             </div>
           </div>
@@ -636,7 +900,7 @@ export const CertificatesPanel: React.FC<{
 
         <div className="mt-5 flex justify-end">
           <button
-            onClick={() => void handlePrintCertificate()}
+            onClick={() => void handlePrintLegacyIndividualCertificate()}
             className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700"
           >
             <Printer className="h-4 w-4" />
@@ -649,10 +913,10 @@ export const CertificatesPanel: React.FC<{
       {variant !== 'individual' && <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-900">
         <div className="mb-4">
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-            {rankingTitle ?? `Top ${rankingLimit} Students`}
+            {rankingTitle ?? `Weekly Recognition`}
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Ranked using current level, learning streak, and name.
+            Recognition is based on current level, learning streak, and name.
           </p>
         </div>
 
@@ -692,7 +956,7 @@ export const CertificatesPanel: React.FC<{
                   className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
                 >
                   <Award className="h-3.5 w-3.5" />
-                  Certificate
+                  View recognition
                 </button>
               </div>
             </div>
@@ -707,7 +971,7 @@ export const CertificatesPanel: React.FC<{
             <div className="mb-3 flex items-center justify-between gap-3 text-white">
               <div>
                 <p className="text-sm font-bold">
-                  Top {rankingLimit} Rank Certificate
+                  Weekly Recognition
                 </p>
                 <p className="text-xs text-slate-300">
                   {rankCertificate.student.name} ·{' '}
@@ -723,7 +987,7 @@ export const CertificatesPanel: React.FC<{
                   className="inline-flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-100"
                 >
                   <Printer className="h-4 w-4" />
-                  Print Certificate
+                  Print recognition
                 </button>
 
                 <button
