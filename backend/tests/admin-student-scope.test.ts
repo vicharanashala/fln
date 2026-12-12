@@ -83,11 +83,20 @@ test('GET /api/students: paging and search stay inside the area and the total co
   assert.ok(search.body!.every(inState), 'a search cannot surface a child from another state');
 });
 
-test('GET /api/students: a superadmin still gets everyone, and a teacher still gets their own school', async () => {
-  assert.equal((await get(superadmin.email)).body!.length, students.length);
+test('GET /api/students: superadmin full-roster requests are rejected, paged requests work, and teachers stay scoped', async () => {
+  const unbounded = await get(superadmin.email);
+  assert.equal(unbounded.status, 400);
+  assert.equal(unbounded.body, null);
+
+  const superadminPage = await get(superadmin.email, '/api/students?limit=1000');
+  assert.equal(superadminPage.status, 200);
+  assert.ok(superadminPage.body!.length > 0 && superadminPage.body!.length <= 1000);
+  assert.equal(Number(superadminPage.total), students.length);
+
   const teacher = users.find(u => u.role === UserRole.TEACHER)!;
-  const t = await get(teacher.email);
-  assert.ok(t.body!.length > 0 && t.body!.every(s => s.schoolId === teacher.schoolId));
+  const teacherPage = await get(teacher.email, '/api/students?limit=1000');
+  assert.equal(teacherPage.status, 200);
+  assert.ok(teacherPage.body!.length > 0 && teacherPage.body!.every(s => s.schoolId === teacher.schoolId));
 });
 
 test('GET /api/students: an admin account with no area code gets an empty list, not everyone', async () => {

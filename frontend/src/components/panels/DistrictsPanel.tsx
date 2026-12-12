@@ -1,6 +1,6 @@
 // Extracted from frontend/src/components/PanelViews.tsx (issue #144, PR 6).
 import React, { useState } from 'react';
-import { User, School, Student } from '../../types';
+import { User, School } from '../../types';
 import { PageHeader } from './PanelShared';
 import { MetricCard } from '../Card';
 import { MapPin, School as SchoolIcon, Users, Award, ChevronDown } from 'lucide-react';
@@ -8,9 +8,9 @@ import { MapPin, School as SchoolIcon, Users, Award, ChevronDown } from 'lucide-
 export const DistrictsPanel: React.FC<{
   currentUser: User;
   schools: School[];
-  students: Student[];
+  studentStatsBySchool: Record<string, { students: number; certified: number; averageLevel: number }>;
   getDistrictStats: (stateCode: string) => any[];
-}> = ({ currentUser, schools, students, getDistrictStats }) => {
+}> = ({ currentUser, schools, studentStatsBySchool, getDistrictStats }) => {
   const [expandedDist, setExpandedDist] = useState<string | null>(null);
 
     const userState = currentUser.stateCode || 'PB';
@@ -32,7 +32,7 @@ export const DistrictsPanel: React.FC<{
             <div className="space-y-2 mt-4">{stateDistricts.map(d => {
               const isExpanded = expandedDist === d.code;
               const schoolList = schools.filter(s => s.districtCode === d.code);
-              const studentCount = schoolList.reduce((a, s) => a + (students.filter(st => st.schoolId === s.id).length), 0);
+              const studentCount = schoolList.reduce((a, s) => a + (studentStatsBySchool[s.id]?.students || 0), 0);
               return (
                 <div key={d.code}>
                   <button onClick={() => setExpandedDist(isExpanded ? null : d.code)} className={`w-full flex items-center gap-4 p-3 border rounded-lg text-left hover:bg-slate-50 dark:hover:bg-slate-800 transition-all ${isExpanded ? 'border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950' : 'border-slate-100 dark:border-slate-700'}`}>
@@ -59,9 +59,9 @@ export const DistrictsPanel: React.FC<{
                   <button onClick={() => setExpandedDist(null)} className="text-xs text-slate-400 dark:text-slate-500 hover:text-slate-600 dark:hover:text-slate-300 font-mono">Close</button>
                 </div>
                 <div className="grid grid-cols-1 gap-4">{distSchools.map(sch => {
-                  const schStudents = students.filter(st => st.schoolId === sch.id);
-                  const certified = schStudents.filter(st => st.currentLevel >= 5).length;
-                  const avgLevel = schStudents.length > 0 ? Math.round(schStudents.reduce((a, st) => a + st.currentLevel, 0) / schStudents.length) : 0;
+                  const schStats = studentStatsBySchool[sch.id] || { students: 0, certified: 0, averageLevel: 0 };
+                  const certified = schStats.certified;
+                  const avgLevel = schStats.averageLevel;
                   return (
                     <div key={sch.id} className="border border-slate-200 dark:border-slate-700 rounded-xl p-5 hover:border-slate-400 dark:hover:border-slate-600 transition-all">
                       <div className="flex justify-between items-start">
@@ -72,18 +72,15 @@ export const DistrictsPanel: React.FC<{
                         <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded ${sch.strength === 'high' ? 'text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950 border border-indigo-200 dark:border-indigo-800' : 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-800'}`}>{sch.strength}</span>
                       </div>
                       <div className="grid grid-cols-4 gap-4 mt-4 pt-3 border-t border-slate-100 dark:border-slate-700">
-                        <div className="text-center"><div className="text-lg font-bold text-slate-900 dark:text-white">{schStudents.length}</div><div className="text-[10px] text-slate-400 dark:text-slate-500">Students</div></div>
+                        <div className="text-center"><div className="text-lg font-bold text-slate-900 dark:text-white">{schStats.students}</div><div className="text-[10px] text-slate-400 dark:text-slate-500">Students</div></div>
                         <div className="text-center"><div className="text-lg font-bold text-slate-900 dark:text-white">{sch.teachersCount}</div><div className="text-[10px] text-slate-400 dark:text-slate-500">Teachers</div></div>
                         <div className="text-center"><div className="text-lg font-bold text-emerald-600 dark:text-emerald-400">{certified}</div><div className="text-[10px] text-slate-400 dark:text-slate-500">Certified</div></div>
                         <div className="text-center"><div className="text-lg font-bold text-slate-900 dark:text-white">L{avgLevel}</div><div className="text-[10px] text-slate-400 dark:text-slate-500">Avg Level</div></div>
                       </div>
                       <div className="mt-3">
-                        <div className="flex justify-between text-[10px] text-slate-500 dark:text-slate-400 mb-1"><span>Certification Rate</span><span>{schStudents.length > 0 ? Math.round(certified / schStudents.length * 100) : 0}%</span></div>
-                        <div className="h-1.5 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden"><div className="h-full bg-emerald-500 rounded-full" style={{ width: `${schStudents.length > 0 ? (certified / schStudents.length) * 100 : 0}%` }} /></div>
+                        <div className="flex justify-between text-[10px] text-slate-500 dark:text-slate-400 mb-1"><span>Certification Rate</span><span>{schStats.students > 0 ? Math.round(certified / schStats.students * 100) : 0}%</span></div>
+                        <div className="h-1.5 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden"><div className="h-full bg-emerald-500 rounded-full" style={{ width: `${schStats.students > 0 ? (certified / schStats.students) * 100 : 0}%` }} /></div>
                       </div>
-                      <div className="mt-3 flex flex-wrap gap-1.5">{schStudents.map(st => (
-                        <span key={st.id} className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border ${st.levelHistory.length > 0 ? 'bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800' : 'bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'}`}>{st.name.split(' ')[0]} L{st.currentLevel}</span>
-                      ))}</div>
                     </div>
                   );
                 })}</div>

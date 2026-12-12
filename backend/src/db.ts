@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import bcrypt from 'bcrypt';
 import { MongoClient, Db, ClientSession } from 'mongodb';
 import { CURRICULUM_MAPPING } from './config/curriculumMap';
+import { CERTIFICATION_LEVEL_THRESHOLD } from './config/certificationRules';
 import type { StudentCycleLock } from './paperLock';
 import type { ScanQualityResult } from './scanQuality';
 import type { QuestionFamily } from './types/questionTemplateParams';
@@ -28,6 +29,73 @@ export function getSeedCompetencyRequirements(): CompetencyRequirement[] {
     console.error('Failed to load seed competency requirements:', err);
     return [];
   }
+}
+
+
+// Keep roster page and count searches identical. Use the text index to narrow
+// candidates by the first name token, then require every remaining name token
+// and every numeric/alphanumeric ID fragment to match the same student.
+// Keep roster page and count searches identical. For a multi-word query,
+// use one indexed text term to seed candidates, then require each remaining
+// name token and ID fragment to match the same student.
+function buildStudentRosterSearchBranches(search: string): any {
+  const suffix = String.fromCharCode(0xffff);
+  const tokens = search.match(/[\p{L}\p{N}]+/gu) || [];
+  const nameTokens = tokens.filter(token => /\p{L}/u.test(token) && !/\p{N}/u.test(token));
+  const identifierTokens = tokens.filter(token => /\p{N}/u.test(token));
+
+  if (nameTokens.length > 0) {
+    const [firstNameToken] = nameTokens;
+    const conditions = [
+      ...nameTokens.map(token => ({
+        name: {
+          $regex: '(?:^|[^\\p{L}\\p{N}])' + token + '(?:$|[^\\p{L}\\p{N}])',
+          $options: 'i',
+        },
+      })),
+      ...identifierTokens.map(token => ({
+        $or: [
+          { displayId: { $regex: token, $options: 'i' } },
+          { id: { $regex: token, $options: 'i' } },
+        ],
+      })),
+    ];
+    return {
+      // Keep $text at the top level so MongoDB can use the text index.
+      $text: { $search: firstNameToken },
+      ...(conditions.length > 0 ? { $and: conditions } : {}),
+    };
+  }
+
+  // ID-only search remains a prefix-range lookup on the displayed ID, falling
+  // back to the legacy id field when displayId is absent.
+  const variants = [...new Set([search, search.toUpperCase(), search.toLowerCase()])];
+  return {
+    $or: variants.flatMap(prefix => [
+      { displayId: { $gte: prefix, $lt: prefix + suffix } },
+      { id: { $gte: prefix, $lt: prefix + suffix } },
+    ]),
+  };
+}
+
+function matchesStudentRosterSearch(student: Student, search: string): boolean {
+  const tokens = search.match(/[\p{L}\p{N}]+/gu) || [];
+  const nameTokens = tokens.filter(token => /\p{L}/u.test(token) && !/\p{N}/u.test(token));
+  const identifierTokens = tokens.filter(token => /\p{N}/u.test(token));
+
+  if (nameTokens.length > 0) {
+    const actualNameTokens: string[] = (student.name || '').toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+    const identifiers = [student.displayId, student.id]
+      .filter((value): value is string => value != null)
+      .map(value => String(value).toLocaleLowerCase());
+    return nameTokens.every(token => actualNameTokens.includes(token.toLocaleLowerCase()))
+      && identifierTokens.every(token => identifiers.some(value => value.includes(token.toLocaleLowerCase())));
+  }
+
+  const normalizedSearch = search.toLocaleLowerCase();
+  return [student.displayId, student.id].some(value =>
+    value != null && String(value).toLocaleLowerCase().startsWith(normalizedSearch)
+  );
 }
 
 // Every seeded demo account shares one password, stored ONLY as a bcrypt hash
@@ -391,44 +459,49 @@ export class DBStore {
           console.warn('Collection check info:', e.message);
         }
 
-        // Ensure indexes on students collection for performance
-        try {
-          const studentsColl = db.collection('students');
-          await studentsColl.createIndex({ id: 1 }, { unique: true });
-          await studentsColl.createIndex({ schoolId: 1 });
-          await studentsColl.createIndex({ teacherId: 1 });
-          await studentsColl.createIndex({ aadharMasked: 1 });
-          // Phase 2 hardening: layer-2 duplicate detection queries this field
-          // on every registration (routes/students.ts → getExistingAadhaar-
-          // IdentityIds). Deliberately NON-unique for now: legacy records may
-          // predate aadhaarIdentityId or contain duplicate values, and a
-          // unique constraint introduced blind would turn reads/writes of
-          // those rows into errors. Revisit uniqueness only after
-          // scripts/audit-aadhaar-at-rest.ts reports the data is clean.
-          await studentsColl.createIndex({ aadhaarIdentityId: 1 });
-          // Case-insensitive search indexes for the Aadhaar Reveal / admin
-          // student search. The route's $or uses BSON range ({$gte: $lt})
-          // on these six fields; the index collation lets the range scan
-          // be case-insensitive, and the index OR uses one IXSCAN per
-          // branch. Without these, an 86k-row collection would COLLSCAN
-          // on every keystroke. The same collation must be set on the
-          // cursor (see getStudents) — a strength:2 index compared with
-          // the simple-binary default ignores the index entirely.
-          // The choice of strength:2 (case + accent insensitive but
-          // still case-folded for ordering) is a deliberate compromise:
-          // full case+accent insensitive would be strength:1, but
-          // school/class identifiers do carry case information some
-          // admins rely on, and strength:1 would also make 'a' and 'ä'
-          // indistinguishable, which is wrong for names. Strength:2 is
-          // the standard for "case-insensitive prefix search".
-          const searchCollation = { locale: 'en', strength: 2 };
-          for (const f of ['name', 'displayId', 'aadharMasked', 'schoolId', 'classGroup', 'section']) {
-            await studentsColl.createIndex({ [f]: 1 }, { collation: searchCollation, name: f + '_ci' });
+        // Ensure student indexes independently. A pre-existing duplicate ID can
+        // make the unique index fail; that must not prevent the roster indexes
+        // below from being created on a large MongoDB deployment.
+        const studentsColl = db.collection('students');
+        const ensureStudentIndex = async (label: string, keys: any, options: any = {}) => {
+          try {
+            await studentsColl.createIndex(keys, options);
+          } catch (indexError: any) {
+            console.warn(`Failed to ensure student index "${label}":`, indexError.message);
           }
-          console.log('Successfully ensured indexes on "students" collection');
-        } catch (e: any) {
-          console.warn('Failed to ensure indexes on "students" collection:', e.message);
+        };
+
+        await ensureStudentIndex('displayId', { displayId: 1 });
+        await ensureStudentIndex('id_unique', { id: 1 }, { unique: true });
+        await ensureStudentIndex('schoolId', { schoolId: 1 });
+        // Compound indexes support scoped latest pages and class/section counts.
+        await ensureStudentIndex('school_latest_roster', { schoolId: 1, _id: -1 }, { name: 'school_latest_roster' });
+        await ensureStudentIndex('school_class_section_latest', { schoolId: 1, classGroup: 1, section: 1, _id: -1 }, { name: 'school_class_section_latest' });
+        await ensureStudentIndex('school_class_section_count', { schoolId: 1, classGroup: 1, section: 1 }, { name: 'school_class_section_count' });
+        await ensureStudentIndex('teacherId', { teacherId: 1 });
+        await ensureStudentIndex('aadharMasked', { aadharMasked: 1 });
+        // Phase 2 hardening: layer-2 duplicate detection queries this field
+        // on every registration (routes/students.ts → getExistingAadhaar-
+        // IdentityIds). Deliberately NON-unique for now: legacy records may
+        // predate aadhaarIdentityId or contain duplicate values, and a
+        // unique constraint introduced blind would turn reads/writes of
+        // those rows into errors. Revisit uniqueness only after
+        // scripts/audit-aadhaar-at-rest.ts reports the data is clean.
+        await ensureStudentIndex('aadhaarIdentityId', { aadhaarIdentityId: 1 });
+        // The text index supports whole-word name searches (including surnames).
+        // A plain displayId index keeps visible-ID prefix searches index-backed.
+        await ensureStudentIndex('name_text', { name: 'text' }, { name: 'name_text' });
+        // Preserve the existing case-insensitive B-tree indexes used by other
+        // roster/Aadhaar lookups. The text index above adds whole-name-token
+        // matching; these indexes remain useful to prefix-filter consumers.
+        const searchCollation = { locale: 'en', strength: 2 };
+        for (const field of ['name', 'displayId', 'id', 'aadharMasked', 'schoolId', 'classGroup', 'section']) {
+          await ensureStudentIndex(field + '_ci', { [field]: 1 }, {
+            collation: searchCollation,
+            name: field + '_ci',
+          });
         }
+        console.log('Finished ensuring student roster indexes');
 
         // Ensure indexes on users collection for performance
         try {
@@ -633,8 +706,21 @@ export class DBStore {
     if (this.mongoDb) return await this.mongoDb.collection<User>('users').find({}).toArray();
     return this.data?.users || [];
   }
-  async getSchools() {
-    if (this.mongoDb) return await this.mongoDb.collection<School>('schools').find({}).toArray();
+  async getSchools(opts?: { fields?: Array<'id' | 'stateCode' | 'districtCode' | 'blockCode'> }) {
+    if (this.mongoDb) {
+      if (opts?.fields) {
+        const projection = Object.fromEntries(opts.fields.map(field => [field, 1]));
+        projection._id = 0;
+        return await this.mongoDb.collection<School>('schools').find({}, { projection }).toArray();
+      }
+      return await this.mongoDb.collection<School>('schools').find({}).toArray();
+    }
+    if (opts?.fields) {
+      const fields = new Set(opts.fields);
+      return (this.data?.schools || []).map(school => Object.fromEntries(
+        Object.entries(school).filter(([key]) => fields.has(key as 'id' | 'stateCode' | 'districtCode' | 'blockCode'))
+      ) as School);
+    }
     return this.data?.schools || [];
   }
   async getSchoolById(id: string): Promise<School | null> {
@@ -646,111 +732,72 @@ export class DBStore {
     if (this.mongoDb) return await this.mongoDb.collection<ClassGroup>('classes').find({}).toArray();
     return this.data?.classes || [];
   }
-  async getStudents(opts?: { limit?: number; offset?: number; schoolId?: string | string[]; teacherId?: string; sort?: 'latest'; q?: string }) {
-    // Search must run BEFORE limit/offset. A previous version of this
-    // function only sorted/paged, and the caller (routes/students.ts)
-    // applied the search AFTER the paged result had been returned. On an
-    // 86,400-row collection that meant a search match at position 500
-    // would never appear in the page (the first 10 were the 10 most-recent
-    // inserts, with no guarantee any of them matched). The result was a
-    // panel that "did nothing" as the user typed. Pushing the search
-    // here means the same query Mongo/JS does is also the one that
-    // pagination slices.
-    const search = (opts?.q || '').trim().toLowerCase();
+  async getStudents(opts?: { limit?: number; offset?: number; schoolId?: string | string[]; teacherId?: string; sort?: 'latest' | 'level'; q?: string; classGroup?: string; section?: string; excludeGuardianPII?: boolean; excludeAssignedDiagnosticQuestions?: boolean }) {
+    const search = (opts?.q || '').trim();
+
     if (this.mongoDb) {
       const filter: any = {};
       if (opts?.schoolId) {
-        if (Array.isArray(opts.schoolId)) {
-          filter.schoolId = { $in: opts.schoolId };
-        } else {
-          filter.schoolId = opts.schoolId;
-        }
+        filter.schoolId = Array.isArray(opts.schoolId) ? { $in: opts.schoolId } : opts.schoolId;
       }
       if (opts?.teacherId) filter.teacherId = opts.teacherId;
-      if (search) {
-        // Case-insensitive PREFIX match on the same six fields the panel
-        // advertises. The previous version used an unanchored case-insensitive
-        // regex (e.g. /foo/i), which CANNOT use a B-tree index in this
-        // MongoDB version — every keystroke COLLSCAN'd the 86k-row
-        // collection. The fix is a BSON range { $gte: prefix, $lt: prefix+'￿' }
-        // combined with a strength:2 collation on the cursor. Combined with
-        // the matching collation-aware indexes (see the `init()` block
-        // above), Mongo uses index OR (one IXSCAN per $or branch) and the
-        // search runs in single-digit ms.
-        //
-        // The semantic change is "prefix" instead of "substring" — typing
-        // "kar" still finds "Kartik", but typing "artik" no longer matches
-        // "Kartik" via a mid-string substring. This is the smallest
-        // architecturally correct change that preserves the user-typed
-        // search box; the API contract (the ?q= parameter) is unchanged.
-        // The in-memory (file-fallback) path below mirrors this with
-        // .startsWith() so dev and prod return the same results.
-        const prefix = search;
-        const upper = prefix + '￿';
-        filter.$or = [
-          { name:        { $gte: prefix, $lt: upper } },
-          { displayId:   { $gte: prefix, $lt: upper } },
-          { aadharMasked:{ $gte: prefix, $lt: upper } },
-          { schoolId:    { $gte: prefix, $lt: upper } },
-          { classGroup:  { $gte: prefix, $lt: upper } },
-          { section:     { $gte: prefix, $lt: upper } },
-        ];
+      if (opts?.classGroup) filter.classGroup = opts.classGroup;
+      if (opts?.section) filter.section = opts.section;
+      if (search) Object.assign(filter, buildStudentRosterSearchBranches(search));
+
+      const projection: Record<string, 0> = {};
+      if (opts?.excludeGuardianPII) {
+        projection.guardianContact = 0;
+        projection.address = 0;
       }
-      const skip = opts?.offset || 0;
-      const limit = opts?.limit || 0;
-      const cursor = this.mongoDb.collection<Student>('students').find(filter);
-      // When the query has a search, use the same collation as the
-      // `*_ci` indexes above. Without this, Mongo falls back to the
-      // simple-binary collation, the index OR is unusable, and we
-      // COLLSCAN the whole collection. With it, index OR turns 6
-      // COLLSCANs into 6 IXSCANs (~1ms each on 86k rows).
-      if (search) cursor.collation({ locale: 'en', strength: 2 });
-      // `sort: 'latest'` returns most-recently-inserted first. In Mongo
-      // the natural `_id` ObjectId is time-prefixed, so a descending
-      // sort gives the same intent as "newest at the top" in the
-      // file-fallback store (where students are `push`ed to the array
-      // and we reverse the result). Other sort modes are intentionally
-      // not exposed — the route layer is the only place that names
-      // sort orders.
+      if (opts?.excludeAssignedDiagnosticQuestions) {
+        projection.assignedDiagnosticQuestions = 0;
+      }
+
+      const cursor = this.mongoDb.collection<Student>('students').find(
+        filter,
+        Object.keys(projection).length ? { projection } : {},
+      );
+      if (search) cursor.collation({ locale: 'simple' });
       if (opts?.sort === 'latest') cursor.sort({ _id: -1 });
-      if (skip) cursor.skip(skip);
-      if (limit) cursor.limit(limit);
+      else if (opts?.sort === 'level') cursor.sort({ currentLevel: -1, _id: 1 });
+      if (opts?.offset) cursor.skip(Math.max(0, opts.offset));
+      if (opts?.limit) cursor.limit(Math.max(1, opts.limit));
       return await cursor.toArray();
     }
+
     let result = this.data?.students || [];
     if (opts?.schoolId) {
       const wanted = Array.isArray(opts.schoolId) ? opts.schoolId : [opts.schoolId];
-      result = result.filter(s => wanted.includes(s.schoolId));
+      result = result.filter(student => wanted.includes(student.schoolId));
     }
-    if (opts?.teacherId) result = result.filter(s => s.teacherId === opts.teacherId);
-    if (search) {
-      // Same six fields, same case-insensitive PREFIX semantics as the
-      // Mongo $or above (see comment in the Mongo branch). The previous
-      // version used `.includes()` (substring); the new Mongo path is
-      // BSON range + collation, which is prefix-only. We mirror that
-      // here with `.startsWith()` so dev (file-fallback) and prod
-      // (Mongo) return the same rows for the same `q` — otherwise a
-      // dev who types "artik" sees "Kartik" in their file-fallback
-      // results but a prod deploy would not, and vice versa.
-      result = result.filter(s => {
-        const fields = [
-          s.name, s.displayId, s.aadharMasked, s.schoolId, s.classGroup, s.section,
-        ];
-        for (const v of fields) {
-          if (v != null && String(v).toLowerCase().startsWith(search)) return true;
+    if (opts?.teacherId) result = result.filter(student => student.teacherId === opts.teacherId);
+    if (opts?.classGroup) result = result.filter(student => student.classGroup === opts.classGroup);
+    if (opts?.section) result = result.filter(student => student.section === opts.section);
+    if (search) result = result.filter(student => matchesStudentRosterSearch(student, search));
+    if (opts?.sort === 'latest') result = [...result].reverse();
+    else if (opts?.sort === 'level') {
+      result = [...result].sort((a, b) => (b.currentLevel || 0) - (a.currentLevel || 0));
+    }
+
+    if (opts?.excludeGuardianPII || opts?.excludeAssignedDiagnosticQuestions) {
+      result = result.map(student => {
+        const projected = { ...student };
+        if (opts?.excludeGuardianPII) {
+          delete projected.guardianContact;
+          delete projected.address;
         }
-        return false;
+        if (opts?.excludeAssignedDiagnosticQuestions) {
+          delete projected.assignedDiagnosticQuestions;
+        }
+        return projected;
       });
     }
-    // For the file-fallback store, students are appended to the array
-    // on insert, so the array is in chronological order. Reversing it
-    // gives "latest first" — matching the Mongo sort({ _id: -1 })
-    // path.
-    if (opts?.sort === 'latest') result = [...result].reverse();
-    if (opts?.offset) result = result.slice(opts.offset);
-    if (opts?.limit) result = result.slice(0, opts.limit);
+    if (opts?.offset) result = result.slice(Math.max(0, opts.offset));
+    if (opts?.limit) result = result.slice(0, Math.max(1, opts.limit));
     return result;
   }
+
   /**
    * One student by business id, without pulling the collection.
    *
@@ -764,61 +811,36 @@ export class DBStore {
     }
     return (this.data?.students || []).find(s => s.id === id) || null;
   }
-  async countStudents(opts?: { schoolId?: string | string[]; teacherId?: string; q?: string }) {
-    // Mirrors getStudents' search semantics so the route's X-Total-Count
-    // header reflects the full match count, not the post-pagination
-    // page count. The previous version took no `q` and the route fell
-    // back to `masked.length` (the post-page count) — same
-    // whole-collection / first-page mismatch that broke the search.
-    const search = (opts?.q || '').trim().toLowerCase();
+  async countStudents(opts?: { schoolId?: string | string[]; teacherId?: string; q?: string; classGroup?: string; section?: string }) {
+    const search = (opts?.q || '').trim();
+
     if (this.mongoDb) {
       const filter: any = {};
-      if (opts?.schoolId) filter.schoolId = Array.isArray(opts.schoolId) ? { $in: opts.schoolId } : opts.schoolId;
+      if (opts?.schoolId) {
+        filter.schoolId = Array.isArray(opts.schoolId) ? { $in: opts.schoolId } : opts.schoolId;
+      }
       if (opts?.teacherId) filter.teacherId = opts.teacherId;
-      if (search) {
-        // Mirror the BSON-range + collation pattern from getStudents
-        // exactly. countStudents drives the route's X-Total-Count
-        // header, and it MUST match the page's filter — otherwise
-        // pagination shows the wrong total. With the same $or and
-        // the same collation, Mongo uses the same six IXSCANs as
-        // the find, so the count is also single-digit ms on 86k rows.
-        const prefix = search;
-        const upper = prefix + '￿';
-        filter.$or = [
-          { name:        { $gte: prefix, $lt: upper } },
-          { displayId:   { $gte: prefix, $lt: upper } },
-          { aadharMasked:{ $gte: prefix, $lt: upper } },
-          { schoolId:    { $gte: prefix, $lt: upper } },
-          { classGroup:  { $gte: prefix, $lt: upper } },
-          { section:     { $gte: prefix, $lt: upper } },
-        ];
-      }
-      // Same collation as the find; required for the *_ci indexes.
-      // Without the search path, countDocuments hits the existing
-      // schoolId/teacherId indexes and does not need a collation.
-      if (search) {
-        return await this.mongoDb.collection('students').countDocuments(filter, { collation: { locale: 'en', strength: 2 } });
-      }
-      return await this.mongoDb.collection('students').countDocuments(filter);
+      if (opts?.classGroup) filter.classGroup = opts.classGroup;
+      if (opts?.section) filter.section = opts.section;
+      if (search) Object.assign(filter, buildStudentRosterSearchBranches(search));
+
+      return await this.mongoDb.collection<Student>('students').countDocuments(
+        filter,
+        search ? { collation: { locale: 'simple' } } : {},
+      );
     }
+
     let result = this.data?.students || [];
-    if (opts?.schoolId) { const ids = ([] as string[]).concat(opts.schoolId); result = result.filter(s => ids.includes(s.schoolId)); }
-    if (opts?.teacherId) result = result.filter(s => s.teacherId === opts.teacherId);
-    if (search) {
-      // Same prefix-only semantics as getStudents' in-memory path.
-      result = result.filter(s => {
-        const fields = [
-          s.name, s.displayId, s.aadharMasked, s.schoolId, s.classGroup, s.section,
-        ];
-        for (const v of fields) {
-          if (v != null && String(v).toLowerCase().startsWith(search)) return true;
-        }
-        return false;
-      });
+    if (opts?.schoolId) {
+      const wanted = Array.isArray(opts.schoolId) ? opts.schoolId : [opts.schoolId];
+      result = result.filter(student => wanted.includes(student.schoolId));
     }
+    if (opts?.teacherId) result = result.filter(student => student.teacherId === opts.teacherId);
+    if (opts?.classGroup) result = result.filter(student => student.classGroup === opts.classGroup);
+    if (opts?.section) result = result.filter(student => student.section === opts.section);
+    if (search) result = result.filter(student => matchesStudentRosterSearch(student, search));
     return result.length;
   }
-
 
   /**
    * Fast aggregation: count of students, optionally filtered.
@@ -926,6 +948,134 @@ export class DBStore {
     return counts;
   }
 
+  /**
+   * Compact per-school student aggregates for dashboards. This avoids sending
+   * the full student roster to admin analytics screens when they only need
+   * counts and level summaries (Issue #754).
+   */
+  async getSchoolStudentStats(schoolIds?: string[]): Promise<Map<string, { students: number; certified: number; pendingDiagnostic: number; averageLevel: number; totalLevel: number }>> {
+    if (schoolIds && schoolIds.length === 0) return new Map();
+
+    if (this.mongoDb) {
+      const match = schoolIds ? { schoolId: { $in: schoolIds } } : {};
+      const rows = await this.mongoDb.collection<Student>('students').aggregate([
+        { $match: match },
+        {
+          $group: {
+            _id: '$schoolId',
+            students: { $sum: 1 },
+            certified: { $sum: { $cond: [{ $gte: [{ $ifNull: ['$currentLevel', 0] }, CERTIFICATION_LEVEL_THRESHOLD] }, 1, 0] } },
+            pendingDiagnostic: {
+              $sum: {
+                $cond: [
+                  { $eq: [{ $size: { $ifNull: ['$levelHistory', []] } }, 0] },
+                  1,
+                  0,
+                ],
+              },
+            },
+            averageLevel: { $avg: { $ifNull: ['$currentLevel', 0] } },
+            totalLevel: { $sum: { $ifNull: ['$currentLevel', 0] } },
+          },
+        },
+      ]).toArray();
+      return new Map(rows.map(row => [String(row._id), {
+        students: Number(row.students || 0),
+        certified: Number(row.certified || 0),
+        pendingDiagnostic: Number(row.pendingDiagnostic || 0),
+        averageLevel: Math.round(Number(row.averageLevel || 0)),
+        totalLevel: Number(row.totalLevel || 0),
+      }]));
+    }
+
+    const allowed = schoolIds ? new Set(schoolIds) : null;
+    const stats = new Map<string, { students: number; certified: number; pendingDiagnostic: number; levelTotal: number }>();
+    for (const student of this.data?.students || []) {
+      if (allowed && !allowed.has(student.schoolId)) continue;
+      const current = stats.get(student.schoolId) || { students: 0, certified: 0, pendingDiagnostic: 0, levelTotal: 0 };
+      current.students += 1;
+      if ((student.currentLevel || 0) >= CERTIFICATION_LEVEL_THRESHOLD) current.certified += 1;
+      if (!student.levelHistory || student.levelHistory.length === 0) current.pendingDiagnostic += 1;
+      current.levelTotal += student.currentLevel || 0;
+      stats.set(student.schoolId, current);
+    }
+    return new Map(Array.from(stats, ([schoolId, value]) => [schoolId, {
+      students: value.students,
+      certified: value.certified,
+      pendingDiagnostic: value.pendingDiagnostic,
+      averageLevel: Math.round(value.levelTotal / Math.max(1, value.students)),
+      totalLevel: value.levelTotal,
+    }]));
+  }
+
+  /** Compact class-level counters used by teacher dashboard summaries. */
+  async getStudentClassStats(schoolIds?: string[]): Promise<Record<string, { students: number; assessed: number; onTrack: number; regressed: number }>> {
+    if (schoolIds && schoolIds.length === 0) return {};
+    if (this.mongoDb) {
+      const match = schoolIds ? { schoolId: { $in: schoolIds } } : {};
+      const rows = await this.mongoDb.collection<Student>('students').aggregate([
+        { $match: match },
+        { $group: {
+          _id: '$classGroup',
+          students: { $sum: 1 },
+          assessed: { $sum: { $cond: [{ $gt: [{ $size: { $ifNull: ['$levelHistory', []] } }, 0] }, 1, 0] } },
+          onTrack: { $sum: { $cond: [{ $eq: ['$currentSubLevel', 0] }, 1, 0] } },
+          regressed: { $sum: { $let: {
+            vars: { history: { $ifNull: ['$levelHistory', []] } },
+            in: { $cond: [
+              { $gte: [{ $size: '$$history' }, 2] },
+              { $let: {
+                vars: {
+                  lastEntry: { $arrayElemAt: ['$$history', -1] },
+                  previousEntry: { $arrayElemAt: ['$$history', -2] },
+                },
+                in: { $cond: [{ $lt: ['$$lastEntry.level', '$$previousEntry.level'] }, 1, 0] },
+              } },
+              0,
+            ] },
+          } } },
+        } },
+      ]).toArray();
+      const result: Record<string, { students: number; assessed: number; onTrack: number; regressed: number }> = {};
+      rows.forEach(row => {
+        if (!row._id) return;
+        result[String(row._id)] = {
+          students: Number(row.students || 0), assessed: Number(row.assessed || 0),
+          onTrack: Number(row.onTrack || 0), regressed: Number(row.regressed || 0),
+        };
+      });
+      return result;
+    }
+    const allowed = schoolIds ? new Set(schoolIds) : null;
+    const result: Record<string, { students: number; assessed: number; onTrack: number; regressed: number }> = {};
+    for (const student of this.data?.students || []) {
+      if (allowed && !allowed.has(student.schoolId)) continue;
+      const classGroup = student.classGroup || 'Unknown';
+      const row = result[classGroup] || { students: 0, assessed: 0, onTrack: 0, regressed: 0 };
+      const history = student.levelHistory || [];
+      row.students += 1;
+      if (history.length > 0) row.assessed += 1;
+      if (student.currentSubLevel === 0) row.onTrack += 1;
+      if (history.length >= 2 && history[history.length - 1].level < history[history.length - 2].level) row.regressed += 1;
+      result[classGroup] = row;
+    }
+    return result;
+  }
+  /** Return only the highest-level students needed by the performance card. */
+  async getTopStudentsByLevel(limit = 5, schoolIds?: string[]): Promise<Student[]> {
+    const safeLimit = Math.max(1, Math.min(50, Math.floor(limit) || 5));
+    if (schoolIds && schoolIds.length === 0) return [];
+    if (this.mongoDb) {
+      const filter = schoolIds ? { schoolId: { $in: schoolIds } } : {};
+      return await this.mongoDb.collection<Student>('students')
+        .find(filter).sort({ currentLevel: -1, _id: 1 }).limit(safeLimit).toArray();
+    }
+    const allowed = schoolIds ? new Set(schoolIds) : null;
+    return [...(this.data?.students || [])]
+      .filter(student => !allowed || allowed.has(student.schoolId))
+      .sort((a, b) => (b.currentLevel || 0) - (a.currentLevel || 0))
+      .slice(0, safeLimit);
+  }
   /**
    * Per-school evaluation aggregates, for the executive school table.
    *
