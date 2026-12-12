@@ -42,36 +42,47 @@ function summariseForReview(decision: EligibilityDecision): string {
   return parts.length > 0 ? `New evidence — ${parts.join('; ')}` : 'New evidence';
 }
 
+export interface CertificationEligibilityPreview {
+  classNumber: number;
+  level: number;
+  decision: EligibilityDecision;
+}
+
+/**
+ * Calculate the latest eligibility result without creating or changing a
+ * certificate record. This powers the teacher feedback view for students
+ * who have evidence but have not yet met the certification requirements.
+ */
+export async function getCertificationEligibilityForStudent(
+  student: Student,
+  evaluatedAt: string = new Date().toISOString()
+): Promise<CertificationEligibilityPreview | null> {
+  const conceptMastery = await dbStore.getLatestConceptMastery(student.id);
+  if (!conceptMastery) return null;
+
+  const classNumber = parseClassNumber(student.classGroup);
+  if (classNumber === null || classNumber > 3) return null;
+
+  const level = CLASS_TOP_LEVEL[classNumber];
+  const mandatory = getRequirementsForClassLevel(classNumber, level)
+    .filter((requirement) => requirement.isMandatory);
+  if (mandatory.length === 0) return null;
+
+  return {
+    classNumber,
+    level,
+    decision: decideEligibility(mandatory, conceptMastery, evaluatedAt),
+  };
+}
+
 export async function runCertificationEligibilityForStudent(
   student: Student,
   evaluatedAt: string = new Date().toISOString()
 ): Promise<void> {
-  const conceptMastery = await dbStore.getLatestConceptMastery(student.id);
-  if (!conceptMastery) {
-    // Student has no EvaluationReports (race or new student). Nothing to decide.
-    return;
-  }
+  const preview = await getCertificationEligibilityForStudent(student, evaluatedAt);
+  if (!preview) return;
 
-  const classNumber = parseClassNumber(student.classGroup);
-  if (classNumber === null || classNumber > 3) {
-    // FLN covers Balvatika to Class 3; Class 4 and above are Tenali's.
-    return;
-  }
-
-  const level = CLASS_TOP_LEVEL[classNumber];
-
-  const requirements = getRequirementsForClassLevel(classNumber, level);
-  const mandatory = requirements.filter((r) => r.isMandatory);
-  if (mandatory.length === 0) {
-    return; // no requirements seeded for this bucket
-  }
-
-  const decision: EligibilityDecision = decideEligibility(
-    mandatory,
-    conceptMastery,
-    evaluatedAt
-  );
-
+  const { classNumber, level, decision } = preview;
   const existing = await dbStore.getCertificationByStudentClassLevel(
     student.id,
     classNumber,

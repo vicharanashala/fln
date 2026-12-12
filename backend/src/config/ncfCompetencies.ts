@@ -1,9 +1,11 @@
 /**
  * NCF-FS Competency Mapping
  *
- * Maps every concept (S-code) from Balvatika (Stage 3, levels 19–46) through
- * Class 3 (Stage 6, levels 78–91) to its verified NCF-FS 2022 competency code
- * (C-8.1 through C-8.13), or `null` where no sourced mapping exists.
+ * Maps each Balvatika–Class 3 concept to its primary NCF-FS competency group
+ * (C-8.1 through C-8.13), or `null` where no suitable domain exists.
+ * For NIPUN-only Class 2/3 content beyond Foundational Stage age outcomes,
+ * C-8.x is used only as a broad certificate grouping, not as a claim that the
+ * specific NIPUN outcome appears in an NCF-FS age-column table.
  *
  * Source: NCF-FS 2022, Annexure 1, Tables 29–41 (C-8.1 to C-8.13).
  * Traceability: Research/03-109-levels/fln_year_before_class1.md §5 (Balvatika outcomes with
@@ -254,8 +256,8 @@ export const NCF_COMPETENCY_BY_CONCEPT: Record<string, NcfCompetencyCode | null>
   // Column E (age 7–8)
   // ═══════════════════════════════════════════════════════════════════════════
 
-  // Reading & Writing 3-Digit Numbers — beyond the NCF tables (NIPUN Bharat only), so null
-  'S5.1': null,
+  // NIPUN extension: number representation, grouped with C-8.5 as the primary domain.
+  'S5.1': 'C-8.5',
 
   // Tens as Bundles/Groups (place value unitising) — NCF-FS C-8.3
   'S5.2': 'C-8.3',
@@ -278,8 +280,8 @@ export const NCF_COMPETENCY_BY_CONCEPT: Record<string, NcfCompetencyCode | null>
   // §5g edge from S3.17: "NCF C-8.7 row 2"
   'S5.7': 'C-8.7',
 
-  // Multiplication Tables (2,3,4,5,10) — beyond the NCF tables (NIPUN Bharat only), so null
-  'S5.8': null,
+  // NIPUN extension: multiplication tables, grouped with C-8.7 as the primary domain.
+  'S5.8': 'C-8.7',
 
   // NOTE: S5.9 (Currency) moved to Stage 3 above
 
@@ -300,11 +302,10 @@ export const NCF_COMPETENCY_BY_CONCEPT: Record<string, NcfCompetencyCode | null>
   // §5g edge from S3.24: "NCF C-8.10"
   'S5.14': 'C-8.10',
 
-  // Data Handling (Sorting & Tallies) — NCF-FS does not have a dedicated
-  // C-8.x table for data handling within the foundational stage.
-  // Data handling appears as a cross-cutting application, not a standalone
-  // competency in Tables 29–41. Set to null; flagged per issue #849 rules.
-  'S5.15': null,
+  // NIPUN extension: data sorting and tallies are not a standalone NCF-FS table.
+  // For the certificate only, group this cross-cutting reasoning skill with
+  // C-8.13 (mathematical reasoning/problem solving); not a verbatim NCF outcome.
+  'S5.15': 'C-8.13',
 
   // Number Patterns & Sequences — NCF-FS C-8.2 (patterns)
   'S5.16': 'C-8.2',
@@ -336,20 +337,20 @@ export const NCF_COMPETENCY_BY_CONCEPT: Record<string, NcfCompetencyCode | null>
   // 3-Digit Comparison & Ordering — NCF-FS C-8.3
   'S6.3': 'C-8.3',
 
-  // Reading & Writing 4-Digit Numbers — beyond the NCF tables (NIPUN Bharat only), so null
-  'S6.4': null,
+  // NIPUN extension: numeral representation, grouped with C-8.5 as the primary domain.
+  'S6.4': 'C-8.5',
 
-  // 3-Digit Addition & Subtraction Problems — beyond the NCF tables (NIPUN Bharat only), so null
-  'S6.5': null,
+  // NIPUN extension: addition/subtraction problems, grouped with C-8.6 as the primary domain.
+  'S6.5': 'C-8.6',
 
-  // Full Multiplication Tables (2-10) — beyond the NCF tables (NIPUN Bharat only), so null
-  'S6.6': null,
+  // NIPUN extension: multiplication tables, grouped with C-8.7 as the primary domain.
+  'S6.6': 'C-8.7',
 
-  // Division Facts & Inverse Relation — beyond the NCF tables (NIPUN Bharat only), so null
-  'S6.7': null,
+  // NIPUN extension: division facts, grouped with C-8.7 as the primary domain.
+  'S6.7': 'C-8.7',
 
-  // Standard Measurement Units — beyond the NCF tables (NIPUN Bharat only), so null
-  'S6.8': null,
+  // NIPUN extension: standard measurement units, grouped with C-8.9 as the primary domain.
+  'S6.8': 'C-8.9',
 
   // Relating 2D Faces to 3D Solids — NCF-FS C-8.8
   // §5g edge from S3.21: "NCF C-8.8 (tracing faces at C → relating 2D and 3D later)"
@@ -361,24 +362,24 @@ export const NCF_COMPETENCY_BY_CONCEPT: Record<string, NcfCompetencyCode | null>
   // Money Arithmetic — NCF-FS C-8.11
   'S6.11': 'C-8.11',
 
-  // Formal Fractions (Half/Quarter) — beyond the NCF tables (NIPUN Bharat only), so null
-  'S6.12': null,
+  // NIPUN extension: fractions, grouped with C-8.3 as the primary domain.
+  'S6.12': 'C-8.3',
 
   // Pattern Rules & Generalization — NCF-FS C-8.2
   // §5g edge from S3.19: "NCF C-8.2" (pattern domain)
   'S6.13': 'C-8.2',
 
-  // Data Handling (Pictographs & Bar Graphs) — same as S5.15: NCF-FS does
-  // not have a dedicated C-8.x table for data handling within the foundational
-  // stage. Set to null; flagged per issue #849 rules.
-  'S6.14': null,
+  // NIPUN extension: pictographs and bar graphs are not a standalone NCF-FS table.
+  // For the certificate only, group this cross-cutting reasoning skill with
+  // C-8.13 (mathematical reasoning/problem solving); not a verbatim NCF outcome.
+  'S6.14': 'C-8.13',
 };
 
 /**
  * Look up the NCF-FS competency code for a given concept ID.
  *
  * @param conceptId - The S-code (e.g. "S3.2", "S4.6")
- * @returns The NCF-FS competency code (e.g. "C-8.3"), null if the concept has
+ * @returns The primary NCF-FS competency group (e.g. "C-8.3"), null if the concept has
  *   no verified NCF mapping, or undefined if the concept is not in the map
  *   (e.g. Stage 1/2 or Stage 7 concepts).
  */
