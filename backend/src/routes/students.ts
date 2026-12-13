@@ -20,6 +20,7 @@ import { recordLevelResults } from '../services/pendingLevels';
 // here under its original name so this file's own call site doesn't change.
 import { computeRootCauseAnalysis as readPipelineDetail } from '../rootCauseAnalysis';
 import { LEVEL_COUNT } from '../config/skillLevelMap';
+import { buildFeedbackReport, FeedbackScopeError } from '../services/feedbackReport';
 
 // ─── Response hygiene ───────────────────────────────────────────────────────
 // Records created before Aadhaar was removed from the product may still carry
@@ -147,6 +148,46 @@ export function registerStudentRoutes(app: express.Express) {
       }
     }
     res.json({ locks: map });
+  });
+
+  // Per-concept feedback report for a student and cycle (Issue #846)
+  app.get('/api/students/:id/feedback', async (req, res) => {
+    const user = getAuthUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+    if (user.isBanned) {
+      return res.status(403).json({ error: 'Account suspended.' });
+    }
+
+    const cycleParam = typeof req.query.cycle === 'string' ? req.query.cycle.trim() : '';
+    if (!(CYCLE_NAMES as readonly string[]).includes(cycleParam)) {
+      return res.status(400).json({ error: `cycle must be one of: ${CYCLE_NAMES.join(', ')}` });
+    }
+
+    const studentId = req.params.id?.trim();
+    if (!studentId) {
+      return res.status(400).json({ error: 'Student id is required.' });
+    }
+
+    try {
+      const student = await dbStore.getStudentById(studentId);
+      if (!student) return res.status(404).json({ error: 'Student not found.' });
+      if (!(await canAccessStudent(user, student))) {
+        return res.status(403).json({ error: 'Forbidden.' });
+      }
+
+      const report = await buildFeedbackReport(
+        student.id,
+        cycleParam as typeof CYCLE_NAMES[number],
+        { student },
+      );
+      return res.json(report);
+    } catch (error: any) {
+      if (error instanceof FeedbackScopeError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      console.error('[Feedback] report generation failed:', error?.message || error);
+      return res.status(500).json({ error: 'Could not generate feedback report.' });
+    }
   });
 
   // Get or generate student's assigned 10-question FLN paper from MongoDB Atlas (Class 2: Levels 22 to 31)
