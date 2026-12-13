@@ -607,14 +607,19 @@ export async function buildFeedbackReport(
       });
     }
 
-    if (item.level === 'Proficient') {
-      strengthsList.push(cfg);
-    } else {
-      if (item.level === 'Beginner') {
-        challengesList.push(cfg);
-      }
-      if (item.prerequisitesSatisfied) {
-        suggestionCandidates.push(item);
+    // In 'both' mode, a single available source is provisional evidence only.
+    // Keep it visible in the Teacher Copy with its partial marker, but do not
+    // publish it as a confirmed strength/challenge or a parent-facing starting point.
+    if (item.evidenceCompleteness === 'complete') {
+      if (item.level === 'Proficient') {
+        strengthsList.push(cfg);
+      } else {
+        if (item.level === 'Beginner') {
+          challengesList.push(cfg);
+        }
+        if (item.prerequisitesSatisfied) {
+          suggestionCandidates.push(item);
+        }
       }
     }
   }
