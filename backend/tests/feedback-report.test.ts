@@ -421,10 +421,13 @@ test('12-16. Written, Observed, Both (agreed, conflicting, missing either source
   assert.equal(byId.get('S3.5')?.level, 'Proficient');
   assert.equal(byId.get('S3.5')?.evidenceCompleteness, 'partial');
   assert.deepEqual(byId.get('S3.5')?.missingEvidenceModes, ['observed']);
+  assert.ok(!report.strengths.includes('S3.5'), 'Partial both-mode evidence must not be reported as a confirmed strength');
+  assert.ok(!report.suggestions.includes('S3.5'), 'Partial both-mode evidence must not become a starting-point suggestion');
 
   assert.equal(byId.get('S3.7')?.level, 'Progressive');
   assert.equal(byId.get('S3.7')?.evidenceCompleteness, 'partial');
   assert.deepEqual(byId.get('S3.7')?.missingEvidenceModes, ['written']);
+  assert.ok(!report.suggestions.includes('S3.7'), 'Partial both-mode evidence must not become a starting-point suggestion');
 });
 
 test('17. Duplicate written reports & duplicate observations do not inflate attempts', async () => {
