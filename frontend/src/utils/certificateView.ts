@@ -128,7 +128,11 @@ export function buildCertificateView(
     rawLevel?: CertificateConceptLevel;
   }>>();
 
+  const seenConceptIds = new Set<string>();
   for (const concept of concepts) {
+    if (!concept.id || seenConceptIds.has(concept.id)) continue;
+    seenConceptIds.add(concept.id);
+
     const rawLevel = conceptLevels?.[concept.id];
     // A legacy/empty record must not be rendered as a certificate of skills
     // whose levels are unavailable.
@@ -140,13 +144,16 @@ export function buildCertificateView(
     }
 
     const competency = concept.competency?.trim() || 'Other';
+    const resolvedCompetencyCode =
+      concept.competencyCode?.trim() ||
+      (/^C-\d+\.\d+$/.test(competency) ? competency : undefined);
     const row: CertificateViewRow = {
       id: concept.id,
       title: concept.title?.trim() || concept.id,
       icon: isConceptLevel(rawLevel) ? LEVEL_ICON[rawLevel] : '○',
       level: isConceptLevel(rawLevel) ? LEVEL_LABEL[rawLevel] : 'Not available',
       core: concept.core === true,
-      competencyCode: concept.competencyCode ?? undefined,
+      competencyCode: resolvedCompetencyCode,
     };
 
     const group = rowsByCompetency.get(competency) ?? [];

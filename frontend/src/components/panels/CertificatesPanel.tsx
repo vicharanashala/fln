@@ -96,7 +96,7 @@ function RankCertificate({
     .sort(
       (a, b) =>
         b.currentLevel - a.currentLevel ||
-        b.streak - a.streak ||
+        (b.streak ?? 0) - (a.streak ?? 0) ||
         a.name.localeCompare(b.name)
     );
 
@@ -239,7 +239,7 @@ export const CertificatesPanel: React.FC<{
   const [certificateLoading, setCertificateLoading] = useState(false);
   const [certificateError, setCertificateError] = useState<string | null>(null);
   const [printError, setPrintError] = useState<string | null>(null);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
 
   const certificatePreviewRef =
     useRef<HTMLDivElement>(null);
@@ -269,6 +269,7 @@ export const CertificatesPanel: React.FC<{
     : null;
 
   useEffect(() => {
+    setPrintError(null);
     if (!canIssueCertificates || variant === 'ranked' || !selectedStudent || selectedClassNumber === null) {
       setCertificateRecords([]);
       setCertificateConcepts([]);
@@ -319,11 +320,21 @@ export const CertificatesPanel: React.FC<{
 
   const selectedCertification = useMemo(() => {
     if (selectedClassNumber === null) return null;
+    const statusPriority: Record<string, number> = {
+      active: 0,
+      review_needed: 1,
+      revoked: 2,
+    };
     return certificateRecords
       .filter(record => record.classNumber === selectedClassNumber)
       .sort((a, b) => {
-        const aDate = Date.parse(a.issuedAt ?? a.updatedAt ?? a.createdAt ?? '');
-        const bDate = Date.parse(b.issuedAt ?? b.updatedAt ?? b.createdAt ?? '');
+        const aPriority = statusPriority[a.status ?? 'active'] ?? 3;
+        const bPriority = statusPriority[b.status ?? 'active'] ?? 3;
+        if (aPriority !== bPriority) return aPriority - bPriority;
+        const aParsed = Date.parse(a.issuedAt ?? a.updatedAt ?? a.createdAt ?? '');
+        const bParsed = Date.parse(b.issuedAt ?? b.updatedAt ?? b.createdAt ?? '');
+        const aDate = Number.isNaN(aParsed) ? 0 : aParsed;
+        const bDate = Number.isNaN(bParsed) ? 0 : bParsed;
         return bDate - aDate;
       })[0] ?? null;
   }, [certificateRecords, selectedClassNumber]);
@@ -400,7 +411,7 @@ export const CertificatesPanel: React.FC<{
     .sort(
       (a, b) =>
         b.currentLevel - a.currentLevel ||
-        b.streak - a.streak ||
+        (b.streak ?? 0) - (a.streak ?? 0) ||
         a.name.localeCompare(b.name)
     )
     .slice(0, rankingLimit)
@@ -867,7 +878,7 @@ export const CertificatesPanel: React.FC<{
                       : 'text-slate-800'
                   }`}
                 >
-                  {new Date().toLocaleDateString('en-IN', {
+                  {new Date().toLocaleDateString((i18n.resolvedLanguage || i18n.language || 'en').startsWith('hi') ? 'hi-IN' : 'en-IN', {
                     day: 'numeric',
                     month: 'long',
                     year: 'numeric',
@@ -904,7 +915,7 @@ export const CertificatesPanel: React.FC<{
             className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700"
           >
             <Printer className="h-4 w-4" />
-            Print Certificate
+            {t('certificate.skill.printLegacy', { defaultValue: 'Print Certificate' })}
           </button>
         </div>
       </div>}

@@ -21,7 +21,7 @@ export const SkillCertificate: React.FC<SkillCertificateProps> = ({
   certificateRef,
 }) => {
   const { t, i18n } = useTranslation();
-  const locale = i18n.language === 'hi' ? 'hi-IN' : 'en-IN';
+  const locale = (i18n.resolvedLanguage || i18n.language || 'en').startsWith('hi') ? 'hi-IN' : 'en-IN';
   const issuedDate = view.issuedAt === 'Not available'
     ? view.issuedAt
     : new Date(view.issuedAt).toLocaleDateString(locale, {

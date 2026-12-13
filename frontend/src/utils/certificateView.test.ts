@@ -344,4 +344,61 @@ describe('buildCertificateView', () => {
     expect(shouldShowEligibilityFeedback({ outcome: 'incomplete', unassessedConcepts: ['S6.4'] }, false, 'review_needed')).toBe(false);
   });
 
+  it('deduplicates duplicate concept metadata rows by concept id', () => {
+    const view = buildCertificateView(
+      {
+        ...completeRecord,
+        decisionSnapshot: {
+          outcome: 'complete',
+          conceptLevels: { 'S3.1': 'Proficient' },
+          unassessedConcepts: [],
+        },
+      },
+      [
+        concepts[0],
+        { ...concepts[0] },
+      ],
+    );
+    expect(view.groups.flatMap(g => g.concepts)).toHaveLength(1);
+  });
+
+  it('keeps unknown/malformed concept IDs out and keeps unsupported outcomes non-printable', () => {
+    const view = buildCertificateView(
+      {
+        ...completeRecord,
+        decisionSnapshot: {
+          outcome: 'unexpected_status' as unknown as 'complete',
+          conceptLevels: {
+            'S3.1': 'Proficient',
+            'UNKNOWN-99': 'Proficient',
+            'BAD_KEY': 'Beginner',
+          },
+          unassessedConcepts: [],
+        },
+      },
+      [concepts[0]],
+    );
+    expect(view.canPrint).toBe(false);
+    expect(view.groups.flatMap(g => g.concepts).map(row => row.id)).toEqual(['S3.1']);
+    expect(shouldShowEligibilityFeedback(view.outcome ? { outcome: view.outcome } : null, view.canPrint, 'active')).toBe(false);
+  });
+
+  it('infers C-8.x competencyCode when a caller supplies a competency code in competency', () => {
+    const view = buildCertificateView(
+      {
+        ...completeRecord,
+        decisionSnapshot: {
+          outcome: 'complete',
+          conceptLevels: { 'S6.12': 'Progressive' },
+          unassessedConcepts: [],
+        },
+      },
+      [
+        { id: 'S6.12', title: 'Fractions', core: true, competency: 'C-8.3' },
+      ],
+    );
+    expect(view.groups[0].competencyCode).toBe('C-8.3');
+    expect(getCompetencyTranslationKey(view.groups[0].competencyCode)).toBe('certificate.competencies.C_8_3');
+  });
+
 });
