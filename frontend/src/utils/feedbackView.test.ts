@@ -188,6 +188,34 @@ describe('feedbackView utilities', () => {
     await i18n.changeLanguage('en');
   });
 
+  it('keeps partial both-mode concepts out of settled Parent Copy levels and does not bypass prerequisite-approved suggestions', async () => {
+    const partialReport: FeedbackReport = {
+      ...sampleReport,
+      suggestions: [],
+      challenges: ['S3.3'],
+      competencies: sampleReport.competencies.map(group => ({
+        ...group,
+        concepts: group.concepts.map(concept =>
+          concept.id === 'S3.3'
+            ? {
+                ...concept,
+                evidenceCompleteness: 'partial' as const,
+                missingEvidenceModes: ['observed' as const],
+              }
+            : concept,
+        ),
+      })),
+    };
+
+    const parent = buildParentCopyData(partialReport, (k, d, o) =>
+      String(i18n.t(k, { defaultValue: d, ...o })),
+    );
+
+    expect(parent.practiceAreas).toEqual([]);
+    expect(parent.exploredSkills.some(skill => skill.id === 'S3.3')).toBe(false);
+    expect(parent.notYetChecked.some(skill => skill.id === 'S3.3')).toBe(true);
+  });
+
   it('fetches exact encoded student & cycle URL and surfaces API errors cleanly', async () => {
     const fetcher = vi.fn(async (path: string) => {
       expect(path).toBe('/api/students/stu%201/feedback?cycle=Mid-year');
