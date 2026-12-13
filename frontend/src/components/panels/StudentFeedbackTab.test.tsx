@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
 import fs from 'node:fs';
@@ -8,6 +8,10 @@ import { StudentFeedbackTab } from './StudentFeedbackTab';
 import { StudentProfilePanel } from './StudentProfilePanel';
 import { UserRole, type User, type Student } from '../../types';
 import { findRestrictedParentTerms, type FeedbackReport } from '../../utils/feedbackView';
+
+afterEach(async () => {
+  await i18n.changeLanguage('en');
+});
 
 const mockReport: FeedbackReport = {
   studentId: 'stu-1',
@@ -152,6 +156,41 @@ describe('StudentFeedbackTab & StudentProfilePanel integration (#846)', () => {
     );
     expect(emptyHtml).toContain('No completed assessments or observations recorded for this cycle yet.');
     expect(emptyHtml).toContain('Not Yet Assessed');
+  });
+
+  it('localizes cycle loading label, Hindi evidence dates, and renders displayId + section when provided', async () => {
+    await i18n.changeLanguage('hi');
+    const loadingHi = renderToString(
+      <StudentFeedbackTab
+        studentId="stu-1"
+        studentName="Riya Sharma"
+        studentClassGroup="Class 1"
+        initialCycle="Baseline"
+        initialLoading={true}
+        disableAutoFetch={true}
+      />,
+    );
+    const loadingVisible = stripHtmlTags(loadingHi);
+    expect(loadingVisible).toContain('आधार रेखा');
+    expect(loadingVisible).not.toContain('Baseline');
+
+    const teacherHi = renderToString(
+      <StudentFeedbackTab
+        studentId="stu-1"
+        studentName="Riya Sharma"
+        studentClassGroup="Class 1"
+        initialCycle="Mid-year"
+        initialCopyMode="teacher"
+        initialReport={{ ...mockReport, displayId: '201', section: 'A' }}
+        disableAutoFetch={true}
+      />,
+    );
+    const teacherVisible = stripHtmlTags(teacherHi);
+    expect(teacherVisible).toMatch(/\(\s*201\s*\)/);
+    expect(teacherVisible).toContain('Class 1 · A');
+    expect(teacherVisible).not.toContain('Aug 2026');
+    expect(teacherVisible).toContain('10 अग');
+    await i18n.changeLanguage('en');
   });
 
   it('renders Teacher Copy with evidence sources, icons, competencies, strengths, challenges, and starting points', () => {

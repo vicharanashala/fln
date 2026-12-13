@@ -65,15 +65,18 @@ export const FeedbackPrintReport: React.FC<FeedbackPrintReportProps> = ({
   copyMode,
   sheetRef,
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const translate: TranslateFn = (key, defaultValue, options) =>
     String(t(key, { defaultValue, ...(options ?? {}) }));
   const catalog = report.conceptCatalog ?? {};
   const titleOf = (id: string) => catalog[id]?.title ?? id;
   const cycleLabel = getCycleLabel(report.cycle, translate);
+  const dateLocale = (i18n.resolvedLanguage || i18n.language || 'en').startsWith('hi') ? 'hi-IN' : 'en-IN';
+  const studentDisplayId = report.displayId || report.studentId;
+  const classDisplay = report.section ? `${report.classGroup} · ${report.section}` : report.classGroup;
 
   const formattedDate = report.lastAssessedAt
-    ? new Date(report.lastAssessedAt).toLocaleDateString('en-IN', {
+    ? new Date(report.lastAssessedAt).toLocaleDateString(dateLocale, {
         day: 'numeric',
         month: 'short',
         year: 'numeric',
@@ -116,7 +119,7 @@ export const FeedbackPrintReport: React.FC<FeedbackPrintReportProps> = ({
               <strong>{t('feedback.meta.student', 'Student')}:</strong> {report.studentName}
             </span>
             <span>
-              <strong>{t('feedback.meta.class', 'Class')}:</strong> {report.classGroup}
+              <strong>{t('feedback.meta.class', 'Class')}:</strong> {classDisplay}
             </span>
             {report.schoolName && (
               <span>
@@ -296,10 +299,10 @@ export const FeedbackPrintReport: React.FC<FeedbackPrintReportProps> = ({
 
         <div className="feedback-print-meta flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-700 mt-2">
           <span>
-            <strong>{t('feedback.meta.student', 'Student')}:</strong> {report.studentName} ({report.studentId})
+            <strong>{t('feedback.meta.student', 'Student')}:</strong> {report.studentName} ({studentDisplayId})
           </span>
           <span>
-            <strong>{t('feedback.meta.class', 'Class')}:</strong> {report.classGroup}
+            <strong>{t('feedback.meta.class', 'Class')}:</strong> {classDisplay}
           </span>
           {report.schoolName && (
             <span>
