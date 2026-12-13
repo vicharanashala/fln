@@ -286,6 +286,7 @@ test('4, 5, 6, 7. Core-first suggestions, prerequisite satisfaction/blocking, an
       ['S3.2', 2, false],  // core, blocked by S3.1
       ['S3.6', 2, false],  // blocked by S3.2
       ['S3.7', 2, false],  // core, no assessed prereq gap
+      ['S3.5', 2, false],  // written evidence completes its 'both' assessment mode
     ],
   });
   await addObs({ id: 'obs_pr_s320', studentId: sid, conceptId: 'S3.20', cycle: 'Baseline', rating: 'Beginner' });
