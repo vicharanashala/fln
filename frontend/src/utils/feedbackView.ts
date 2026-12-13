@@ -231,16 +231,9 @@ export function buildParentCopyData(report: FeedbackReport, t: TranslateFn): Par
 
   const strengths = report.strengths.map(id => ({ id, title: titleOf(id) }));
 
-  // Prioritize starting-point suggestions (respecting prerequisites), then
-  // supplement up to 3 total with challenged concepts if suggestions are fewer.
-  const areaIds: string[] = [];
-  const seen = new Set<string>();
-  for (const id of [...report.suggestions, ...report.challenges]) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    areaIds.push(id);
-    if (areaIds.length >= 3) break;
-  }
+  // Use only backend-approved starting points. Do not re-add every challenge:
+  // that would bypass prerequisite filtering performed by the report service.
+  const areaIds = report.suggestions.slice(0, 3);
 
   const practiceAreas: ParentPracticeArea[] = areaIds.map(id => {
     const title = titleOf(id);
@@ -253,17 +246,29 @@ export function buildParentCopyData(report: FeedbackReport, t: TranslateFn): Par
     };
   });
 
+  // Parent Copy must not present a partial 'both' assessment as a settled
+  // learning level. Keep those concepts in the not-yet-checked section instead.
+  const partialConceptIds = report.competencies
+    .flatMap(group => group.concepts)
+    .filter(concept => concept.evidenceCompleteness === 'partial')
+    .map(concept => concept.id);
+
   const exploredSkills = report.competencies.flatMap(group =>
-    group.concepts.map(c => ({
-      id: c.id,
-      title: c.title,
-      level: c.level,
-      levelLabel: getParentLevelLabel(c.level, t),
-      icon: LEVEL_ICON[c.level],
-    })),
+    group.concepts
+      .filter(c => c.evidenceCompleteness === 'complete')
+      .map(c => ({
+        id: c.id,
+        title: c.title,
+        level: c.level,
+        levelLabel: getParentLevelLabel(c.level, t),
+        icon: LEVEL_ICON[c.level],
+      })),
   );
 
-  const notYetChecked = report.notYetAssessed.map(id => ({
+  const notYetChecked = Array.from(new Set([
+    ...report.notYetAssessed,
+    ...partialConceptIds,
+  ])).map(id => ({
     id,
     title: titleOf(id),
   }));
