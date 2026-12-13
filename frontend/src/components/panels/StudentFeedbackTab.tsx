@@ -38,9 +38,10 @@ export const StudentFeedbackTab: React.FC<StudentFeedbackTabProps> = ({
   initialError = null,
   disableAutoFetch = false,
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const translate: TranslateFn = (key, defaultValue, options) =>
     String(t(key, { defaultValue, ...(options ?? {}) }));
+  const activeLang = (i18n.resolvedLanguage || i18n.language || 'en').startsWith('hi') ? 'hi' : 'en';
   const [cycle, setCycle] = useState<CycleName>(initialCycle);
   const [copyMode, setCopyMode] = useState<FeedbackCopyMode>(initialCopyMode);
   const [report, setReport] = useState<FeedbackReport | null>(initialReport);
@@ -93,8 +94,13 @@ export const StudentFeedbackTab: React.FC<StudentFeedbackTabProps> = ({
   }, [studentId, cycle, reloadTick, disableAutoFetch, t]);
 
   const handlePrint = async () => {
-    const title = `${studentName} - ${cycle} - ${copyMode === 'parent' ? 'Parent Copy' : 'Teacher Copy'}`;
-    await printFeedbackReport(printSheetRef.current, title);
+    const cycleLabel = getCycleLabel(cycle, translate);
+    const copyLabel =
+      copyMode === 'parent'
+        ? t('feedback.controls.parentCopy', 'Parent Copy')
+        : t('feedback.controls.teacherCopy', 'Teacher Copy');
+    const title = `${studentName} - ${cycleLabel} - ${copyLabel}`;
+    await printFeedbackReport(printSheetRef.current, title, activeLang);
   };
 
   return (
@@ -178,7 +184,7 @@ export const StudentFeedbackTab: React.FC<StudentFeedbackTabProps> = ({
           <span>
             {t('feedback.states.loading', 'Loading feedback for {{name}} ({{cycle}})...', {
               name: studentName,
-              cycle,
+              cycle: getCycleLabel(cycle, translate),
             })}
           </span>
         </div>

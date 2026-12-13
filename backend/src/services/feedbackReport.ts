@@ -78,8 +78,10 @@ export interface ConceptCatalogEntry {
 
 export interface FeedbackReport {
   studentId: string;
+  displayId?: string;
   studentName: string;
   classGroup: string;
+  section?: string;
   classNumber: number;
   schoolId: string;
   schoolName?: string;
@@ -343,28 +345,57 @@ function resolveQuestionConceptId(
  * treated as failures; unassessed same-stage prerequisites do not manufacture
  * false blocks when only a single target concept was assessed.
  */
-function checkPrerequisites(
+function collectTransitiveUnmetPrereqs(
   conceptId: string,
   levelByConcept: ReadonlyMap<string, ConceptLevel>,
+  visited: Set<string>,
 ): { satisfied: boolean; blockedBy: string[] } {
+  if (visited.has(conceptId)) {
+    return { satisfied: true, blockedBy: [] };
+  }
+  visited.add(conceptId);
+
   const groups = effectiveHardPrerequisiteGroups(conceptId);
   if (groups.length === 0) {
+    visited.delete(conceptId);
     return { satisfied: true, blockedBy: [] };
   }
 
   const blockedSet = new Set<string>();
   for (const group of groups) {
-    const groupBlocked = group.memberIds.filter(prereqId => {
+    const groupBlocked: string[] = [];
+    for (const prereqId of group.memberIds) {
       const prereqLevel = levelByConcept.get(prereqId);
-      return prereqLevel !== undefined && prereqLevel !== 'Proficient';
-    });
+      if (prereqLevel === 'Proficient') {
+        continue;
+      }
+      if (prereqLevel !== undefined) {
+        groupBlocked.push(prereqId);
+      } else {
+        // Walk recursively through unassessed intermediate nodes so foundational
+        // assessed failures are not skipped when an intermediate concept wasn't assessed.
+        const sub = collectTransitiveUnmetPrereqs(prereqId, levelByConcept, visited);
+        if (!sub.satisfied) {
+          groupBlocked.push(...sub.blockedBy);
+        }
+      }
+    }
     if (groupBlocked.length === 0) {
+      visited.delete(conceptId);
       return { satisfied: true, blockedBy: [] };
     }
     for (const id of groupBlocked) blockedSet.add(id);
   }
 
+  visited.delete(conceptId);
   return { satisfied: false, blockedBy: Array.from(blockedSet) };
+}
+
+function checkPrerequisites(
+  conceptId: string,
+  levelByConcept: ReadonlyMap<string, ConceptLevel>,
+): { satisfied: boolean; blockedBy: string[] } {
+  return collectTransitiveUnmetPrereqs(conceptId, levelByConcept, new Set<string>());
 }
 
 function lowerLevel(a: ConceptLevel, b: ConceptLevel): ConceptLevel {
@@ -673,8 +704,10 @@ export async function buildFeedbackReport(
 
   return {
     studentId: student.id,
+    ...(student.displayId ? { displayId: student.displayId } : {}),
     studentName: student.name,
     classGroup: student.classGroup,
+    ...(student.section ? { section: student.section } : {}),
     classNumber,
     schoolId: student.schoolId,
     ...(school?.name ? { schoolName: school.name } : {}),

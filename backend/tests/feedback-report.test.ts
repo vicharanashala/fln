@@ -729,3 +729,65 @@ test('Adversarial: single-student lookup avoids full students scan, routes do no
   const locksBody = await locksRes.json() as any;
   assert.ok('locks' in locksBody);
 });
+
+test('Adversarial: transitive prerequisite walk blocks skipped intermediate foundations and preserves displayId/section', async () => {
+  const sid = 'fb_transitive_prereq';
+  await dbStore.addStudent({
+    id: sid,
+    displayId: '512',
+    name: 'Transitive Learner',
+    schoolId: school1.id,
+    classGroup: 'Balvatika',
+    section: 'B',
+    currentLevel: null,
+    currentSubLevel: 0,
+    targetLevel: null,
+    levelHistory: [],
+    aadharMasked: 'XXXX-XXXX-8888',
+  } as any);
+
+  // Chain: S3.1 (written Beginner) -> S3.2 (unassessed) -> S3.6 (written Beginner)
+  // Because foundational S3.1 failed and intermediate S3.2 was not assessed, S3.6 must stay blocked by S3.1.
+  await addWrittenReport({
+    id: 'rep_trans_1',
+    studentId: sid,
+    worksheetId: 'ws_trans_1',
+    cycle: 'Baseline',
+    items: [
+      ['S3.1', 2, false],
+      ['S3.6', 2, false],
+    ],
+  });
+
+  const blockedReport = await buildFeedbackReport(sid, 'Baseline');
+  assert.equal(blockedReport.displayId, '512');
+  assert.equal(blockedReport.section, 'B');
+  const s36Blocked = blockedReport.competencies.flatMap(g => g.concepts).find(c => c.id === 'S3.6');
+  assert.equal(s36Blocked?.prerequisitesSatisfied, false);
+  assert.deepEqual(s36Blocked?.blockedByPrerequisites, ['S3.1']);
+  assert.deepEqual(blockedReport.suggestions, ['S3.1']);
+
+  // In Mid-year, if S3.2 IS demonstrably Proficient even without S3.1 assessed, S3.6 is unblocked.
+  await addWrittenReport({
+    id: 'rep_trans_2',
+    studentId: sid,
+    worksheetId: 'ws_trans_2',
+    cycle: 'Mid-year',
+    items: [
+      ['S3.2', 2, true],
+      ['S3.6', 2, false],
+    ],
+  });
+  await addObs({
+    id: 'obs_trans_s32',
+    studentId: sid,
+    conceptId: 'S3.2',
+    cycle: 'Mid-year',
+    rating: 'Proficient',
+  });
+
+  const unblockedReport = await buildFeedbackReport(sid, 'Mid-year');
+  const s36Unblocked = unblockedReport.competencies.flatMap(g => g.concepts).find(c => c.id === 'S3.6');
+  assert.equal(s36Unblocked?.prerequisitesSatisfied, true);
+  assert.deepEqual(unblockedReport.suggestions, ['S3.6']);
+});

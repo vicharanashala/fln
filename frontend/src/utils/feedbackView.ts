@@ -55,8 +55,10 @@ export interface ConceptCatalogEntry {
 
 export interface FeedbackReport {
   studentId: string;
+  displayId?: string;
   studentName: string;
   classGroup: string;
+  section?: string;
   classNumber: number;
   schoolId: string;
   schoolName?: string;
@@ -491,10 +493,11 @@ html, body {
 }
 `;
 
-export function buildStandalonePrintHtml(sheetHtml: string, title: string): string {
+export function buildStandalonePrintHtml(sheetHtml: string, title: string, lang: string = 'en'): string {
   const safeTitle = title.replace(/[<>&"]/g, ch => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[ch]!));
+  const safeLang = lang.replace(/[^a-zA-Z0-9-]/g, '') || 'en';
   return `<!doctype html>
-<html lang="en">
+<html lang="${safeLang}">
 <head>
 <meta charset="utf-8" />
 <title>${safeTitle}</title>
@@ -544,7 +547,11 @@ export async function fetchStudentFeedback(
  * cleanly for A4 portrait (`@page { size: A4 portrait; margin: 8mm; }`) so it
  * never conflicts with `CertificatesPanel`'s A4 landscape `@page` rules.
  */
-export async function printFeedbackReport(element: HTMLElement | null, title: string): Promise<void> {
+export async function printFeedbackReport(
+  element: HTMLElement | null,
+  title: string,
+  lang: string = 'en',
+): Promise<void> {
   if (!element || typeof document === 'undefined' || typeof window === 'undefined') return;
   await document.fonts?.ready;
 
@@ -584,7 +591,7 @@ export async function printFeedbackReport(element: HTMLElement | null, title: st
     }
 
     frameDoc.open();
-    frameDoc.write(buildStandalonePrintHtml(element.outerHTML, title));
+    frameDoc.write(buildStandalonePrintHtml(element.outerHTML, title, lang));
     frameDoc.close();
 
     const removeIframe = () => {

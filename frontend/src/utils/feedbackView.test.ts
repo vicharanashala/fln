@@ -250,8 +250,9 @@ describe('feedbackView utilities', () => {
   });
 
   it('generates standalone A4 portrait print HTML without A4 landscape rules', () => {
-    const html = buildStandalonePrintHtml('<div>Report Body</div>', 'Aanya <Baseline>');
+    const html = buildStandalonePrintHtml('<div>Report Body</div>', 'Aanya <Baseline>', 'hi');
     expect(FEEDBACK_PRINT_DOCUMENT_CSS).toContain('size: A4 portrait');
+    expect(html).toContain('<html lang="hi">');
     expect(html).toContain('<title>Aanya &lt;Baseline&gt;</title>');
     expect(html).toContain('<div>Report Body</div>');
   });
