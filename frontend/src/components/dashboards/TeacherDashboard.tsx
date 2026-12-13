@@ -18,9 +18,33 @@ import { DashboardSkeleton } from '../ui/DashboardSkeleton';
 import { RosterSkeleton } from '../ui/RosterSkeleton';
 import { EmptyStateCard } from '../ui/EmptyStateCard';
 import { UsersRound } from 'lucide-react';
-import { buildCsv, downloadCsv } from '../../utils/csv';
+import { exportMatchingStudentsCsv } from '../../utils/rosterExport';
 
 const ROSTER_PAGE_SIZE = 200;
+
+export function shouldShowTeacherWelcome(state: {
+  studentsLoading: boolean;
+  summaryLoaded: boolean;
+  summaryError: string;
+  studentsError: string;
+  debouncedSearch: string;
+  totalRosterStudents: number;
+}): boolean {
+  return !state.studentsLoading
+    && state.summaryLoaded
+    && !state.summaryError
+    && !state.studentsError
+    && !state.debouncedSearch
+    && Number(state.totalRosterStudents || 0) === 0;
+}
+
+export function resolveRosterEmptyTitle(params: {
+  studentsError: string;
+  debouncedSearch: string;
+}): string {
+  if (params.studentsError) return 'Unable to load student roster';
+  return params.debouncedSearch ? 'No students match your search' : 'No students in this classroom';
+}
 
 
 interface TeacherDashboardProps extends DashboardProps {
@@ -37,10 +61,13 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
   // studentsLoading) — without it the welcome panel would flash on screen
   // for every teacher for a moment before their real roster loads in.
   const [studentsLoading, setStudentsLoading] = useState(true);
+  const [hasLoadedRoster, setHasLoadedRoster] = useState(false);
+  const [studentsError, setStudentsError] = useState('');
   const [totalStudents, setTotalStudents] = useState(0);
   const [allStudentTotal, setAllStudentTotal] = useState(0);
   const [rosterSummary, setRosterSummary] = useState<{ totals: { students: number }; byClass: Record<string, { students: number; assessed: number; onTrack: number; regressed: number }>; topStudents: Student[] }>({ totals: { students: 0 }, byClass: {}, topStudents: [] });
   const [summaryLoaded, setSummaryLoaded] = useState(false);
+  const [summaryError, setSummaryError] = useState('');
   const [exportingRoster, setExportingRoster] = useState(false);
   const [exportError, setExportError] = useState('');
   const [page, setPage] = useState(1);
@@ -94,19 +121,26 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
   const fetchTeacherData = () => setRefreshVersion(value => value + 1);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(searchQuery.trim()), 250);
+    const trimmed = searchQuery.trim();
+    if (trimmed === debouncedSearch) return;
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(trimmed);
+      setPage(1);
+    }, 250);
     return () => window.clearTimeout(timer);
-  }, [searchQuery]);
+  }, [searchQuery, debouncedSearch]);
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
+    setSummaryError('');
     const headers = { Authorization: 'Bearer ' + token };
     Promise.all([
-      apiFetch('/api/students/summary', { headers }).then(async response => {
+      apiFetch('/api/students/summary', { headers, signal: controller.signal }).then(async response => {
         if (!response.ok) throw new Error('Unable to load roster summary');
         return response.json();
       }),
-      apiFetch('/api/schools', { headers }).then(async response => {
+      apiFetch('/api/schools', { headers, signal: controller.signal }).then(async response => {
         if (!response.ok) throw new Error('Unable to load school');
         return response.json();
       }),
@@ -118,23 +152,35 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
       setClassCounts(Object.fromEntries(Object.entries(byClass).map(([name, row]: [string, any]) => [name, Number(row?.students || 0)])));
       const allCount = Number(summary?.totals?.students || 0);
       setAllStudentTotal(allCount);
-      setTotalStudents(allCount);
       const savedGroup = filters.classGroup;
       if (savedRosterAppliesToSchool(filters, user.schoolId ?? null) && savedGroup && Number(byClass[savedGroup]?.students || 0) > 0) {
-        setActiveClassFilter(savedGroup);
+        setActiveClassFilter(prev => {
+          if (prev !== savedGroup) setPage(1);
+          return savedGroup;
+        });
       } else {
-        setActiveClassFilter(null);
+        setActiveClassFilter(prev => {
+          if (prev !== null) setPage(1);
+          return null;
+        });
       }
       if (Array.isArray(schoolData) && schoolData.length > 0) setSchool(schoolData[0]);
     }).catch(err => {
-      if (!cancelled) console.error(err);
+      if (cancelled || err?.name === 'AbortError') return;
+      console.error(err);
+      setSummaryError(err?.message || 'Unable to load roster summary');
     });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [token, filters, user.schoolId, refreshVersion]);
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     setStudentsLoading(true);
+    setStudentsError('');
     const params = new URLSearchParams({
       limit: String(ROSTER_PAGE_SIZE),
       offset: String((page - 1) * ROSTER_PAGE_SIZE),
@@ -142,8 +188,10 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
     });
     if (activeClassFilter) params.set('classGroup', activeClassFilter);
     if (debouncedSearch) params.set('q', debouncedSearch);
-    apiFetch('/api/students?' + params.toString(), { headers: { Authorization: 'Bearer ' + token } })
-      .then(async response => {
+    apiFetch('/api/students?' + params.toString(), {
+      headers: { Authorization: 'Bearer ' + token },
+      signal: controller.signal,
+    }).then(async response => {
         if (!response.ok) throw new Error('Unable to load student roster');
         const data = await response.json();
         if (cancelled) return;
@@ -151,18 +199,23 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
         setStudents(data as Student[]);
         const count = Number(response.headers.get('X-Total-Count') || data.length);
         setTotalStudents(Number.isFinite(count) ? count : data.length);
+        setHasLoadedRoster(true);
       }).catch(err => {
-        if (cancelled) return;
+        if (cancelled || err?.name === 'AbortError') return;
         console.error(err);
         setStudents([]);
         setTotalStudents(0);
+        setStudentsError(err?.message || 'Unable to load student roster');
+        setHasLoadedRoster(true);
       }).finally(() => {
         if (!cancelled) setStudentsLoading(false);
       });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [token, page, activeClassFilter, debouncedSearch, refreshVersion]);
 
-  useEffect(() => { setPage(1); }, [activeClassFilter, debouncedSearch]);
   // Class tabs and their record counts come from indexed server-side summaries,
   // not whichever page of the roster happens to be visible.
   const distinctClasses = useMemo(() =>
@@ -195,7 +248,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
     );
   }
 
-  if (studentsLoading) {
+  if (!hasLoadedRoster && studentsLoading) {
     return (
       <div className="space-y-6" id="teacher-dashboard">
         <DashboardSkeleton metricCount={3} />
@@ -233,49 +286,13 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
     setExportingRoster(true);
     setExportError('');
     try {
-      const exportedStudents: Student[] = [];
-      const headers = { Authorization: 'Bearer ' + token };
-      let expectedTotal = totalStudents;
-      let offset = 0;
-
-      while (offset < expectedTotal) {
-        const params = new URLSearchParams({
-          limit: '1000',
-          offset: String(offset),
-          sort: 'latest',
-        });
-        if (debouncedSearch) params.set('q', debouncedSearch);
-        if (activeClassFilter) params.set('classGroup', activeClassFilter);
-
-        const response = await apiFetch('/api/students?' + params.toString(), { headers });
-        if (!response.ok) throw new Error('HTTP ' + response.status + ' while exporting students');
-        const responseCount = response.headers.get('X-Total-Count');
-        if (offset === 0 && responseCount !== null) {
-          const parsedCount = Number(responseCount);
-          if (!Number.isFinite(parsedCount) || parsedCount < 0) {
-            throw new Error('The server returned an invalid student count.');
-          }
-          expectedTotal = parsedCount;
-        }
-
-        const rows = await response.json();
-        if (!Array.isArray(rows)) throw new Error('Unexpected student export response');
-        if (rows.length === 0) break;
-        exportedStudents.push(...rows as Student[]);
-        offset += rows.length;
-      }
-
-      if (exportedStudents.length !== expectedTotal) {
-        throw new Error('Export returned ' + exportedStudents.length + ' of ' + expectedTotal + ' matching students. Please retry.');
-      }
-
-      const csvRows = exportedStudents.map(student => [
-        student.displayId || student.id,
-        student.name,
-        student.classGroup,
-        student.currentLevel ?? '',
-      ]);
-      downloadCsv('students.csv', buildCsv(['Student ID', 'Name', 'Class', 'Level'], csvRows));
+      await exportMatchingStudentsCsv({
+        token,
+        q: debouncedSearch || undefined,
+        classGroup: activeClassFilter || undefined,
+        sort: 'latest',
+        initialTotal: totalStudents,
+      });
     } catch (error: any) {
       setExportError(error?.message || 'Unable to export the complete student roster.');
     } finally {
@@ -288,7 +305,14 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
   // #292 for the fake-data version of this problem) and no guidance on
   // what to do next. Show a welcome state instead until they register or
   // import their first student.
-  if (!studentsLoading && summaryLoaded && Number(rosterSummary.totals.students || 0) === 0) {
+  if (shouldShowTeacherWelcome({
+    studentsLoading,
+    summaryLoaded,
+    summaryError,
+    studentsError,
+    debouncedSearch,
+    totalRosterStudents: rosterSummary.totals.students,
+  })) {
     return (
       <div className="max-w-2xl mx-auto py-16 text-center space-y-6" id="teacher-dashboard-welcome">
         <div>
@@ -370,7 +394,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
        in each tab make it obvious when a class is unexpectedly empty. */}
       <div className="flex gap-2 border-b border-zinc-200 dark:border-zinc-700 pb-px overflow-x-auto">
         <button
-          onClick={() => { setActiveClassFilter(null); setFilter({ schoolId: null, classId: null, classGroup: null, section: null }); }}
+          onClick={() => { setActiveClassFilter(null); setPage(1); setFilter({ schoolId: null, classId: null, classGroup: null, section: null }); }}
           className={`px-4 py-2 text-sm font-display font-medium border-b-2 transition-all whitespace-nowrap ${
             activeClassFilter === null ? 'border-zinc-900 dark:border-white text-zinc-900 dark:text-white font-semibold' : 'border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200'
           }`}
@@ -380,7 +404,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
         {distinctClasses.map(([classGroup, count]) => (
           <button
             key={classGroup}
-            onClick={() => { setActiveClassFilter(classGroup); setFilter({ schoolId: user.schoolId ?? null, classId: null, classGroup, section: null }); }}
+            onClick={() => { setActiveClassFilter(classGroup); setPage(1); setFilter({ schoolId: user.schoolId ?? null, classId: null, classGroup, section: null }); }}
             className={`px-4 py-2 text-sm font-display font-medium border-b-2 transition-all whitespace-nowrap ${
               activeClassFilter === classGroup ? 'border-zinc-900 dark:border-white text-zinc-900 dark:text-white font-semibold' : 'border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200'
             }`}
@@ -390,7 +414,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
         ))}
         {activeClassFilter !== null && (
           <button
-            onClick={() => { resetFilters(); setActiveClassFilter(null); }}
+            onClick={() => { resetFilters(); setActiveClassFilter(null); setPage(1); }}
             className="ml-auto px-3 py-1.5 text-xs font-mono font-semibold text-zinc-500 dark:text-zinc-400 hover:text-red-600 dark:hover:text-red-400 transition-colors cursor-pointer"
           >
             Reset Filters
@@ -432,8 +456,12 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
           </button>
         </div>
       </div>
-      {exportError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{exportError}</p>}
-      {classStudents.length > 0 ? (
+      {(exportError || studentsError || summaryError) && (
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          {exportError || studentsError || summaryError}
+        </p>
+      )}
+      {classStudents.length > 0 || studentsLoading ? (
         <div className="space-y-6">
           <div className="bg-white dark:bg-slate-900 border border-zinc-200 dark:border-slate-700 rounded-xl shadow-sm overflow-hidden">
             <div className="p-4 border-b border-zinc-150 dark:border-zinc-800 flex justify-between items-center bg-zinc-50/50 dark:bg-zinc-800/50">
@@ -513,7 +541,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
                   }
                 ];
                 return (
-                  <Table key={activeClassFilter ?? 'all'} data={classStudents} columns={studentColumns} hideControls />
+                  <Table key={activeClassFilter ?? 'all'} data={classStudents} columns={studentColumns} hideControls loading={studentsLoading} />
                 );
               })()}
               <div className="mt-4 flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
@@ -527,18 +555,25 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
             </div>
           </div>
         </div>
+      ) : studentsError ? (
+        <EmptyStateCard
+          illustration={<UsersRound className="h-6 w-6" />}
+          title="Unable to load student roster"
+          description={studentsError}
+          actions={[{ label: 'Retry', onClick: fetchTeacherData, variant: 'secondary' }]}
+        />
       ) : (
         <EmptyStateCard
           illustration={<UsersRound className="h-6 w-6" />}
-          title={debouncedSearch ? 'No students match your search' : 'No students in this classroom'}
+          title={resolveRosterEmptyTitle({ studentsError, debouncedSearch })}
           description={debouncedSearch
             ? 'Try another name or student ID, or clear the search to see the roster.'
             : 'This class does not have any registered students yet. Choose another class or return to the full school roster.'}
           actions={debouncedSearch
-            ? [{ label: 'Clear search', onClick: () => setSearchQuery(''), variant: 'secondary' }]
+            ? [{ label: 'Clear search', onClick: () => { setSearchQuery(''); setDebouncedSearch(''); setPage(1); }, variant: 'secondary' }]
             : activeClassFilter === null ? [] : [{
                 label: 'View all students',
-                onClick: () => setActiveClassFilter(null),
+                onClick: () => { setActiveClassFilter(null); setPage(1); },
                 variant: 'secondary',
               }]}
         />

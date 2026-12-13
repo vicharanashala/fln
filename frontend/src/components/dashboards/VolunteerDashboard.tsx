@@ -15,6 +15,7 @@ import { DashboardSkeleton } from '../ui/DashboardSkeleton';
 import { RosterSkeleton } from '../ui/RosterSkeleton';
 import { EmptyStateCard } from '../ui/EmptyStateCard';
 import { School } from 'lucide-react';
+import { exportMatchingStudentsCsv } from '../../utils/rosterExport';
 
 const ROSTER_PAGE_SIZE = 200;
 
@@ -25,6 +26,9 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
   const [activeClass, setActiveClass] = useState<ClassGroup | null>(null);
   const [dashboardLoading, setDashboardLoading] = useState(true);
   const [studentsLoading, setStudentsLoading] = useState(false);
+  const [studentsError, setStudentsError] = useState('');
+  const [exportingRoster, setExportingRoster] = useState(false);
+  const [exportError, setExportError] = useState('');
   const [totalStudents, setTotalStudents] = useState(0);
   const [page, setPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState('');
@@ -90,21 +94,27 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
   }, [token]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(searchQuery.trim()), 250);
+    const trimmed = searchQuery.trim();
+    if (trimmed === debouncedSearch) return;
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(trimmed);
+      setPage(1);
+    }, 250);
     return () => window.clearTimeout(timer);
-  }, [searchQuery]);
-
-  useEffect(() => { setPage(1); }, [activeClass?.id, debouncedSearch]);
+  }, [searchQuery, debouncedSearch]);
 
   useEffect(() => {
     if (!activeClass) {
       setStudents([]);
       setTotalStudents(0);
       setStudentsLoading(false);
+      setStudentsError('');
       return;
     }
     let cancelled = false;
+    const controller = new AbortController();
     setStudentsLoading(true);
+    setStudentsError('');
     const params = new URLSearchParams({
       limit: String(ROSTER_PAGE_SIZE),
       offset: String((page - 1) * ROSTER_PAGE_SIZE),
@@ -114,8 +124,10 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
     });
     if (activeClass.schoolId) params.set('schoolId', activeClass.schoolId);
     if (debouncedSearch) params.set('q', debouncedSearch);
-    apiFetch('/api/students?' + params.toString(), { headers: { Authorization: 'Bearer ' + token } })
-      .then(async response => {
+    apiFetch('/api/students?' + params.toString(), {
+      headers: { Authorization: 'Bearer ' + token },
+      signal: controller.signal,
+    }).then(async response => {
         if (!response.ok) throw new Error('Unable to load classroom roster');
         const data = await response.json();
         if (cancelled) return;
@@ -124,15 +136,40 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
         const count = Number(response.headers.get('X-Total-Count') || data.length);
         setTotalStudents(Number.isFinite(count) ? count : data.length);
       }).catch(err => {
-        if (cancelled) return;
+        if (cancelled || err?.name === 'AbortError') return;
         console.error(err);
         setStudents([]);
         setTotalStudents(0);
+        setStudentsError(err?.message || 'Unable to load classroom roster');
       }).finally(() => {
         if (!cancelled) setStudentsLoading(false);
       });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [token, activeClass?.id, activeClass?.className, activeClass?.section, activeClass?.schoolId, page, debouncedSearch, refreshVersion]);
+
+  const handleExportRosterCsv = async () => {
+    if (!activeClass || exportingRoster || totalStudents === 0 || searchQuery.trim() !== debouncedSearch) return;
+    setExportingRoster(true);
+    setExportError('');
+    try {
+      await exportMatchingStudentsCsv({
+        token,
+        q: debouncedSearch || undefined,
+        classGroup: activeClass.className,
+        section: activeClass.section,
+        schoolId: activeClass.schoolId || undefined,
+        sort: 'latest',
+        initialTotal: totalStudents,
+      });
+    } catch (error: any) {
+      setExportError(error?.message || 'Unable to export the complete classroom roster.');
+    } finally {
+      setExportingRoster(false);
+    }
+  };
 
   if (diagnosticStudent) {
     return (
@@ -217,7 +254,7 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
         {classes.map(c => (
           <button
             key={c.id}
-            onClick={() => setActiveClass(c)}
+            onClick={() => { setActiveClass(c); setPage(1); }}
             className={`px-4 py-2 text-sm font-display font-medium border-b-2 transition-all ${
               activeClass?.id === c.id ? 'border-zinc-900 dark:border-white text-zinc-900 dark:text-white font-semibold' : 'border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200'
             }`}
@@ -237,14 +274,27 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
             aria-label="Search classroom students"
             className="w-full max-w-md px-3 py-2 text-sm border border-zinc-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-slate-900"
           />
-          <span className="text-xs text-zinc-500 dark:text-zinc-400">
-            {studentsLoading ? 'Loading…' : totalStudents.toLocaleString() + ' students'}
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-zinc-500 dark:text-zinc-400">
+              {studentsLoading ? 'Loading…' : totalStudents.toLocaleString() + ' students'}
+            </span>
+            <button
+              type="button"
+              onClick={handleExportRosterCsv}
+              disabled={studentsLoading || exportingRoster || totalStudents === 0 || searchQuery.trim() !== debouncedSearch}
+              className="px-3 py-2 text-xs font-semibold border border-zinc-200 dark:border-zinc-700 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed hover:bg-zinc-50 dark:hover:bg-zinc-800"
+            >
+              {exportingRoster ? 'Exporting…' : 'Export all matching CSV'}
+            </button>
+          </div>
         </div>
       )}
-      {activeClass && (studentsLoading ? (
-        <div className="py-8 text-center text-sm text-zinc-500 dark:text-zinc-400">Loading classroom students…</div>
-      ) : classStudents.length > 0 ? (
+      {(exportError || studentsError) && (
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          {exportError || studentsError}
+        </p>
+      )}
+      {activeClass && (classStudents.length > 0 || studentsLoading ? (
         <div className="space-y-6">
           {/* Issue #166: Diagnostic Paper Generator + Level-Wise Paper Generator
               + Exam Worksheets Engine cards removed from this dashboard. They
@@ -322,7 +372,7 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
                   }
                 ];
                 return (
-                  <Table data={classStudents} columns={studentColumns} searchPlaceholder="Search this page by name..." searchKey="name" />
+                  <Table key={activeClass.id} data={classStudents} columns={studentColumns} loading={studentsLoading} hideControls />
                 );
               })()}
               <div className="mt-4 flex items-center justify-between gap-3 text-xs text-zinc-500 dark:text-zinc-400">
@@ -336,11 +386,23 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
             </div>
           </div>
         </div>
+      ) : studentsError ? (
+        <EmptyStateCard
+          illustration={<School className="h-6 w-6" />}
+          title="Unable to load classroom roster"
+          description={studentsError}
+          actions={[{ label: 'Retry', onClick: refreshStudents, variant: 'secondary' }]}
+        />
       ) : (
         <EmptyStateCard
           illustration={<School className="h-6 w-6" />}
-          title="No students in this classroom"
-          description="This classroom does not have any registered students yet. Choose another assigned classroom to continue."
+          title={debouncedSearch ? 'No students match your search' : 'No students in this classroom'}
+          description={debouncedSearch
+            ? 'Try another name or student ID, or clear the search to see the classroom roster.'
+            : 'This classroom does not have any registered students yet. Choose another assigned classroom to continue.'}
+          actions={debouncedSearch
+            ? [{ label: 'Clear search', onClick: () => { setSearchQuery(''); setDebouncedSearch(''); setPage(1); }, variant: 'secondary' }]
+            : []}
         />
       ))}
       </>

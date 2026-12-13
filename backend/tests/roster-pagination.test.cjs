@@ -209,12 +209,15 @@ test('student list has one server-backed search and exports every matching page'
   const panel = read('frontend/src/components/panels/StudentListPanel.tsx');
   const shared = read('frontend/src/components/panels/PanelShared.tsx');
   const table = read('frontend/src/components/Table.tsx');
+  const exportHelper = read('frontend/src/utils/rosterExport.ts');
   assert.match(panel, /placeholder="Filter this roster by name or student ID"/);
   assert.match(panel, /handleExportRosterCsv/);
-  assert.match(panel, /limit: '1000'/);
-  assert.match(panel, /offset: String\(offset\)/);
+  assert.match(panel, /exportMatchingStudentsCsv/);
   assert.match(panel, /Export all matching CSV/);
-  assert.match(panel, /exportedStudents\.length !== expectedTotal/);
+  assert.match(exportHelper, /limit: '1000'/);
+  assert.match(exportHelper, /offset: String\(offset\)/);
+  assert.match(exportHelper, /seenIds\.has/);
+  assert.match(exportHelper, /collected\.length < expectedTotal/);
   assert.match(shared, /serverSide/);
   assert.match(shared, /No students registered yet/);
   assert.match(table, /serverSide\?: boolean/);
@@ -230,18 +233,24 @@ test('student list distinguishes an empty search result from an empty roster', (
 
 test('teacher dashboard uses the summary total for the welcome state and keeps no-match searches visible', () => {
   const src = read('frontend/src/components/dashboards/TeacherDashboard.tsx');
-  assert.match(src, /summaryLoaded && Number\(rosterSummary\.totals\.students/);
+  assert.match(src, /summaryLoaded/);
+  assert.match(src, /rosterSummary\.totals\.students/);
+  assert.match(src, /shouldShowTeacherWelcome/);
   assert.match(src, /No students match your search/);
 });
 
 test('teacher dashboard exports all matching roster pages and delegates local table controls', () => {
   const src = read('frontend/src/components/dashboards/TeacherDashboard.tsx');
+  const volunteer = read('frontend/src/components/dashboards/VolunteerDashboard.tsx');
+  const exportHelper = read('frontend/src/utils/rosterExport.ts');
   assert.match(src, /hideControls/);
   assert.match(src, /handleExportRosterCsv/);
-  assert.match(src, /limit:\s*'1000'/);
-  assert.match(src, /offset:\s*String\(offset\)/);
-  assert.match(src, /exportedStudents\.length !== expectedTotal/);
+  assert.match(src, /exportMatchingStudentsCsv/);
   assert.match(src, /Export all matching CSV/);
+  assert.match(volunteer, /hideControls/);
+  assert.match(volunteer, /exportMatchingStudentsCsv/);
+  assert.match(exportHelper, /limit:\s*'1000'/);
+  assert.match(exportHelper, /offset:\s*String\(offset\)/);
 });
 
 

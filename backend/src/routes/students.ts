@@ -106,7 +106,7 @@ export function registerStudentRoutes(app: express.Express) {
     const DEFAULT_LIMIT = 10;
     const DEFAULT_MAX_LIMIT = 1000; // callers may page up to 5x default
     const requestedLimit = parseInt(String(req.query.limit ?? ''), 10);
-    const requestedOffset = parseInt(String(req.query.offset ?? ''), 10) || 0;
+    const requestedOffset = Math.max(0, parseInt(String(req.query.offset ?? ''), 10) || 0);
     const wantAll = req.query.all === '1' || req.query.all === 'true';
     // A full-roster request has no current superadmin screen consumer and can
     // hold an unbounded Mongo cursor open for minutes. Require bounded pages.
@@ -172,7 +172,7 @@ export function registerStudentRoutes(app: express.Express) {
     const classGroup = typeof req.query.classGroup === 'string' ? req.query.classGroup.trim() : '';
     const section = typeof req.query.section === 'string' ? req.query.section.trim() : '';
 
-    const opts: { limit?: number; offset?: number; schoolId?: string | string[]; sort?: 'latest' | 'level'; q?: string; classGroup?: string; section?: string; excludeGuardianPII?: boolean; excludeAssignedDiagnosticQuestions?: boolean } = {
+    const opts: { limit?: number; offset?: number; schoolId?: string | string[]; sort?: 'latest' | 'level'; q?: string; classGroup?: string; section?: string; excludeGuardianPII?: boolean; excludeAssignedDiagnosticQuestions?: boolean; excludeVaultFields?: boolean } = {
       offset: requestedOffset,
     };
     if (limit > 0) opts.limit = limit;
@@ -190,6 +190,7 @@ export function registerStudentRoutes(app: express.Express) {
     // Roster consumers do not render embedded diagnostic question payloads.
     // Exclude it from paged and full-roster queries to reduce Atlas transfer size.
     opts.excludeAssignedDiagnosticQuestions = true;
+    opts.excludeVaultFields = true;
     // Push the search into getStudents so it runs BEFORE the limit/offset
     // slice. A previous version of this handler applied the search AFTER
     // the page had been returned, which meant a match at position 500 of

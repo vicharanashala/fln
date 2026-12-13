@@ -32,59 +32,134 @@ export function getSeedCompetencyRequirements(): CompetencyRequirement[] {
 }
 
 
-// Keep roster page and count searches identical. Use the text index to narrow
-// candidates by the first name token, then require every remaining name token
-// and every numeric/alphanumeric ID fragment to match the same student.
-// Keep roster page and count searches identical. For a multi-word query,
-// use one indexed text term to seed candidates, then require each remaining
-// name token and ID fragment to match the same student.
-function buildStudentRosterSearchBranches(search: string): any {
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Matches MongoDB's default 'english' text-index stopword list so stopwords
+// never cause $text to drop real student names (e.g. "An Sharma", "A Kumar").
+const MONGODB_ENGLISH_STOPWORDS = new Set([
+  'a', 'about', 'above', 'after', 'again', 'against', 'all', 'am', 'an', 'and',
+  'any', 'are', 'as', 'at', 'be', 'because', 'been', 'before', 'being', 'below',
+  'between', 'both', 'but', 'by', 'did', 'do', 'does', 'doing', 'down', 'during',
+  'each', 'few', 'for', 'from', 'further', 'had', 'has', 'have', 'having', 'he',
+  'her', 'here', 'hers', 'herself', 'him', 'himself', 'his', 'how', 'i', 'if',
+  'in', 'into', 'is', 'it', 'its', 'itself', 'me', 'more', 'most', 'my',
+  'myself', 'no', 'nor', 'not', 'of', 'off', 'on', 'once', 'only', 'or',
+  'other', 'our', 'ours', 'ourselves', 'out', 'over', 'own', 'same', 'she',
+  'should', 'so', 'some', 'such', 'than', 'that', 'the', 'their', 'theirs',
+  'them', 'themselves', 'then', 'there', 'these', 'they', 'this', 'those',
+  'through', 'to', 'too', 'under', 'until', 'up', 'very', 'was', 'we',
+  'were', 'what', 'when', 'where', 'which', 'while', 'who', 'whom', 'why',
+  'with', 'you', 'your', 'yours', 'yourself', 'yourselves',
+]);
+
+function parseStudentSearchTerms(search: string): { nameTokens: string[]; identifierTokens: string[] } {
+  const nameTokens: string[] = [];
+  const identifierTokens: string[] = [];
+  const chunks = search.trim().split(/\s+/).filter(Boolean);
+  for (const rawChunk of chunks) {
+    // Keep internal hyphens and underscores intact so prefixed/legacy IDs
+    // (e.g. "stu-legacy-002", "PBS-1024", "s_new_1", "04-1-1-01-2-228") stay
+    // identifier tokens instead of being mistaken for words in student.name.
+    const cleaned = rawChunk.replace(/^[^\p{L}\p{M}\p{N}_]+|[^\p{L}\p{M}\p{N}_]+$/gu, '');
+    if (!cleaned) continue;
+    if (/[\p{N}_]/u.test(cleaned)) {
+      identifierTokens.push(cleaned);
+    } else {
+      const words = cleaned.match(/[\p{L}\p{M}]+/gu) || [];
+      nameTokens.push(...words);
+    }
+  }
+  return { nameTokens, identifierTokens };
+}
+
+// Keep roster page and count searches identical. Require every name token to
+// match a whole word in student.name and every identifier token to match
+// displayId or id on the same student record.
+export function buildStudentRosterSearchQuery(search: string): {
+  filter: Record<string, any>;
+  collation: { locale: string; strength?: number };
+} {
   const suffix = String.fromCharCode(0xffff);
-  const tokens = search.match(/[\p{L}\p{N}]+/gu) || [];
-  const nameTokens = tokens.filter(token => /\p{L}/u.test(token) && !/\p{N}/u.test(token));
-  const identifierTokens = tokens.filter(token => /\p{N}/u.test(token));
+  const { nameTokens, identifierTokens } = parseStudentSearchTerms(search);
 
   if (nameTokens.length > 0) {
-    const [firstNameToken] = nameTokens;
-    const conditions = [
+    const indexableNameTokens = nameTokens.filter(
+      token => !MONGODB_ENGLISH_STOPWORDS.has(token.toLocaleLowerCase()),
+    );
+    const conditions: any[] = [
       ...nameTokens.map(token => ({
         name: {
-          $regex: '(?:^|[^\\p{L}\\p{N}])' + token + '(?:$|[^\\p{L}\\p{N}])',
+          $regex: '(?:^|[^\\p{L}\\p{M}\\p{N}])' + escapeRegex(token) + '(?:$|[^\\p{L}\\p{M}\\p{N}])',
           $options: 'i',
         },
       })),
       ...identifierTokens.map(token => ({
         $or: [
-          { displayId: { $regex: token, $options: 'i' } },
-          { id: { $regex: token, $options: 'i' } },
+          { displayId: { $regex: escapeRegex(token), $options: 'i' } },
+          { id: { $regex: escapeRegex(token), $options: 'i' } },
         ],
       })),
     ];
     return {
-      // Keep $text at the top level so MongoDB can use the text index.
-      $text: { $search: firstNameToken },
-      ...(conditions.length > 0 ? { $and: conditions } : {}),
+      filter: {
+        // Quote each non-stopword term so MongoDB intersects all terms in name_text.
+        ...(indexableNameTokens.length > 0
+          ? { $text: { $search: indexableNameTokens.map(token => `"${token}"`).join(' ') } }
+          : {}),
+        $and: conditions,
+      },
+      // MongoDB forbids non-simple collation whenever $text is present.
+      collation: { locale: 'simple' },
     };
   }
 
-  // ID-only search remains a prefix-range lookup on the displayed ID, falling
-  // back to the legacy id field when displayId is absent.
-  const variants = [...new Set([search, search.toUpperCase(), search.toLowerCase()])];
+  if (identifierTokens.length > 0) {
+    const [primaryId, ...extraIdTokens] = identifierTokens;
+    const idPrefixRegex = '^' + escapeRegex(primaryId);
+    const conditions: any[] = [
+      {
+        $or: [
+          { displayId: { $regex: idPrefixRegex, $options: 'i' } },
+          { id: { $regex: idPrefixRegex, $options: 'i' } },
+        ],
+      },
+      ...extraIdTokens.map(token => ({
+        $or: [
+          { displayId: { $regex: escapeRegex(token), $options: 'i' } },
+          { id: { $regex: escapeRegex(token), $options: 'i' } },
+        ],
+      })),
+    ];
+    return {
+      filter: {
+        $or: [
+          { displayId: { $gte: primaryId, $lt: primaryId + suffix } },
+          { id: { $gte: primaryId, $lt: primaryId + suffix } },
+        ],
+        $and: conditions,
+      },
+      collation: { locale: 'en', strength: 2 },
+    };
+  }
+
+  // Punctuation/regex-only queries safely match zero records.
   return {
-    $or: variants.flatMap(prefix => [
-      { displayId: { $gte: prefix, $lt: prefix + suffix } },
-      { id: { $gte: prefix, $lt: prefix + suffix } },
-    ]),
+    filter: { id: { $in: [] } },
+    collation: { locale: 'simple' },
   };
 }
 
-function matchesStudentRosterSearch(student: Student, search: string): boolean {
-  const tokens = search.match(/[\p{L}\p{N}]+/gu) || [];
-  const nameTokens = tokens.filter(token => /\p{L}/u.test(token) && !/\p{N}/u.test(token));
-  const identifierTokens = tokens.filter(token => /\p{N}/u.test(token));
+export function buildStudentRosterSearchBranches(search: string): any {
+  return buildStudentRosterSearchQuery(search).filter;
+}
+
+export function matchesStudentRosterSearch(student: Student, search: string): boolean {
+  const { nameTokens, identifierTokens } = parseStudentSearchTerms(search);
 
   if (nameTokens.length > 0) {
-    const actualNameTokens: string[] = (student.name || '').toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+    const actualNameTokens: string[] = (student.name || '').toLocaleLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || [];
     const identifiers = [student.displayId, student.id]
       .filter((value): value is string => value != null)
       .map(value => String(value).toLocaleLowerCase());
@@ -92,10 +167,15 @@ function matchesStudentRosterSearch(student: Student, search: string): boolean {
       && identifierTokens.every(token => identifiers.some(value => value.includes(token.toLocaleLowerCase())));
   }
 
-  const normalizedSearch = search.toLocaleLowerCase();
-  return [student.displayId, student.id].some(value =>
-    value != null && String(value).toLocaleLowerCase().startsWith(normalizedSearch)
-  );
+  if (identifierTokens.length === 0) return false;
+  const [primaryId, ...extraIdTokens] = identifierTokens;
+  const primaryLower = primaryId.toLocaleLowerCase();
+  const identifiers = [student.displayId, student.id]
+    .filter((value): value is string => value != null)
+    .map(value => String(value).toLocaleLowerCase());
+  const matchesPrimary = identifiers.some(value => value.startsWith(primaryLower));
+  return matchesPrimary
+    && extraIdTokens.every(token => identifiers.some(value => value.includes(token.toLocaleLowerCase())));
 }
 
 // Every seeded demo account shares one password, stored ONLY as a bcrypt hash
@@ -732,7 +812,7 @@ export class DBStore {
     if (this.mongoDb) return await this.mongoDb.collection<ClassGroup>('classes').find({}).toArray();
     return this.data?.classes || [];
   }
-  async getStudents(opts?: { limit?: number; offset?: number; schoolId?: string | string[]; teacherId?: string; sort?: 'latest' | 'level'; q?: string; classGroup?: string; section?: string; excludeGuardianPII?: boolean; excludeAssignedDiagnosticQuestions?: boolean }) {
+  async getStudents(opts?: { limit?: number; offset?: number; schoolId?: string | string[]; teacherId?: string; sort?: 'latest' | 'level'; q?: string; classGroup?: string; section?: string; excludeGuardianPII?: boolean; excludeAssignedDiagnosticQuestions?: boolean; excludeVaultFields?: boolean }) {
     const search = (opts?.q || '').trim();
 
     if (this.mongoDb) {
@@ -743,7 +823,8 @@ export class DBStore {
       if (opts?.teacherId) filter.teacherId = opts.teacherId;
       if (opts?.classGroup) filter.classGroup = opts.classGroup;
       if (opts?.section) filter.section = opts.section;
-      if (search) Object.assign(filter, buildStudentRosterSearchBranches(search));
+      const searchQuery = search ? buildStudentRosterSearchQuery(search) : null;
+      if (searchQuery) Object.assign(filter, searchQuery.filter);
 
       const projection: Record<string, 0> = {};
       if (opts?.excludeGuardianPII) {
@@ -753,12 +834,16 @@ export class DBStore {
       if (opts?.excludeAssignedDiagnosticQuestions) {
         projection.assignedDiagnosticQuestions = 0;
       }
+      if (opts?.excludeVaultFields) {
+        projection.aadhaarTokenId = 0;
+        projection.aadhaarIdentityId = 0;
+      }
 
       const cursor = this.mongoDb.collection<Student>('students').find(
         filter,
         Object.keys(projection).length ? { projection } : {},
       );
-      if (search) cursor.collation({ locale: 'simple' });
+      if (searchQuery) cursor.collation(searchQuery.collation);
       if (opts?.sort === 'latest') cursor.sort({ _id: -1 });
       else if (opts?.sort === 'level') cursor.sort({ currentLevel: -1, _id: 1 });
       if (opts?.offset) cursor.skip(Math.max(0, opts.offset));
@@ -822,11 +907,12 @@ export class DBStore {
       if (opts?.teacherId) filter.teacherId = opts.teacherId;
       if (opts?.classGroup) filter.classGroup = opts.classGroup;
       if (opts?.section) filter.section = opts.section;
-      if (search) Object.assign(filter, buildStudentRosterSearchBranches(search));
+      const searchQuery = search ? buildStudentRosterSearchQuery(search) : null;
+      if (searchQuery) Object.assign(filter, searchQuery.filter);
 
       return await this.mongoDb.collection<Student>('students').countDocuments(
         filter,
-        search ? { collation: { locale: 'simple' } } : {},
+        searchQuery ? { collation: searchQuery.collation } : {},
       );
     }
 

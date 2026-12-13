@@ -81,6 +81,7 @@
     "test:ocr-response-review": "tsx --test src/services/scanExtraction.test.ts",
     "test:compression": "tsx --test tests/http-compression.test.ts",
     "test:roster-pagination": "node tests/roster-pagination.test.cjs",
+    "test:roster-search": "tsx --test tests/roster-search-and-api.test.ts",
     "benchmark:roster": "node scripts/benchmark-student-roster.mjs"
   },
   "dependencies": {

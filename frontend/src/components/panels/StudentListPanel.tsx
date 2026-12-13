@@ -11,6 +11,7 @@ import { parseCSVText } from '../RoleDashboards';
 import { useRosterFilters } from '../../hooks/useRosterFilters';
 import { CertificatesPanel } from './CertificatesPanel';
 import { buildCsv, downloadCsv } from '../../utils/csv';
+import { exportMatchingStudentsCsv } from '../../utils/rosterExport';
 
 const PAGE_SIZE = 200;
 const getClassTabKey = (item: { classGroup: string; section: string; schoolId: string | null }) =>
@@ -57,9 +58,14 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({ currentUser,
   const restoredFiltersRef = useRef(false);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(rosterSearch.trim()), 250);
+    const trimmed = rosterSearch.trim();
+    if (trimmed === debouncedSearch) return;
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(trimmed);
+      setPage(1);
+    }, 250);
     return () => window.clearTimeout(timer);
-  }, [rosterSearch]);
+  }, [rosterSearch, debouncedSearch]);
 
   useEffect(() => {
     const headers = { Authorization: 'Bearer ' + token };
@@ -133,10 +139,9 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({ currentUser,
     return () => { cancelled = true; };
   }, [token, classTabs]);
 
-  useEffect(() => { setPage(1); }, [activeTab, debouncedSearch]);
-
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     setStudentsLoading(true);
     setStudentsError('');
     const params = new URLSearchParams({
@@ -156,6 +161,7 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({ currentUser,
 
     apiFetch('/api/students?' + params.toString(), {
       headers: { Authorization: 'Bearer ' + token },
+      signal: controller.signal,
     }).then(async response => {
       if (!response.ok) throw new Error('HTTP ' + response.status);
       const data = await response.json();
@@ -165,7 +171,7 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({ currentUser,
       const count = Number(response.headers.get('X-Total-Count') || data.length);
       setTotalStudents(Number.isFinite(count) ? count : data.length);
     }).catch(error => {
-      if (cancelled) return;
+      if (cancelled || error?.name === 'AbortError') return;
       setStudents([]);
       setTotalStudents(0);
       setStudentsError(error?.message || 'Unable to load students');
@@ -173,7 +179,10 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({ currentUser,
       if (!cancelled) setStudentsLoading(false);
     });
 
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [token, page, activeTab, debouncedSearch, classTabs, refreshVersion]);
 
   const refreshStudents = () => setRefreshVersion(version => version + 1);
@@ -182,60 +191,22 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({ currentUser,
   // remains paginated (max 1,000 rows per request), so CSV export never falls
   // back to the old unbounded roster endpoint or silently truncates at 200.
   const handleExportRosterCsv = async () => {
-    if (exportingRoster || totalStudents === 0) return;
+    if (exportingRoster || totalStudents === 0 || rosterSearch.trim() !== debouncedSearch) return;
     setExportingRoster(true);
     setStudentsError('');
     try {
-      const exportedStudents: Student[] = [];
-      const headers = { Authorization: 'Bearer ' + token };
-      let expectedTotal = totalStudents;
-      let offset = 0;
-
-      while (offset < expectedTotal) {
-        const params = new URLSearchParams({
-          limit: '1000',
-          offset: String(offset),
-          sort: 'latest',
-        });
-        if (debouncedSearch) params.set('q', debouncedSearch);
-        const selectedClass = activeTab === 'all'
-          ? undefined
-          : classTabs.find(item => getClassTabKey(item) === activeTab);
-        if (selectedClass) {
-          params.set('classGroup', selectedClass.classGroup);
-          params.set('section', selectedClass.section);
-          if (selectedClass.schoolId) params.set('schoolId', selectedClass.schoolId);
-        }
-
-        const response = await apiFetch('/api/students?' + params.toString(), { headers });
-        if (!response.ok) throw new Error('HTTP ' + response.status + ' while exporting students');
-        const responseCount = response.headers.get('X-Total-Count');
-        if (offset === 0 && responseCount !== null) {
-          const parsedCount = Number(responseCount);
-          if (!Number.isFinite(parsedCount) || parsedCount < 0) {
-            throw new Error('The server returned an invalid student count.');
-          }
-          expectedTotal = parsedCount;
-        }
-
-        const rows = await response.json();
-        if (!Array.isArray(rows)) throw new Error('Unexpected student export response');
-        if (rows.length === 0) break;
-        exportedStudents.push(...rows as Student[]);
-        offset += rows.length;
-      }
-
-      if (exportedStudents.length !== expectedTotal) {
-        throw new Error(`Export returned ${exportedStudents.length} of ${expectedTotal} matching students. Please retry.`);
-      }
-
-      const csvRows = exportedStudents.map(student => [
-        student.displayId || student.id,
-        student.name,
-        student.classGroup,
-        student.currentLevel ?? '',
-      ]);
-      downloadCsv('students.csv', buildCsv(['Student ID', 'Name', 'Class', 'Level'], csvRows));
+      const selectedClass = activeTab === 'all'
+        ? undefined
+        : classTabs.find(item => getClassTabKey(item) === activeTab);
+      await exportMatchingStudentsCsv({
+        token,
+        q: debouncedSearch || undefined,
+        classGroup: selectedClass?.classGroup,
+        section: selectedClass?.section,
+        schoolId: selectedClass?.schoolId || undefined,
+        sort: 'latest',
+        initialTotal: totalStudents,
+      });
     } catch (error: any) {
       setStudentsError(error?.message || 'Unable to export the complete student roster.');
     } finally {
@@ -666,7 +637,7 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({ currentUser,
             <button
               type="button"
               onClick={handleExportRosterCsv}
-              disabled={studentsLoading || exportingRoster || totalStudents === 0}
+              disabled={studentsLoading || exportingRoster || totalStudents === 0 || rosterSearch.trim() !== debouncedSearch}
               className="px-3 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-50 dark:hover:bg-slate-800"
             >
               {exportingRoster ? 'Exporting…' : 'Export all matching CSV'}
@@ -678,7 +649,7 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({ currentUser,
         {classTabs.length > 1 && (
           <div className="flex gap-2 border-b border-slate-200 dark:border-slate-700 pb-px overflow-x-auto">
             <button
-              onClick={() => { setActiveTab('all'); setFilter({ schoolId: null, classId: null, classGroup: null, section: null }); }}
+              onClick={() => { setActiveTab('all'); setPage(1); setFilter({ schoolId: null, classId: null, classGroup: null, section: null }); }}
               className={`px-4 py-2 text-sm font-display font-medium border-b-2 whitespace-nowrap transition-all ${
                 activeTab === 'all' ? 'border-slate-900 dark:border-white text-slate-900 dark:text-white font-semibold' : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
               }`}
@@ -691,7 +662,7 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({ currentUser,
               return (
                 <button
                   key={key}
-                  onClick={() => { setActiveTab(key); setFilter({ schoolId: c.schoolId, classId: null, classGroup: c.classGroup, section: c.section }); }}
+                  onClick={() => { setActiveTab(key); setPage(1); setFilter({ schoolId: c.schoolId, classId: null, classGroup: c.classGroup, section: c.section }); }}
                   className={`px-4 py-2 text-sm font-display font-medium border-b-2 whitespace-nowrap transition-all ${
                     activeTab === key ? 'border-slate-900 dark:border-white text-slate-900 dark:text-white font-semibold' : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
                   }`}
@@ -702,7 +673,7 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({ currentUser,
             })}
             {activeTab !== 'all' && (
               <button
-                onClick={() => { resetFilters(); setActiveTab('all'); }}
+                onClick={() => { resetFilters(); setActiveTab('all'); setPage(1); }}
                 className="ml-auto px-3 py-1.5 text-xs font-mono font-semibold text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 whitespace-nowrap transition-colors cursor-pointer"
               >
                 Reset Filters
