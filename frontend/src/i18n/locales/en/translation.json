@@ -137,6 +137,7 @@
       "days": "days",
       "notRecorded": "Not recorded",
       "printError": "The certificate could not be prepared for printing. Please try again.",
+      "printLegacy": "Print Certificate",
       "dateIssued": "Date issued"
     },
     "level": {
