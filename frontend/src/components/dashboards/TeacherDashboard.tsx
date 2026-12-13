@@ -2,7 +2,7 @@
 // 4. TEACHER DASHBOARD
 // ==========================================
 //this directory has been splitted from frontend/src/components/RoleDashboards.tsx for easy deployment
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { apiFetch, withBase } from '../../services/apiClient';
 import { User, Student, School, DashboardProps } from '../../types';
 import { DiagnosticWorkflow } from '../DiagnosticWorkflow';
@@ -70,6 +70,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
   const [summaryError, setSummaryError] = useState('');
   const [exportingRoster, setExportingRoster] = useState(false);
   const [exportError, setExportError] = useState('');
+  const exportAbortRef = useRef<AbortController | null>(null);
   const [page, setPage] = useState(1);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
@@ -129,6 +130,13 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
     }, 250);
     return () => window.clearTimeout(timer);
   }, [searchQuery, debouncedSearch]);
+
+  useEffect(() => {
+    exportAbortRef.current?.abort();
+    return () => {
+      exportAbortRef.current?.abort();
+    };
+  }, [token, searchQuery, debouncedSearch, activeClassFilter, refreshVersion]);
 
   useEffect(() => {
     let cancelled = false;
@@ -283,6 +291,9 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
   // Keep the request filters identical to the visible dashboard search/class tab.
   const handleExportRosterCsv = async () => {
     if (exportingRoster || totalStudents === 0 || searchQuery.trim() !== debouncedSearch) return;
+    exportAbortRef.current?.abort();
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
     setExportingRoster(true);
     setExportError('');
     try {
@@ -291,12 +302,16 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
         q: debouncedSearch || undefined,
         classGroup: activeClassFilter || undefined,
         sort: 'latest',
-        initialTotal: totalStudents,
+        signal: controller.signal,
       });
     } catch (error: any) {
+      if (error?.name === 'AbortError' || controller.signal.aborted) return;
       setExportError(error?.message || 'Unable to export the complete student roster.');
     } finally {
-      setExportingRoster(false);
+      if (exportAbortRef.current === controller) {
+        exportAbortRef.current = null;
+        setExportingRoster(false);
+      }
     }
   };
 

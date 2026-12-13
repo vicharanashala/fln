@@ -32,8 +32,8 @@
 set -u
 SELECTED=" $* "
 for g in "$@"; do
-  case "$g" in consistency|types|eslint|tests-backend|tests-frontend|build|routes) ;;
-    *) echo "unknown group: $g (groups: consistency types eslint tests-backend tests-frontend build routes)" >&2; exit 2;; esac
+  case "$g" in consistency|types|eslint|tests-backend|tests-frontend|tests-mongo|build|routes) ;;
+    *) echo "unknown group: $g (groups: consistency types eslint tests-backend tests-frontend tests-mongo build routes)" >&2; exit 2;; esac
 done
 want() { [ "$SELECTED" = "  " ] || [[ "$SELECTED" == *" $1 "* ]]; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -99,8 +99,19 @@ run_backend_tests() {
   npm test --workspace @fln/backend --silent || { echo "FAILED: npm test"; rc=1; }
   return $rc
 }
+run_mongo_tests() {
+  local rc=0
+  printf -- '--- backend test:roster-search (REQUIRE_MONGODB_TESTS=1)\n'
+  REQUIRE_MONGODB_TESTS=1 npm run test:roster-search --workspace @fln/backend --silent || { echo "FAILED: test:roster-search"; rc=1; }
+  printf -- '--- backend test:search-index (REQUIRE_MONGODB_TESTS=1)\n'
+  REQUIRE_MONGODB_TESTS=1 npm run test:search-index --workspace @fln/backend --silent || { echo "FAILED: test:search-index"; rc=1; }
+  return $rc
+}
 want tests-backend  && run "tests: backend"  run_backend_tests
 want tests-frontend && run "tests: frontend" npm test --workspace @fln/frontend --silent
+if [[ "$SELECTED" == *" tests-mongo "* ]] || [ -n "${TEST_MONGODB_URI:-}" ]; then
+  run "tests: mongodb" run_mongo_tests
+fi
 
 # ----------------------------------------------------------------- 4. builds
 if want build; then

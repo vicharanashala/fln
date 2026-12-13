@@ -187,11 +187,23 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({ currentUser,
 
   const refreshStudents = () => setRefreshVersion(version => version + 1);
 
+  const exportAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    exportAbortRef.current?.abort();
+    return () => {
+      exportAbortRef.current?.abort();
+    };
+  }, [token, activeTab, rosterSearch, debouncedSearch, classTabs, refreshVersion]);
+
   // Export every row matching the same active search and class tab. The API
   // remains paginated (max 1,000 rows per request), so CSV export never falls
   // back to the old unbounded roster endpoint or silently truncates at 200.
   const handleExportRosterCsv = async () => {
     if (exportingRoster || totalStudents === 0 || rosterSearch.trim() !== debouncedSearch) return;
+    exportAbortRef.current?.abort();
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
     setExportingRoster(true);
     setStudentsError('');
     try {
@@ -205,12 +217,16 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({ currentUser,
         section: selectedClass?.section,
         schoolId: selectedClass?.schoolId || undefined,
         sort: 'latest',
-        initialTotal: totalStudents,
+        signal: controller.signal,
       });
     } catch (error: any) {
+      if (error?.name === 'AbortError' || controller.signal.aborted) return;
       setStudentsError(error?.message || 'Unable to export the complete student roster.');
     } finally {
-      setExportingRoster(false);
+      if (exportAbortRef.current === controller) {
+        exportAbortRef.current = null;
+        setExportingRoster(false);
+      }
     }
   };
 

@@ -4,23 +4,40 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-// Isolate DB from repo files; runs against file-store by default in CI,
-// and against MongoDB automatically when MONGODB_URI is provided.
+// Isolate DB from repo files AND general application MONGODB_URI before importing dbStore.
+import {
+  assertFreshIsolatedDatabase,
+  cleanupIsolatedTestDb,
+  makeIsolatedTestDbName,
+  resolveIsolatedTestMongoSetup,
+  TestMongoConfigError,
+  validateTestMongoUri,
+} from './testMongoGuard';
+
 const scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fln-roster-search-test-'));
 fs.mkdirSync(path.join(scratchDir, 'data'), { recursive: true });
 process.chdir(scratchDir);
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'dev-insecure-secret-change-me';
 
+const mongoTarget = resolveIsolatedTestMongoSetup(process.env, 'roster_api');
+
 const dbMod = await import('../src/db');
 const { dbStore, connectDB, UserRole, SEED_DEMO_PASSWORD_HASH } = dbMod;
 const { JWT_SECRET } = await import('../src/auth');
 const { registerStudentRoutes } = await import('../src/routes/students');
 
-if (process.env.MONGODB_URI) {
+let mongoDb: import('mongodb').Db | null = null;
+if (mongoTarget.mode === 'mongodb') {
   await connectDB();
+  assert.ok(dbMod.mongoClient, 'Expected active MongoClient when TEST_MONGODB_URI is configured');
+  mongoDb = dbMod.mongoClient.db(mongoTarget.dbName!);
+  await assertFreshIsolatedDatabase(mongoDb, mongoTarget.dbName!);
+} else {
+  await dbStore.init();
+  assert.equal(dbStore.useMongo, false, 'File-store fallback should have DBStore.useMongo=false');
+  assert.equal(dbStore.getDb(), null, 'File-store fallback must not hold a MongoDB handle');
 }
-await dbStore.init();
 
 const express = (await import('express')).default;
 const jwtLib = (await import('jsonwebtoken')).default;
@@ -30,7 +47,6 @@ app.use(express.json());
 registerStudentRoutes(app);
 
 // Seed deterministic test records into active store (MongoDB isolated DB if enabled, else temp file-store)
-const mongoDb = dbStore.getDb();
 
 const TEST_SCHOOL_A = 'TEST_SCH_A';
 const TEST_SCHOOL_B = 'TEST_SCH_B';
@@ -39,7 +55,9 @@ const TEST_SCHOOL_EMPTY = 'TEST_SCH_EMPTY';
 const testUsers = [
   { id: 'u_test_super', name: 'Super', email: 'test.super@fln.org', password: SEED_DEMO_PASSWORD_HASH, role: UserRole.SUPERADMIN },
   { id: 'u_test_state', name: 'PB Admin', email: 'test.state@fln.org', password: SEED_DEMO_PASSWORD_HASH, role: UserRole.ADMIN, stateCode: 'PB' },
+  { id: 'u_test_hr_state', name: 'HR Admin', email: 'test.hrstate@fln.org', password: SEED_DEMO_PASSWORD_HASH, role: UserRole.ADMIN, stateCode: 'HR' },
   { id: 'u_test_teacher_a', name: 'Teacher A', email: 'test.teachera@fln.org', password: SEED_DEMO_PASSWORD_HASH, role: UserRole.TEACHER, schoolId: TEST_SCHOOL_A, stateCode: 'PB', districtCode: 'D1', blockCode: 'B1' },
+  { id: 'u_test_teacher_b', name: 'Teacher B', email: 'test.teacherb@fln.org', password: SEED_DEMO_PASSWORD_HASH, role: UserRole.TEACHER, schoolId: TEST_SCHOOL_B, stateCode: 'HR', districtCode: 'D2', blockCode: 'B2' },
   { id: 'u_test_teacher_empty', name: 'Teacher Empty', email: 'test.teacherempty@fln.org', password: SEED_DEMO_PASSWORD_HASH, role: UserRole.TEACHER, schoolId: TEST_SCHOOL_EMPTY, stateCode: 'PB', districtCode: 'D1', blockCode: 'B1' },
   { id: 'u_test_vol_a', name: 'Vol A', email: 'test.vola@fln.org', password: SEED_DEMO_PASSWORD_HASH, role: UserRole.VOLUNTEER, assignedSchools: [TEST_SCHOOL_A] },
 ];
@@ -130,14 +148,20 @@ testStudents.push({
   aadharMasked: 'XXXX-XXXX-9228', guardianContact: '9111111111', address: 'Outside Address', levelHistory: [],
 });
 
-if (mongoDb) {
-  await mongoDb.collection('users').deleteMany({});
-  await mongoDb.collection('schools').deleteMany({});
-  await mongoDb.collection('students').deleteMany({});
+if (mongoTarget.mode === 'mongodb' && mongoDb) {
+  // Never wipe shared/existing collections: mongoDb was already asserted fresh/empty above.
   await mongoDb.collection('users').insertMany(testUsers);
   await mongoDb.collection('schools').insertMany(testSchools);
   await mongoDb.collection('students').insertMany(testStudents);
   await dbStore.init();
+  assert.equal(dbStore.useMongo, true, 'DBStore.useMongo must be true in MongoDB test mode');
+  assert.ok((dbStore as any).mongoDb, 'DBStore.mongoDb must be initialized in MongoDB test mode');
+  assert.equal(
+    dbStore.getDb()?.databaseName,
+    mongoTarget.dbName,
+    'DBStore.mongoDb must target only the generated isolated test database',
+  );
+  console.log(`[roster-search-and-api] Exercising live DBStore.mongoDb on isolated database "${mongoTarget.dbName}"`);
 } else {
   const internal = (dbStore as any).data;
   internal.users = testUsers;
@@ -162,8 +186,60 @@ const requestJson = async (url: string, email?: string) => {
 after(async () => {
   server.closeAllConnections?.();
   await new Promise<void>(r => server.close(() => r()));
+  if (mongoTarget.mode === 'mongodb') {
+    await cleanupIsolatedTestDb(mongoDb, mongoTarget.dbName);
+  }
   await dbMod.mongoClient?.close().catch(() => {});
   fs.rmSync(scratchDir, { recursive: true, force: true });
+});
+
+test('SAFETY REGRESSION: unsafe MongoDB test configurations are rejected before any destructive write', async () => {
+  // 1. General MONGODB_URI is NEVER reused automatically when TEST_MONGODB_URI is absent
+  const envWithAppUri: NodeJS.ProcessEnv = {
+    MONGODB_URI: 'mongodb+srv://prod-cluster.example.net/fln',
+    MONGODB_DB_NAME: 'fln',
+  };
+  const fallbackTarget = resolveIsolatedTestMongoSetup(envWithAppUri, 'safety_probe');
+  assert.equal(fallbackTarget.mode, 'file');
+  assert.equal(envWithAppUri.MONGODB_URI, undefined);
+  assert.equal(envWithAppUri.MONGODB_DB_NAME, undefined);
+
+  // 2. REQUIRE_MONGODB_TESTS=1 refuses to fall back to general MONGODB_URI or file store
+  assert.throws(
+    () => resolveIsolatedTestMongoSetup({
+      MONGODB_URI: 'mongodb://127.0.0.1:27017/fln',
+      REQUIRE_MONGODB_TESTS: '1',
+    }, 'safety_probe'),
+    TestMongoConfigError,
+  );
+
+  // 3. Rejects mongodb+srv://, remote hosts, and non-test app DB names in TEST_MONGODB_URI
+  for (const unsafeUri of [
+    'mongodb+srv://cluster0.mongodb.net/fln_test_safe',
+    'mongodb://prod-db.internal:27017/fln_test_safe',
+    'mongodb://127.0.0.1:27017/fln',
+    'mongodb://127.0.0.1:27017/production',
+    'mongodb://127.0.0.1:27017/admin',
+    'mongodb://127.0.0.1:27017/test',
+    'http://127.0.0.1:27017/fln_test_safe',
+  ]) {
+    assert.throws(() => validateTestMongoUri(unsafeUri), TestMongoConfigError, `Expected rejection for ${unsafeUri}`);
+  }
+
+  // 4. Rejects non-empty database or DB name mismatch before any write or drop
+  const fakeNonEmptyDb = {
+    databaseName: makeIsolatedTestDbName('non_empty'),
+    listCollections: () => ({ toArray: async () => [{ name: 'students' }] }),
+    dropDatabase: async () => { throw new Error('must never drop'); },
+  } as any;
+  await assert.rejects(
+    () => assertFreshIsolatedDatabase(fakeNonEmptyDb, fakeNonEmptyDb.databaseName),
+    TestMongoConfigError,
+  );
+  await assert.rejects(
+    () => cleanupIsolatedTestDb({ databaseName: 'fln', dropDatabase: async () => {} } as any, 'fln'),
+    TestMongoConfigError,
+  );
 });
 
 test('authentication, cross-school rejection, and PII redaction on /api/students', async () => {
@@ -191,9 +267,25 @@ test('authentication, cross-school rejection, and PII redaction on /api/students
   const stateRes = await requestJson('/api/students?limit=200&q=Meena+Patel', 'test.state@fln.org');
   assert.equal(stateRes.status, 200);
   assert.equal(stateRes.body.length, 1);
+  assert.equal(stateRes.body[0].id, 's_a_228');
   assert.equal(stateRes.body[0].schoolId, TEST_SCHOOL_A);
   assert.equal(stateRes.body[0].guardianContact, undefined);
   assert.equal(stateRes.body[0].address, undefined);
+
+  // State admin multi-word + surname search stays area-scoped and matches X-Total-Count
+  const state228 = await requestJson('/api/students?limit=200&q=Meena+Patel+228', 'test.state@fln.org');
+  assert.equal(state228.status, 200);
+  assert.equal(state228.body.length, 1);
+  assert.equal(Number(state228.total), 1);
+
+  const hrStatePatel = await requestJson('/api/students?limit=200&q=Meena+Patel', 'test.hrstate@fln.org');
+  assert.equal(hrStatePatel.status, 200);
+  assert.equal(hrStatePatel.body.length, 1);
+  assert.equal(hrStatePatel.body[0].id, 's_b_meena');
+  assert.equal(hrStatePatel.body[0].schoolId, TEST_SCHOOL_B);
+
+  const teacherBAccessA = await requestJson(`/api/students?schoolId=${TEST_SCHOOL_A}`, 'test.teacherb@fln.org');
+  assert.equal(teacherBAccessA.status, 403);
 });
 
 test('multi-word search, surname search, legacy/visible IDs, stopwords, Unicode, and punctuation parity', async () => {

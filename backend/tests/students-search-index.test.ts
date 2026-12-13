@@ -3,36 +3,78 @@
  *
  * Imports the production buildStudentRosterSearchQuery / matchesStudentRosterSearch
  * helpers directly from ../src/db so unit checks always validate the live logic,
- * and executes index / find / countDocuments / explain verification against
- * MongoDB whenever MONGODB_URI is configured.
+ * and exercises index / find / countDocuments verification against an isolated
+ * per-run temporary database whenever TEST_MONGODB_URI is configured.
+ * General application MONGODB_URI is never used.
  */
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import 'dotenv/config';
-import { MongoClient } from 'mongodb';
-import { buildStudentRosterSearchQuery, matchesStudentRosterSearch } from '../src/db';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { Collection, Db } from 'mongodb';
+import {
+  assertFreshIsolatedDatabase,
+  cleanupIsolatedTestDb,
+  resolveIsolatedTestMongoSetup,
+  TestMongoConfigError,
+  validateTestMongoUri,
+} from './testMongoGuard';
 
-async function tryConnect() {
-  const uri = process.env.MONGODB_URI;
-  if (!uri) return null;
-  const client = new MongoClient(uri, { serverSelectionTimeoutMS: 4000 });
-  try {
-    await client.connect();
-    await client.db(process.env.MONGODB_DB_NAME || undefined).command({ ping: 1 });
-    return client;
-  } catch (err: any) {
-    console.warn(`skipping MongoDB assertions: ${err.message}`);
-    await client.close().catch(() => {});
-    return null;
-  }
+const scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fln-search-index-test-'));
+fs.mkdirSync(path.join(scratchDir, 'data'), { recursive: true });
+process.chdir(scratchDir);
+process.env.NODE_ENV = 'test';
+
+const mongoTarget = resolveIsolatedTestMongoSetup(process.env, 'search_idx');
+
+const dbMod = await import('../src/db');
+const { buildStudentRosterSearchQuery, connectDB, dbStore, matchesStudentRosterSearch } = dbMod;
+
+let db: Db | null = null;
+let students: Collection<any> | undefined;
+
+if (mongoTarget.mode === 'mongodb') {
+  await connectDB();
+  assert.ok(dbMod.mongoClient, 'Expected active MongoClient when TEST_MONGODB_URI is configured');
+  db = dbMod.mongoClient.db(mongoTarget.dbName!);
+  await assertFreshIsolatedDatabase(db, mongoTarget.dbName!);
+  await db.collection('students').insertMany([
+    { id: 's_mt_228', displayId: '04-1-1-01-2-228', name: 'Meena Patel', schoolId: 'SCH_IDX', classGroup: 'Class 2', section: 'A', levelHistory: [] },
+    { id: 's_mt_002', displayId: '04-1-1-01-2-002', name: 'Meena Kumar', schoolId: 'SCH_IDX', classGroup: 'Class 2', section: 'A', levelHistory: [] },
+    { id: 'stu-legacy-002', name: 'Rohan Kumar', schoolId: 'SCH_IDX', classGroup: 'Class 2', section: 'A', levelHistory: [] },
+    { id: 'PBS-1024', name: 'Kavita Devi', schoolId: 'SCH_IDX', classGroup: 'Class 2', section: 'A', levelHistory: [] },
+    { id: 's_new_1', name: 'Gurleen Kaur', schoolId: 'SCH_IDX', classGroup: 'Class 2', section: 'A', levelHistory: [] },
+    { id: 's_abc', displayId: 'AbC-987', name: 'Pooja Verma', schoolId: 'SCH_IDX', classGroup: 'Class 2', section: 'A', levelHistory: [] },
+    { id: 's_stop', displayId: '04-1-1-01-2-099', name: 'An Sharma', schoolId: 'SCH_IDX', classGroup: 'Class 2', section: 'A', levelHistory: [] },
+    { id: 's_uni', displayId: '04-1-1-01-2-097', name: 'Āarav Patel-Verma', schoolId: 'SCH_IDX', classGroup: 'Class 2', section: 'A', levelHistory: [] },
+    { id: 's_hi', displayId: '04-1-1-01-2-096', name: 'राम शर्मा', schoolId: 'SCH_IDX', classGroup: 'Class 2', section: 'A', levelHistory: [] },
+  ]);
+  await dbStore.init();
+  assert.equal(dbStore.useMongo, true, 'DBStore.useMongo must be true');
+  assert.ok((dbStore as any).mongoDb, 'DBStore.mongoDb must be initialized');
+  assert.equal(dbStore.getDb()?.databaseName, mongoTarget.dbName);
+  students = dbStore.getDb()!.collection('students');
+  console.log(`[students-search-index] Exercising live DBStore.mongoDb on isolated database "${mongoTarget.dbName}"`);
 }
 
-const client = await tryConnect();
-const db = client?.db(process.env.MONGODB_DB_NAME || undefined);
-const students = db?.collection('students');
-
 after(async () => {
-  await client?.close().catch(() => {});
+  if (mongoTarget.mode === 'mongodb') {
+    await cleanupIsolatedTestDb(db, mongoTarget.dbName);
+  }
+  await dbMod.mongoClient?.close().catch(() => {});
+  fs.rmSync(scratchDir, { recursive: true, force: true });
+});
+
+test('SAFETY REGRESSION: students-search-index refuses unsafe MongoDB targets before any write', () => {
+  const envCopy: NodeJS.ProcessEnv = { MONGODB_URI: 'mongodb+srv://prod.cluster.example/fln' };
+  const target = resolveIsolatedTestMongoSetup(envCopy, 'idx_safe');
+  assert.equal(target.mode, 'file');
+  assert.equal(envCopy.MONGODB_URI, undefined);
+  assert.throws(
+    () => validateTestMongoUri('mongodb://127.0.0.1:27017/fln'),
+    TestMongoConfigError,
+  );
 });
 
 test('buildStudentRosterSearchQuery quotes multi-word name terms, skips stopwords for $text, and preserves legacy/prefixed IDs', () => {
@@ -95,7 +137,7 @@ test('matchesStudentRosterSearch handles stopwords, legacy IDs without displayId
   assert.deepEqual(matchIds('.*'), []);
 });
 
-test('REGRESSION: MongoDB has required roster compound, text, and ID indexes', { skip: !students }, async () => {
+test('REGRESSION: MongoDB has required roster compound, text, and ID indexes', { skip: mongoTarget.mode !== 'mongodb' }, async () => {
   const indexes = await students!.indexes();
   const names = new Set(indexes.map((ix: any) => ix.name));
   for (const required of [
@@ -110,33 +152,35 @@ test('REGRESSION: MongoDB has required roster compound, text, and ID indexes', {
   }
 });
 
-test('REGRESSION: MongoDB multi-word name+ID, surname, stopword, legacy ID, and countDocuments match JS matcher', { skip: !students }, async () => {
-  const probeDocs = await students!.find({}).limit(5).toArray();
-  assert.ok(probeDocs.length > 0, 'students collection must contain documents when running MongoDB tests');
+test('REGRESSION: MongoDB multi-word name+ID, surname, stopword, legacy ID, Unicode, and countDocuments match JS matcher', { skip: mongoTarget.mode !== 'mongodb' }, async () => {
+  const expectedCases: Array<[string, string[]]> = [
+    ['Meena', ['s_mt_228', 's_mt_002']],
+    ['Patel', ['s_mt_228', 's_uni']],
+    ['Meena Patel', ['s_mt_228']],
+    ['Meena Patel 228', ['s_mt_228']],
+    ['Meena Kumar 002', ['s_mt_002']],
+    ['qqqzzzxxx', []],
+    ['04-1-1-01-2-228', ['s_mt_228']],
+    ['stu-legacy-002', ['stu-legacy-002']],
+    ['PBS-1024', ['PBS-1024']],
+    ['s_new_1', ['s_new_1']],
+    ['abc-987', ['s_abc']],
+    ['An Sharma', ['s_stop']],
+    ['Āarav Patel-Verma', ['s_uni']],
+    ['राम शर्मा', ['s_hi']],
+  ];
 
-  const sample = probeDocs.find((d: any) => String(d.name || '').trim().split(/\s+/).length >= 2) as any;
-  if (sample) {
-    const words = String(sample.name).trim().split(/\s+/);
-    const surname = words[words.length - 1];
-    const query = buildStudentRosterSearchQuery(surname);
-    const [docs, count] = await Promise.all([
+  const allDocs = await students!.find({}).toArray();
+  for (const [q, expectedIds] of expectedCases) {
+    const query = buildStudentRosterSearchQuery(q);
+    const [docs, count, jsIds] = await Promise.all([
       students!.find(query.filter, { collation: query.collation }).toArray(),
       students!.countDocuments(query.filter, { collation: query.collation }),
+      Promise.resolve(allDocs.filter(d => matchesStudentRosterSearch(d as any, q)).map((d: any) => d.id)),
     ]);
-    assert.equal(docs.length, count, 'find and countDocuments must agree');
-    assert.ok(docs.some((d: any) => d.id === sample.id), 'surname search must find the sampled student');
-  }
-
-  // Test ID search on a sampled student with displayId and one without if present.
-  const idTarget = probeDocs.find((d: any) => d.displayId || d.id) as any;
-  if (idTarget) {
-    const token = idTarget.displayId || idTarget.id;
-    const query = buildStudentRosterSearchQuery(token);
-    const [docs, count] = await Promise.all([
-      students!.find(query.filter, { collation: query.collation }).toArray(),
-      students!.countDocuments(query.filter, { collation: query.collation }),
-    ]);
-    assert.equal(docs.length, count);
-    assert.ok(docs.some((d: any) => d.id === idTarget.id));
+    const actualIds = docs.map((d: any) => d.id).sort();
+    assert.equal(docs.length, count, `find and countDocuments must agree for "${q}"`);
+    assert.deepEqual(actualIds, [...expectedIds].sort(), `MongoDB mismatch for "${q}"`);
+    assert.deepEqual(jsIds.sort(), actualIds, `JS matcher vs MongoDB mismatch for "${q}"`);
   }
 });

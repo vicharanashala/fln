@@ -2,7 +2,7 @@
 // 5. VOLUNTEER DASHBOARD
 // ==========================================
 //this directory has been splitted from frontend/src/components/RoleDashboards.tsx for easy deployment
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { apiFetch, withBase } from '../../services/apiClient';
 import { User, Student, ClassGroup, DashboardProps } from '../../types';
 import { DiagnosticWorkflow } from '../DiagnosticWorkflow';
@@ -150,8 +150,20 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
     };
   }, [token, activeClass?.id, activeClass?.className, activeClass?.section, activeClass?.schoolId, page, debouncedSearch, refreshVersion]);
 
+  const exportAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    exportAbortRef.current?.abort();
+    return () => {
+      exportAbortRef.current?.abort();
+    };
+  }, [token, activeClass?.id, activeClass?.className, activeClass?.section, activeClass?.schoolId, searchQuery, debouncedSearch, refreshVersion]);
+
   const handleExportRosterCsv = async () => {
     if (!activeClass || exportingRoster || totalStudents === 0 || searchQuery.trim() !== debouncedSearch) return;
+    exportAbortRef.current?.abort();
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
     setExportingRoster(true);
     setExportError('');
     try {
@@ -162,12 +174,16 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
         section: activeClass.section,
         schoolId: activeClass.schoolId || undefined,
         sort: 'latest',
-        initialTotal: totalStudents,
+        signal: controller.signal,
       });
     } catch (error: any) {
+      if (error?.name === 'AbortError' || controller.signal.aborted) return;
       setExportError(error?.message || 'Unable to export the complete classroom roster.');
     } finally {
-      setExportingRoster(false);
+      if (exportAbortRef.current === controller) {
+        exportAbortRef.current = null;
+        setExportingRoster(false);
+      }
     }
   };
 

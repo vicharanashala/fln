@@ -214,7 +214,8 @@ test('student list has one server-backed search and exports every matching page'
   assert.match(panel, /handleExportRosterCsv/);
   assert.match(panel, /exportMatchingStudentsCsv/);
   assert.match(panel, /Export all matching CSV/);
-  assert.match(exportHelper, /limit: '1000'/);
+  assert.match(exportHelper, /EXPORT_PAGE_SIZE\s*=\s*1000/);
+  assert.match(exportHelper, /limit:\s*String\(EXPORT_PAGE_SIZE\)/);
   assert.match(exportHelper, /offset: String\(offset\)/);
   assert.match(exportHelper, /seenIds\.has/);
   assert.match(exportHelper, /collected\.length < expectedTotal/);
@@ -249,7 +250,8 @@ test('teacher dashboard exports all matching roster pages and delegates local ta
   assert.match(src, /Export all matching CSV/);
   assert.match(volunteer, /hideControls/);
   assert.match(volunteer, /exportMatchingStudentsCsv/);
-  assert.match(exportHelper, /limit:\s*'1000'/);
+  assert.match(exportHelper, /EXPORT_PAGE_SIZE\s*=\s*1000/);
+  assert.match(exportHelper, /limit:\s*String\(EXPORT_PAGE_SIZE\)/);
   assert.match(exportHelper, /offset:\s*String\(offset\)/);
 });
 
