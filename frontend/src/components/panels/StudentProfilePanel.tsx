@@ -4,10 +4,12 @@
 // updateStudentLocally mutator (built in PR 1 for exactly this purpose).
 import { apiFetch } from '../../services/apiClient';
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { User, UserRole, Student, School, EvaluationReport, Worksheet } from '../../types';
 import { handleDownloadPDF } from './pdfReportGenerator';
-import { Users, BookOpen, Calendar, Award, BarChart3, FileText, Search, ChevronDown, GitCompareArrows } from 'lucide-react';
+import { Users, BookOpen, Calendar, Award, BarChart3, FileText, Search, ChevronDown, GitCompareArrows, ClipboardList } from 'lucide-react';
 import { CertificatesPanel } from './CertificatesPanel';
+import { StudentFeedbackTab } from './StudentFeedbackTab';
 import { MAX_FLN_LEVEL } from '../../data/skillProgressionMap';
 import {
   getLevelProgressPercentage,
@@ -28,8 +30,9 @@ export const StudentProfilePanel: React.FC<{
   token: string;
   updateStudentLocally: (studentId: string, patch: Partial<Student>) => void;
 }> = ({ students, studentsLoading, schools, reportsList, worksheetsList, currentUser, token, updateStudentLocally }) => {
+  const { t } = useTranslation();
   const [sel, setSel] = useState('');
-  const [profileTab, setProfileTab] = useState<'overview' | 'academic' | 'personal' | 'activity' | 'certificate'>('overview');
+  const [profileTab, setProfileTab] = useState<'overview' | 'academic' | 'personal' | 'activity' | 'certificate' | 'feedback'>('overview');
   const [editingProfile, setEditingProfile] = useState(false);
   const [profileDraft, setProfileDraft] = useState<Partial<Student>>({});
   const [savingProfile, setSavingProfile] = useState(false);
@@ -173,6 +176,7 @@ export const StudentProfilePanel: React.FC<{
       { key: 'personal' as const, label: 'Personal Details', icon: Users },
       { key: 'activity' as const, label: 'Activity Log', icon: Calendar },
       { key: 'certificate' as const, label: 'Certificate', icon: Award },
+      { key: 'feedback' as const, label: t('feedback.tabLabel', 'Feedback'), icon: ClipboardList },
     ];
 
     return (
@@ -239,10 +243,22 @@ export const StudentProfilePanel: React.FC<{
         </div>
 
         {/* Tab navigation */}
-        <div className="flex gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 w-fit">
-          {tabs.map(t => (
-            <button key={t.key} onClick={() => setProfileTab(t.key)} className={`flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg transition-all ${profileTab === t.key ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm border border-slate-200 dark:border-slate-700' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}`}>
-              <t.icon className="w-3.5 h-3.5" /> {t.label}
+        <div
+          role="tablist"
+          aria-label="Student profile sections"
+          className="flex flex-wrap gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 w-fit max-w-full"
+        >
+          {tabs.map(tab => (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={profileTab === tab.key}
+              data-profile-tab={tab.key}
+              onClick={() => setProfileTab(tab.key)}
+              className={`flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg transition-all ${profileTab === tab.key ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm border border-slate-200 dark:border-slate-700' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}`}
+            >
+              <tab.icon className="w-3.5 h-3.5" /> {tab.label}
             </button>
           ))}
         </div>
@@ -716,6 +732,15 @@ export const StudentProfilePanel: React.FC<{
         {/* ===== CERTIFICATE TAB ===== */}
         {profileTab === 'certificate' && (
           <CertificatesPanel students={[s]} currentUser={currentUser} variant="individual" />
+        )}
+
+        {/* ===== FEEDBACK TAB (#846) ===== */}
+        {profileTab === 'feedback' && (
+          <StudentFeedbackTab
+            studentId={s.id}
+            studentName={s.name}
+            studentClassGroup={s.classGroup}
+          />
         )}
       </div>
     );
