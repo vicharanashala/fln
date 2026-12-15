@@ -224,6 +224,7 @@ export const Layout: React.FC<LayoutProps> = ({
         list.push({ name: 'Schools', view: 'schools', icon: School });
         list.push({ name: 'Worksheet Templates', view: 'worksheet_templates', icon: ClipboardList });
         list.push({ name: 'Template Builder', view: 'template_builder', icon: LayoutTemplate });
+        list.push({ name: 'Template Checks', view: 'template_checks', icon: ShieldCheck });
         list.push({ name: 'Content', view: 'content', icon: BookOpen });
         list.push({ name: 'Question Bank', view: 'question_bank', icon: Database });
         list.push({ name: 'Analytics', view: 'analytics', icon: BarChart3 });
