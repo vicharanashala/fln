@@ -8,6 +8,7 @@ import { User, UserRole, Student, School, EvaluationReport, Worksheet } from '..
 import { handleDownloadPDF } from './pdfReportGenerator';
 import { Users, BookOpen, Calendar, Award, BarChart3, FileText, Search, ChevronDown, GitCompareArrows } from 'lucide-react';
 import { CertificatesPanel } from './CertificatesPanel';
+import { LevelProgress } from './LevelProgress';
 import { MAX_FLN_LEVEL } from '../../data/skillProgressionMap';
 import {
   getLevelProgressPercentage,
@@ -29,7 +30,7 @@ export const StudentProfilePanel: React.FC<{
   updateStudentLocally: (studentId: string, patch: Partial<Student>) => void;
 }> = ({ students, studentsLoading, schools, reportsList, worksheetsList, currentUser, token, updateStudentLocally }) => {
   const [sel, setSel] = useState('');
-  const [profileTab, setProfileTab] = useState<'overview' | 'academic' | 'personal' | 'activity' | 'certificate'>('overview');
+  const [profileTab, setProfileTab] = useState<'overview' | 'progress' | 'academic' | 'personal' | 'activity' | 'certificate'>('overview');
   const [editingProfile, setEditingProfile] = useState(false);
   const [profileDraft, setProfileDraft] = useState<Partial<Student>>({});
   const [savingProfile, setSavingProfile] = useState(false);
@@ -169,6 +170,7 @@ export const StudentProfilePanel: React.FC<{
 
     const tabs = [
       { key: 'overview' as const, label: 'Overview', icon: BarChart3 },
+      { key: 'progress' as const, label: 'Level Progress', icon: GitCompareArrows },
       { key: 'academic' as const, label: 'Academic Record', icon: BookOpen },
       { key: 'personal' as const, label: 'Personal Details', icon: Users },
       { key: 'activity' as const, label: 'Activity Log', icon: Calendar },
@@ -246,6 +248,13 @@ export const StudentProfilePanel: React.FC<{
             </button>
           ))}
         </div>
+
+        {/* ===== LEVEL PROGRESS TAB ===== */}
+        {profileTab === 'progress' && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-5 shadow-sm">
+            <LevelProgress studentId={s.id} token={token} />
+          </div>
+        )}
 
         {/* ===== OVERVIEW TAB ===== */}
         {profileTab === 'overview' && (
