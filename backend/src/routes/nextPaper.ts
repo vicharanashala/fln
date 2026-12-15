@@ -18,7 +18,7 @@ type AuthUser = NonNullable<ReturnType<typeof getAuthUser>>;
  * key must not be.
  */
 async function deliver(res: express.Response, user: AuthUser, student: Student, paper: NextPaper, what: string) {
-  const content = { name: paper.name, items: paper.items };
+  const content = { name: paper.name, items: paper.items, child: { name: student.name, classGroup: student.classGroup, section: student.section } };
   const [paperPdf, keyPdf] = await Promise.all([renderDiagnosticPaper(content), renderAnswerKey(content)]);
   await dbStore.assignDiagnosticPaperToStudent(student.id, paper.questions, paper.paperId);
   await dbStore.addLog({

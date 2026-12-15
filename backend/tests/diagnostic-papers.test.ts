@@ -188,6 +188,26 @@ test('the paper has blank student lines and page numbers on every page, and no a
   assert.ok(!all.includes(concept(BANK)) && !all.includes(concept(LAYOUT)));
 });
 
+test('a paper built for a child prints their name, class and section on every page; a blank paper stays blank', async () => {
+  const items = Array.from({ length: 6 }, (_, i) => bankItem(i, { question: `Write number ${i}.`, answer: 'X' }));
+  const child = { name: 'Asha Verma', classGroup: 'Balvatika', section: 'B' };
+  const pages = await readPdf(await renderDiagnosticPaper({ name: 'Diagnostic: Asha Verma (Balvatika)', items, child }));
+  assert.ok(pages.length >= 2, 'a paper long enough to need two pages');
+  for (const p of pages) {
+    const texts = p.texts.map(t => t.text);
+    for (const expected of ['Asha Verma', 'Balvatika', 'B']) assert.ok(texts.includes(expected), `${expected} printed on every page`);
+  }
+
+  const blank = textOf(await readPdf(await renderDiagnosticPaper({ name: 'Baseline paper', items })));
+  assert.doesNotMatch(blank, /Asha|Verma/);
+});
+
+test('a paper with no name is called "Diagnostic paper", not "Untitled paper"', async () => {
+  const items = [bankItem(0, { question: 'Write number 0.', answer: 'X' })];
+  assert.match(textOf(await readPdf(await renderDiagnosticPaper({ name: '', items }))), /Diagnostic paper/);
+  assert.doesNotMatch(textOf(await readPdf(await renderDiagnosticPaper({ name: '', items }))), /Untitled/);
+});
+
 test('a layout is enlarged so that its smallest text prints at 18 pt', async () => {
   const [page] = await readPdf(await renderDiagnosticPaper({ name: 'P', items: [layoutItem(1, [{ type: 'text', span: 12, text: 'Tiny', size: 'sm', bold: false, align: 'left' }], [])] }));
   assert.match(page.ops, /\n2 0 0 2 50 [\d.]+ cm/);
