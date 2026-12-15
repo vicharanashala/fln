@@ -12,6 +12,7 @@ import {
 import { levelTakesLayouts } from '../services/layoutTemplateGeneration';
 import { questionsPerLevel } from '../levelGenerator';
 import { LEVEL_LAYOUTS, ORAL_LEVELS } from '../data/levelLayouts';
+import { FIGURE_HELP, FIGURE_KINDS } from '../services/layoutFigures';
 import { ExpressionError, countDistinctQuestions, resolveLayout, validateLayoutTemplate } from '../services/layoutTemplateEngine';
 
 const SUBJECT = 'question layout templates';
@@ -40,7 +41,7 @@ function tooLarge(body: unknown): boolean {
 function levelProblem(conceptId: string | undefined): string | null {
   const level = getLevelForConcept(conceptId ?? '');
   if (!level) return 'Choose a level that exists in the curriculum.';
-  if (!levelTakesLayouts(level.levelNumber)) return `Level ${level.levelNumber} is not printed from layouts yet.`;
+  if (!levelTakesLayouts(level.levelNumber)) return `Level ${level.levelNumber} does not take templates.`;
   return null;
 }
 
@@ -67,6 +68,7 @@ export function registerLayoutTemplateRoutes(app: express.Express) {
       // Ready-made layouts to start from. Not used by any paper until saved and approved.
       examples: LEVEL_LAYOUTS,
       oralLevels: ORAL_LEVELS,
+      figures: FIGURE_KINDS.map(id => ({ id, needs: FIGURE_HELP[id] })),
       // The builder shows every drawing of a chosen category as a thumbnail (GET /api/svg-library/<id>.svg).
       pictureCatalog: {
         categories: listPictureCategories().map(c => ({

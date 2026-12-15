@@ -119,6 +119,13 @@ export const TemplateBuilderPanel: React.FC = () => {
     setDirty(true);
   };
 
+  /** Puts the new version of a ready-made template into the saved one. Nothing changes until it is saved. */
+  const openUpdate = (saved: LayoutTemplate, example: Omit<LayoutTemplate, 'status'>) => {
+    open({ ...saved, ...JSON.parse(JSON.stringify(example)) });
+    setDirty(true);
+    setNotice('This is the new version. Save & approve to replace the old one.');
+  };
+
   const save = async (status?: 'draft' | 'approved') => {
     if (!draft) return;
     setSaving(true);
@@ -176,7 +183,11 @@ export const TemplateBuilderPanel: React.FC = () => {
     const examples = (catalog?.examples ?? []).flatMap(example => {
       const level = catalog!.levels.find(l => l.conceptId === example.conceptId);
       if (!level || (levelFilter && example.conceptId !== levelFilter)) return [];
-      return [{ example, level, added: list.some(t => t.conceptId === example.conceptId && t.name === example.name) }];
+      const saved = list.find(t => t.conceptId === example.conceptId && t.name === example.name);
+      // The content, not the wording of the JSON: a saved copy may list the same fields in another order.
+      const content = (t: Omit<LayoutTemplate, 'status'>) => JSON.stringify([t.questionFamily, t.answerFormat, t.variables, t.constraints ?? [], t.rows.map(r => r.blocks.map(b => [b.type, b.span, Object.entries(b.props).sort()]))]);
+      const changed = !!saved && content(saved) !== content(example);
+      return [{ example, level, saved, changed, added: !!saved && !changed }];
     });
     const shown = list
       .filter(t => !levelFilter || t.conceptId === levelFilter)
@@ -246,17 +257,17 @@ export const TemplateBuilderPanel: React.FC = () => {
             {examples.length > 0 && (
               <section className="space-y-2">
                 <h3 className="text-sm font-bold">Ready-made templates {levelFilter ? 'for this level' : 'for every level'}</h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">Open one to check it, then choose Save &amp; approve. Only approved templates are printed. “Oral” levels are normally checked by talking to the child, so these are written stand-ins.</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Open one to check it, then choose Save &amp; approve. Only approved templates are printed. “Teacher task” means the teacher does it with the child and ticks what they saw.</p>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-                  {examples.map(({ example, level, added }) => (
+                  {examples.map(({ example, level, saved, changed, added }) => (
                     <button
                       key={`${example.conceptId} ${example.name}`} type="button" disabled={added}
-                      onClick={() => startNew({ ...example, status: 'draft' })}
+                      onClick={() => (changed && saved ? openUpdate(saved, example) : startNew({ ...example, status: 'draft' }))}
                       className="rounded-lg border border-slate-200 dark:border-slate-700 p-3 text-left enabled:hover:border-indigo-500 disabled:opacity-60"
                     >
                       <div className="text-xs font-bold">{example.name}</div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                        L{level.levelNumber} · {level.levelName}{catalog?.oralLevels.includes(level.levelNumber) ? ' · Oral' : ''}{added ? ' · Already added' : ''}
+                        L{level.levelNumber} · {level.levelName}{example.answerFormat === 'observed' ? ' · Teacher task' : ''}{added ? ' · Already added' : changed ? ' · New version' : ''}
                       </div>
                     </button>
                   ))}
@@ -296,7 +307,7 @@ export const TemplateBuilderPanel: React.FC = () => {
             <option value="">Choose a level…</option>
             {catalog?.levels.map(l => <option key={l.conceptId} value={l.conceptId}>L{l.levelNumber} · {l.levelName} ({l.conceptId})</option>)}
           </select>
-          <span className="w-64 text-[10px] font-normal text-slate-500 dark:text-slate-400">Levels 19–60 can be printed on diagnostic papers. Worksheets use templates for Balvatika levels (19–46) only.</span>
+          <span className="w-64 text-[10px] font-normal text-slate-500 dark:text-slate-400">Every level can be printed on diagnostic papers. Worksheets use templates for Balvatika levels (19–46) only.</span>
         </label>
         <label className="flex flex-col gap-0.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">Question family
           <select className={input} value={draft.questionFamily} onChange={e => edit({ questionFamily: e.target.value })}>
@@ -371,7 +382,7 @@ export const TemplateBuilderPanel: React.FC = () => {
         </div>
 
         <div className={`${card} space-y-4`}>
-          <BlockInspector block={selectedBlock} variables={draft.variables} onChange={updateBlock} />
+          <BlockInspector block={selectedBlock} variables={draft.variables} figures={catalog?.figures ?? []} onChange={updateBlock} />
           {draft.id && (
             <div className="border-t border-slate-200 dark:border-slate-700 pt-3">
               {confirmDelete ? (

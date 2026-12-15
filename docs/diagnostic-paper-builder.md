@@ -1,6 +1,6 @@
 # Diagnostic paper builder
 
-A superadmin can put questions from several Balvatika (19-46) and Class 1 (47-60) levels into one printable diagnostic paper, with a separate answer key. Find it under **Template Builder > Diagnostic papers**.
+A superadmin can put questions from any of the 109 levels into one printable diagnostic paper, with a separate answer key. Find it under **Template Builder > Diagnostic papers**.
 
 These are common papers: the Name, Class, Section and Date lines are blank, so one paper serves a whole class. They do not place students. To check how well the scanner reads a filled-in paper, see [scan testing](scan-testing.md). Papers for a named student still come from the [teacher diagnostic workflow](teacher-diagnostic-workflow.md).
 
@@ -14,7 +14,7 @@ These are common papers: the Name, Class, Section and Date lines are blank, so o
 
 ## Ready-made templates
 
-**Question templates** offers at least one ready-made template for every level from 19 to 60. Filter by level, open one, check the preview, then choose **Save & approve**. Nothing is printed from a template until it is approved. They are defined in `backend/src/data/levelLayouts.ts`.
+**Question templates** offers at least one ready-made template for every level from 1 to 109. Filter by level, open one, check the preview, then choose **Save & approve**. Nothing is printed from a template until it is approved. They are defined in `backend/src/data/levelLayouts.ts`.
 
 Levels marked **Oral** (28, 29, 33, 36, 37, 38, 40, 41, 42) are normally checked by talking to the child. Their templates are written stand-ins and do not replace the teacher's observation.
 

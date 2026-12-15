@@ -24,6 +24,8 @@ function summary(b: LayoutBlock): string {
     case 'arrange': return `${(p.items ?? []).join(', ')} (${p.order === 'desc' ? 'big → small' : 'small → big'})`;
     case 'spacer': return `${p.height} mm`;
     case 'divider': return '────────';
+    case 'pictureChoice': return (p.options ?? []).map((o: any, i: number) => `${i === 0 ? '✓ ' : ''}${o.count} × ${o.svgVar || '…'}`).join('   ');
+    case 'figure': return `${p.figure}: ${p.values}`;
   }
 }
 

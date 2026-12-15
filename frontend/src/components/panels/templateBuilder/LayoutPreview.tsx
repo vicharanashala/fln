@@ -36,7 +36,7 @@ function Block({ b }: { b: ResolvedBlock }) {
       return (
         <div className="flex items-center gap-1 text-sm">
           {b.label && <span className="mr-1">{b.label}</span>}
-          {Array.from({ length: b.boxes }, (_, i) => <span key={i} className={box} />)}
+          {Array.from({ length: b.boxes }, (_, i) => <span key={i} className={b.drawing ? 'inline-block h-24 w-32 border border-slate-500' : b.wide ? 'inline-block h-8 w-16 border border-slate-500 align-middle' : box} />)}
         </div>
       );
     case 'mcq':
@@ -47,6 +47,36 @@ function Block({ b }: { b: ResolvedBlock }) {
           ))}
         </div>
       );
+    case 'pictureChoice':
+      return (
+        <div className="flex flex-wrap items-end gap-8">
+          {b.options.map((o: any, i: number) => {
+            const s = PIC[o.size as keyof typeof PIC] ?? 32;
+            return (
+              <div key={i} className="space-y-1">
+                <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${Math.min(5, o.count)}, ${s}px)` }}>
+                  {Array.from({ length: o.count }, (_, k) => (o.svg ? <img key={k} src={svgSrc(o.svg)} width={s} height={s} alt={o.name} /> : <span key={k} className="rounded-full border border-slate-500" style={{ width: s, height: s }} />))}
+                </div>
+                <div className="flex items-center gap-1.5 text-sm"><span className="inline-block h-4 w-4 rounded-full border border-slate-500" />{String.fromCharCode(65 + i)})</div>
+              </div>
+            );
+          })}
+        </div>
+      );
+    case 'figure':
+      return (
+        <svg width={b.width} height={b.height} viewBox={`0 0 ${b.width} ${b.height}`} className="max-w-full overflow-visible text-slate-900" role="img" aria-label={b.figure}>
+          {b.marks.map((m: any, i: number) => {
+            switch (m.k) {
+              case 'line': return <line key={i} x1={m.x1} y1={m.y1} x2={m.x2} y2={m.y2} stroke="currentColor" strokeWidth={m.w} />;
+              case 'rect': return <rect key={i} x={m.x} y={m.y} width={m.width} height={m.height} fill={m.fill ? '#b8b8b8' : 'none'} stroke="currentColor" strokeWidth={1.2} />;
+              case 'circle': return <circle key={i} cx={m.x} cy={m.y} r={m.r} fill={m.fill === 'ink' ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth={1.4} />;
+              case 'area': return <path key={i} d={m.d} fill="#b8b8b8" stroke="currentColor" strokeWidth={0.6} />;
+              default: return <text key={i} x={m.x} y={m.y} textAnchor="middle" fontSize={m.size} fontWeight={m.bold ? 700 : 400} fill="currentColor">{m.text}</text>;
+            }
+          })}
+        </svg>
+      );
     case 'trueFalse':
       return (
         <div className="text-sm space-y-1">
@@ -56,10 +86,10 @@ function Block({ b }: { b: ResolvedBlock }) {
       );
     case 'match':
       return (
-        <div className="grid grid-cols-2 gap-x-10 gap-y-1 text-sm">
+        <div className="grid grid-cols-2 gap-x-32 gap-y-3 text-sm">
           {Array.from({ length: Math.max(b.left.length, b.right.length) }, (_, i) => (
             <React.Fragment key={i}>
-              <span>{b.left[i] != null ? `${i + 1}. ${b.left[i]}  •` : ''}</span>
+              <span className="flex justify-between">{b.left[i] != null && <><span>{i + 1}. {b.left[i]}</span><span>•</span></>}</span>
               <span>{b.right[i] != null ? `•  ${String.fromCharCode(65 + i)}. ${b.right[i]}` : ''}</span>
             </React.Fragment>
           ))}
@@ -84,7 +114,12 @@ function Block({ b }: { b: ResolvedBlock }) {
     case 'spacer':
       return <div style={{ height: `${b.height}mm` }} />;
     case 'divider':
-      return <hr className="border-slate-400" />;
+      if (!b.marks?.length) return <hr className="border-slate-600" />;
+      return (
+        <div className="flex border-t-2 border-slate-600 text-sm">
+          {b.marks.map((n: number) => <span key={n} className="flex-1 text-center"><span className="mx-auto block h-2 w-px bg-slate-600" />{n}</span>)}
+        </div>
+      );
   }
 }
 

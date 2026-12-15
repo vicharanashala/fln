@@ -17,6 +17,7 @@
 // question families and answer types rather than copied.
 
 import type { QuestionFamily } from './questionTemplateParams';
+import type { FigureKind, FigureMark } from '../services/layoutFigures';
 
 /** Answer shapes a layout can produce. Mirrors ANSWER_TYPES in questionTemplateParams.ts. */
 export const LAYOUT_ANSWER_FORMATS = [
@@ -57,9 +58,23 @@ export interface NumberBlockProps { value: string; boxed: boolean; size: 'md' | 
 /** Draws the picture held by an svg variable `count` times (count may be a placeholder). */
 export interface PictureBlockProps { svgVar: string; count: string; size: 'sm' | 'md' | 'lg'; perRow: number }
 /** Empty boxes the child writes into. `answer` goes into the answer key, never onto the sheet. */
-export interface AnswerBoxBlockProps { label: string; answer: string; boxes: number }
+export interface AnswerBoxBlockProps {
+  label: string; answer: string; boxes: number;
+  /** A large box for a drawing. The answer is the name of what is drawn. */
+  drawing?: boolean;
+  /** A wider box, for numbers of three digits or more. */
+  wide?: boolean;
+}
 /** Options lettered A-D. `distractors` empty = generated near the answer. */
-export interface McqBlockProps { answer: string; distractors: string[]; optionCount: 3 | 4; layout: 'inline' | 'stacked' }
+export interface McqBlockProps {
+  answer: string; distractors: string[]; optionCount: 3 | 4; layout: 'inline' | 'stacked';
+  /** Print the options in the order written, the right one first. For the teacher's ticks, where the order is a scale. */
+  fixedOrder?: boolean;
+}
+/** Pictures to tick, for children who cannot read yet. The first option is the right one; they are shuffled. */
+export interface PictureChoiceBlockProps { options: { svgVar: string; count: string; size: 'sm' | 'md' | 'lg' }[] }
+/** A drawing made from numbers, e.g. a clock. `values` is a comma-separated list; see FIGURE_HELP. */
+export interface FigureBlockProps { figure: FigureKind; values: string }
 /** `truth` is an expression; when it is non-zero the statement is true. */
 export interface TrueFalseBlockProps { statement: string; truth: string }
 export interface MatchBlockProps { pairs: { left: string; right: string }[] }
@@ -67,7 +82,8 @@ export interface MatchBlockProps { pairs: { left: string; right: string }[] }
 export interface FillBlankBlockProps { text: string; answers: string[] }
 export interface ArrangeBlockProps { items: string[]; order: 'asc' | 'desc' }
 export interface SpacerBlockProps { height: number }
-export type DividerBlockProps = Record<string, never>;
+/** A line. With `from` and `to` it is a number line, with a mark at every `step` (1 when left out). */
+export interface DividerBlockProps { from?: string; to?: string; step?: string }
 
 export interface BlockPropsByType {
   text: TextBlockProps;
@@ -81,14 +97,16 @@ export interface BlockPropsByType {
   arrange: ArrangeBlockProps;
   spacer: SpacerBlockProps;
   divider: DividerBlockProps;
+  pictureChoice: PictureChoiceBlockProps;
+  figure: FigureBlockProps;
 }
 export type LayoutBlockType = keyof BlockPropsByType;
 export const LAYOUT_BLOCK_TYPES = [
-  'text', 'number', 'picture', 'answerBox', 'mcq', 'trueFalse', 'match', 'fillBlank', 'arrange', 'spacer', 'divider',
+  'text', 'number', 'picture', 'answerBox', 'mcq', 'trueFalse', 'match', 'fillBlank', 'arrange', 'spacer', 'divider', 'pictureChoice', 'figure',
 ] as const satisfies readonly LayoutBlockType[];
 
 /** Blocks that put something into the answer key. */
-export const ANSWER_BLOCK_TYPES: readonly LayoutBlockType[] = ['answerBox', 'mcq', 'trueFalse', 'match', 'fillBlank', 'arrange'];
+export const ANSWER_BLOCK_TYPES: readonly LayoutBlockType[] = ['answerBox', 'mcq', 'pictureChoice', 'trueFalse', 'match', 'fillBlank', 'arrange'];
 
 export interface LayoutBlock<T extends LayoutBlockType = LayoutBlockType> {
   id: string;
@@ -138,18 +156,22 @@ export type ResolvedBlock =
       /** SVG markup, filled for the builder preview only and stripped before a question is stored. */
       svg: string | null;
     }
-  | { type: 'answerBox'; span: number; label: string; boxes: number }
+  | { type: 'answerBox'; span: number; label: string; boxes: number; drawing?: boolean; wide?: boolean }
   | { type: 'mcq'; span: number; options: string[]; layout: McqBlockProps['layout'] }
   | { type: 'trueFalse'; span: number; statement: string }
   | { type: 'match'; span: number; left: string[]; right: string[] }
   | { type: 'fillBlank'; span: number; parts: string[] }
   | { type: 'arrange'; span: number; items: string[]; order: ArrangeBlockProps['order'] }
   | { type: 'spacer'; span: number; height: number }
-  | { type: 'divider'; span: number };
+  | { type: 'divider'; span: number; marks?: number[] }
+  | { type: 'pictureChoice'; span: number; options: { name: string; count: number; size: PictureBlockProps['size']; variant: { variantId: string; file: string } | null; svg: string | null }[] }
+  | { type: 'figure'; span: number; figure: FigureKind; width: number; height: number; marks: FigureMark[] };
 
 export interface ResolvedRow { blocks: ResolvedBlock[] }
 
 export interface ResolvedLayout {
+  /** A task the teacher does with the child and ticks. Printed on the teacher's pages, not the child's. */
+  teacherTask?: true;
   templateId: string;
   seed: string;
   rows: ResolvedRow[];

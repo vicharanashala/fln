@@ -204,9 +204,9 @@ test('class diagnostic: a class with no approved questions, or not covered, gets
   assert.equal(noTemplates.status, 400);
   assert.match(noTemplates.json.error, /superadmin needs to approve templates/);
 
-  const notCovered = await api('POST', `/api/students/${await child({ level: null, classGroup: 'Class 3' })}/class-diagnostic`, TEACHER, {});
+  const notCovered = await api('POST', `/api/students/${await child({ level: null, classGroup: 'Class 9' })}/class-diagnostic`, TEACHER, {});
   assert.equal(notCovered.status, 400);
-  assert.match(notCovered.json.error, /cover Balvatika and Class 1/);
+  assert.match(notCovered.json.error, /no levels for Class 9/);
 });
 
 test('the whole loop: 5-question diagnostic, the wrong answers name the missed levels, the next paper is built from those levels', async () => {
@@ -369,21 +369,21 @@ test('next paper: bad options are refused with a clear message', async () => {
     assert.equal(res.status, 400, JSON.stringify(body));
     assert.match(res.json.error, /whole number/);
   }
-  for (const extraLevels of ['22', [10], [61], [22.5], ['22'], [null]]) {
+  for (const extraLevels of ['22', [0], [110], [22.5], ['22'], [null]]) {
     const res = await api('POST', `/api/students/${id}/next-paper`, TEACHER, { extraLevels });
     assert.equal(res.status, 400, JSON.stringify(extraLevels));
-    assert.match(res.json.error, /^Extra levels must be level numbers from 19 to 60/);
+    assert.match(res.json.error, /^Extra levels must be level numbers from 1 to 109/);
   }
 });
 
-test('next paper: a child with no level, or a level the Template Builder does not cover, gets a clear message', async () => {
+test('next paper: a child with no level, or a level with no approved template, gets a clear message', async () => {
   const none = await api('POST', `/api/students/${await child({ level: null })}/next-paper`, TEACHER, {});
   assert.equal(none.status, 400);
   assert.match(none.json.error, /no level yet/);
 
   const low = await api('POST', `/api/students/${await child({ level: 10 })}/next-paper`, TEACHER, {});
   assert.equal(low.status, 400);
-  assert.match(low.json.error, /levels 19 to 60/);
+  assert.match(low.json.error, /superadmin needs to approve templates/);
 });
 
 test('next paper: when no pending level has an approved template the teacher is told what to do', async () => {

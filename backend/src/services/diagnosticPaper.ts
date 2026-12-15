@@ -12,7 +12,8 @@ import {
   MAX_PAPER_NAME, MAX_PAPER_QUESTIONS,
   type DiagnosticPaper, type DiagnosticPaperItem, type DiagnosticPaperSummary, type PaperShortfall, type SignedPaperItem,
 } from '../types/diagnosticPaper';
-import { ANSWER_BLOCK_TYPES } from '../types/layoutTemplate';
+import { getAssessmentMode } from '../config/assessmentMode';
+import { ANSWER_BLOCK_TYPES, type LayoutTemplate } from '../types/layoutTemplate';
 import { resolveLayoutWithKey } from './layoutTemplateEngine';
 import { levelTakesLayouts, stripPreviewMarkup } from './layoutTemplateGeneration';
 import { MAX_QUESTIONS_PER_CONCEPT, resolveWorksheetContent, type ResolvedQuestion } from './worksheetContent';
@@ -72,12 +73,15 @@ function spreadOverTemplates(questions: ResolvedQuestion[]): ResolvedQuestion[] 
     .map(x => x.q);
 }
 
+/** `teacherTasks`: start each level that is checked by watching the child with a task for the teacher. */
+export interface DrawOptions { teacherTasks?: boolean }
+
 /**
  * Up to `count` different questions for a level: from its approved written
  * layouts first, then from its approved question-bank templates. `taken` holds
  * the keys of questions already in the paper, and is added to.
  */
-async function drawForLevel(levelNumber: number, count: number, taken: Set<string>): Promise<DiagnosticPaperItem[]> {
+async function drawForLevel(levelNumber: number, count: number, approved: LayoutTemplate[], taken: Set<string>, opts: DrawOptions): Promise<DiagnosticPaperItem[]> {
   const level = CURRICULUM_MAPPING[levelNumber];
   const base = { conceptId: level.conceptId, levelNumber, levelName: level.levelTitle };
   const items: DiagnosticPaperItem[] = [];
@@ -87,22 +91,25 @@ async function drawForLevel(levelNumber: number, count: number, taken: Set<strin
     return true;
   };
 
-  // Observation-only layouts belong on the teacher's sheet, never on a child's paper.
-  const approved = await dbStore.getApprovedLayoutTemplatesByConcept(level.conceptId);
-  const layouts = shuffled(approved.filter(l => l.answerFormat !== 'observed'));
-  for (let i = 0; items.length < count && i < count * 40 * layouts.length; i++) {
-    const template = layouts[i % layouts.length];
-    let drawn: ReturnType<typeof resolveLayoutWithKey>;
-    try {
-      drawn = resolveLayoutWithKey(template, randomUUID(), { loadSvg: false });
-    } catch {
-      continue; // A layout that validated on save can still fail on a rare draw.
+  const drawFrom = (layouts: LayoutTemplate[], wanted: number) => {
+    for (let i = 0; items.length < wanted && i < wanted * 40 * layouts.length; i++) {
+      const template = layouts[i % layouts.length];
+      let drawn: ReturnType<typeof resolveLayoutWithKey>;
+      try {
+        drawn = resolveLayoutWithKey(template, randomUUID(), { loadSvg: false });
+      } catch {
+        continue; // A layout that validated on save can still fail on a rare draw.
+      }
+      const questionKey = hash(['layout', drawn.questionKey]);
+      if (take(questionKey)) {
+        items.push({ ...base, id: randomUUID(), source: 'layout', templateId: template.id, questionKey, content: stripPreviewMarkup(drawn.layout) });
+      }
     }
-    const questionKey = hash(['layout', drawn.questionKey]);
-    if (take(questionKey)) {
-      items.push({ ...base, id: randomUUID(), source: 'layout', templateId: template.id, questionKey, content: stripPreviewMarkup(drawn.layout) });
-    }
-  }
+  };
+  const teacherTasks = shuffled(approved.filter(l => l.answerFormat === 'observed'));
+  // A level the curriculum checks by watching the child starts with a teacher task.
+  if (opts.teacherTasks && getAssessmentMode(level.conceptId) === 'observed') drawFrom(teacherTasks, 1);
+  drawFrom(shuffled(approved.filter(l => l.answerFormat !== 'observed')), count);
 
   if (items.length < count) {
     // Ask for as many as allowed: some may be in the paper already, and the resolver always starts at the same template.
@@ -113,6 +120,8 @@ async function drawForLevel(levelNumber: number, count: number, taken: Set<strin
       if (take(questionKey)) items.push({ ...base, id: randomUUID(), source: 'bank', templateId: content.templateId, questionKey, content });
     }
   }
+  // Some levels, such as counting aloud, can only be checked by the teacher.
+  if (items.length < count) drawFrom(teacherTasks, count);
   return items;
 }
 
@@ -120,13 +129,14 @@ async function drawForLevel(levelNumber: number, count: number, taken: Set<strin
 export async function drawItems(
   requests: { levelNumber: number; count: number }[],
   excludeKeys: string[] = [],
+  opts: DrawOptions = {},
 ): Promise<{ items: SignedPaperItem[]; shortfalls: PaperShortfall[] }> {
   const errors: string[] = [];
   if (requests.length === 0) errors.push('Choose at least one level.');
   const seen = new Set<number>();
   for (const { levelNumber, count } of requests) {
     if (!Number.isInteger(levelNumber) || !CURRICULUM_MAPPING[levelNumber] || !levelTakesLayouts(levelNumber)) {
-      errors.push(`Level ${levelNumber} cannot be used: diagnostic papers cover levels 19 to 60.`);
+      errors.push(`Level ${levelNumber} does not exist in the curriculum.`);
     }
     if (seen.has(levelNumber)) errors.push(`Level ${levelNumber} is listed twice.`);
     seen.add(levelNumber);
@@ -137,17 +147,23 @@ export async function drawItems(
   if (errors.length === 0 && total > MAX_PAPER_QUESTIONS + 1) errors.push(`A paper holds at most ${MAX_PAPER_QUESTIONS} questions.`);
   if (errors.length) throw new PaperError(errors);
 
+  // All levels at once: the database is far away, so one request after another takes a second per level.
+  const approved = new Map(await Promise.all(requests.map(async ({ levelNumber }) =>
+    [levelNumber, await dbStore.getApprovedLayoutTemplatesByConcept(CURRICULUM_MAPPING[levelNumber].conceptId)] as const)));
+
   const taken = new Set(excludeKeys);
   const items: SignedPaperItem[] = [];
   const shortfalls: PaperShortfall[] = [];
   for (const { levelNumber, count } of [...requests].sort((a, b) => a.levelNumber - b.levelNumber)) {
-    const drawn = await drawForLevel(levelNumber, count, taken);
+    const drawn = await drawForLevel(levelNumber, count, approved.get(levelNumber) ?? [], taken, opts);
     items.push(...drawn.map(signItem));
     if (drawn.length < count) {
       shortfalls.push({ levelNumber, levelName: CURRICULUM_MAPPING[levelNumber].levelTitle, requested: count, added: drawn.length });
     }
   }
-  return { items, shortfalls };
+  // The teacher's tasks go last, so the child's questions are numbered without gaps.
+  const isTask = (i: SignedPaperItem) => i.source === 'layout' && !!i.content.teacherTask;
+  return { items: [...items.filter(i => !isTask(i)), ...items.filter(isTask)], shortfalls };
 }
 
 // ---------------------------------------------------------------- checking a paper
@@ -206,7 +222,8 @@ export function answerForKey(item: DiagnosticPaperItem): string {
   const answering = item.content.rows.flatMap(r => r.blocks).filter(b => ANSWER_BLOCK_TYPES.includes(b.type));
   return item.content.answers.map((answer, i) => {
     const block = answering[i];
-    const option = block?.type === 'mcq' ? block.options[answer.charCodeAt(0) - 65] : undefined;
+    const at = answer.charCodeAt(0) - 65;
+    const option = block?.type === 'mcq' ? block.options[at] : block?.type === 'pictureChoice' ? block.options[at]?.name : undefined;
     return option === undefined ? answer : `${answer} (${option})`;
   }).join(' | ');
 }

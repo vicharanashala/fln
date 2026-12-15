@@ -14,7 +14,8 @@ export type LayoutVariable =
   | { name: string; kind: 'svg'; themeIds: string[]; excludedDrawingIds?: string[] };
 
 export type BlockType =
-  | 'text' | 'number' | 'picture' | 'answerBox' | 'mcq' | 'trueFalse' | 'match' | 'fillBlank' | 'arrange' | 'spacer' | 'divider';
+  | 'text' | 'number' | 'picture' | 'answerBox' | 'mcq' | 'trueFalse' | 'match' | 'fillBlank' | 'arrange' | 'spacer' | 'divider'
+  | 'pictureChoice' | 'figure';
 
 export interface LayoutBlock { id: string; type: BlockType; span: number; props: Record<string, any> }
 export interface LayoutRow { id: string; blocks: LayoutBlock[] }
@@ -54,7 +55,9 @@ export interface Catalog {
   pictureCatalog: PictureCatalog;
   /** Ready-made layouts for each level. */
   examples: Omit<LayoutTemplate, 'status'>[];
-  /** Levels normally checked by talking to the child; their examples are written stand-ins. */
+  /** What each figure is drawn from, e.g. clock: "hour, minute: 3, 30". */
+  figures: { id: string; needs: string }[];
+  /** Levels that have a task for the teacher. */
   oralLevels: number[];
 }
 
@@ -77,6 +80,7 @@ export const PALETTE: { group: string; items: { type: BlockType; label: string; 
       { type: 'text', label: 'Text', hint: 'Instruction or question, with {{placeholders}}' },
       { type: 'number', label: 'Number', hint: 'A big number, boxed or plain' },
       { type: 'picture', label: 'Pictures', hint: 'A picture repeated N times' },
+      { type: 'figure', label: 'Figure', hint: 'A clock, graph, tally, fraction, sum or grid' },
     ],
   },
   {
@@ -84,6 +88,7 @@ export const PALETTE: { group: string; items: { type: BlockType; label: string; 
     items: [
       { type: 'answerBox', label: 'Answer box', hint: 'Empty boxes to write in' },
       { type: 'mcq', label: 'Multiple choice', hint: 'A–D options, wrong answers can be automatic' },
+      { type: 'pictureChoice', label: 'Tick a picture', hint: 'For children who cannot read yet' },
       { type: 'trueFalse', label: 'True / False', hint: 'A statement to mark' },
       { type: 'fillBlank', label: 'Fill in the blanks', hint: 'Use __ for each blank' },
       { type: 'match', label: 'Match the following', hint: 'Pairs, right side shuffled' },
@@ -103,7 +108,7 @@ export const BLOCK_LABEL: Record<BlockType, string> = Object.fromEntries(
   PALETTE.flatMap(g => g.items.map(i => [i.type, i.label])),
 ) as Record<BlockType, string>;
 
-export const ANSWER_BLOCKS: BlockType[] = ['answerBox', 'mcq', 'trueFalse', 'match', 'fillBlank', 'arrange'];
+export const ANSWER_BLOCKS: BlockType[] = ['answerBox', 'mcq', 'pictureChoice', 'trueFalse', 'match', 'fillBlank', 'arrange'];
 
 let counter = 0;
 export function newId(prefix: string): string {
@@ -129,8 +134,10 @@ export function defaultBlock(type: BlockType, variables: LayoutVariable[]): Layo
     arrange: { items: [`{{${first}}}`, `{{${last}}}`], order: 'asc' },
     spacer: { height: 8 },
     divider: {},
+    pictureChoice: { options: [{ svgVar: pic, count: '1', size: 'lg' }, { svgVar: pic, count: '2', size: 'lg' }] },
+    figure: { figure: 'clock', values: '3, 30' },
   };
-  const fullWidth: BlockType[] = ['text', 'mcq', 'match', 'fillBlank', 'arrange', 'divider', 'spacer', 'trueFalse'];
+  const fullWidth: BlockType[] = ['text', 'mcq', 'match', 'fillBlank', 'arrange', 'divider', 'spacer', 'trueFalse', 'pictureChoice', 'figure'];
   return { id: newId('b'), type, span: fullWidth.includes(type) ? 12 : 6, props: props[type] };
 }
 

@@ -9,11 +9,11 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import fontkit from '@pdf-lib/fontkit';
 import {
-  PDFDocument, StandardFonts, concatTransformationMatrix, popGraphicsState, pushGraphicsState, rgb,
+  PDFDocument, StandardFonts, rgb,
   type PDFFont, type PDFPage,
 } from 'pdf-lib';
-import { MIN_FONT_SIZE_PT, PAGE_BOTTOM_MARGIN_PT, QUESTIONS_PER_PAGE_MAX, QUESTION_GAP_PT, planQuestionPages } from './config/worksheetLayoutRules';
-import { drawLayout, fitLayout, measureLayout } from './layoutTemplatePdf';
+import { MIN_FONT_SIZE_PT, PAGE_BOTTOM_MARGIN_PT, planQuestionPages } from './config/worksheetLayoutRules';
+import { drawSeparator, fitLayout, layoutQuestion, layoutWidth } from './layoutTemplatePdf';
 import { splitScriptRuns } from './observationSheet';
 import { createArtworkLoader, printableText, questionBlock, wrapTextToWidth, type QuestionBlock } from './questionBlockPdf';
 import { PaperError, answerForKey, questionText } from './services/diagnosticPaper';
@@ -27,12 +27,13 @@ const MARGIN = 50;
 const CONTENT_WIDTH = PAGE_WIDTH - 2 * MARGIN;
 const INK = rgb(0.12, 0.12, 0.12);
 const GREY = rgb(0.45, 0.45, 0.45);
-/**
- * Layouts are drawn with text from 9 pt up. A young child's paper needs 18 pt,
- * so the whole layout (text, pictures and boxes) is enlarged.
- */
-const LAYOUT_SCALE = MIN_FONT_SIZE_PT / 9;
-const LABEL_HEIGHT = MIN_FONT_SIZE_PT * 1.3 + 4;
+/** Questions are packed by height; this only stops a page of very short ones from looking crowded. */
+const QUESTIONS_PER_PAPER_PAGE = 6;
+const QUESTION_GAP = 26;
+/** Space left over on a page is shared between its questions, up to this much each. */
+const EXTRA_GAP_MAX = 22;
+/** The heading above the teacher's tasks. */
+const TEACHER_HEADING = 56;
 
 const hasDevanagari = (text: string) => /[ऀ-ॿ]/.test(text);
 
@@ -113,18 +114,9 @@ function safeLayout(layout: ResolvedLayout, fonts: PaperFonts): ResolvedLayout {
 }
 
 function layoutBlock(item: Extract<DiagnosticPaperItem, { source: 'layout' }>, number: number, fonts: PaperFonts): QuestionBlock {
-  const width = CONTENT_WIDTH / LAYOUT_SCALE;
-  const layout = fitLayout(safeLayout(item.content, fonts), width, fonts);
+  const layout = fitLayout(safeLayout(item.content, fonts), layoutWidth(CONTENT_WIDTH), fonts);
   if (!layout) throw new PaperError([`Question ${number} is too wide to print. Swap it, or shorten its text in the template.`]);
-  return {
-    height: LABEL_HEIGHT + measureLayout(layout, width, fonts) * LAYOUT_SCALE,
-    draw: (page, x, yTop) => {
-      page.drawText(`Q${number}.`, { x, y: yTop - MIN_FONT_SIZE_PT, size: MIN_FONT_SIZE_PT, font: fonts.fontFor('', true), color: INK });
-      page.pushOperators(pushGraphicsState(), concatTransformationMatrix(LAYOUT_SCALE, 0, 0, LAYOUT_SCALE, x, yTop - LABEL_HEIGHT));
-      drawLayout(page, layout, 0, 0, width, fonts);
-      page.pushOperators(popGraphicsState());
-    },
-  };
+  return layoutQuestion(layout, number, CONTENT_WIDTH, fonts);
 }
 
 export async function renderDiagnosticPaper(paper: PaperContent): Promise<Uint8Array> {
@@ -139,17 +131,30 @@ export async function renderDiagnosticPaper(paper: PaperContent): Promise<Uint8A
   const titleFont = fonts.fontFor(title, true);
   const titleLines = wrapTextToWidth(title, titleFont, 16, CONTENT_WIDTH);
   const fieldsTop = PAGE_HEIGHT - 44 - titleLines.length * 20;
-  const questionsTop = fieldsTop - 68;
-  const availableHeight = questionsTop - PAGE_BOTTOM_MARGIN_PT;
+  const firstTop = fieldsTop - 64;
+  // The name, class and date are asked for once, on page 1. Later pages are all questions.
+  const laterTop = PAGE_HEIGHT - 50;
+  const availableHeight = laterTop - PAGE_BOTTOM_MARGIN_PT;
+  const firstPageHeight = firstTop - PAGE_BOTTOM_MARGIN_PT;
 
-  const tooTall = blocks.flatMap((b, i) => (b.height > availableHeight
+  const isTask = (i: number) => { const item = paper.items[i]; return item.source === 'layout' && !!item.content.teacherTask; };
+  const tooTall = blocks.flatMap((b, i) => (b.height > (i === 0 ? firstPageHeight : availableHeight) - TEACHER_HEADING * Number(isTask(i))
     ? [`Question ${i + 1} is too tall for one page. Swap it, or make it shorter in the template.`] : []));
   if (tooTall.length) throw new PaperError(tooTall);
 
-  const plan = planQuestionPages(blocks.map(b => b.height), { maxPerPage: QUESTIONS_PER_PAGE_MAX, availableHeight, gap: QUESTION_GAP_PT });
+  // Teacher tasks start on a page of their own, so the child's pages can be handed out without them.
+  const all = blocks.map((_, i) => i);
+  const childs = all.filter(i => !isTask(i));
+  const tasks = all.filter(isTask);
+  const planFor = (indexes: number[], first: number) => (indexes.length === 0 ? [] : planQuestionPages(
+    indexes.map(i => blocks[i].height), { maxPerPage: QUESTIONS_PER_PAPER_PAGE, availableHeight, firstPageHeight: first, gap: QUESTION_GAP },
+  ).map(page => page.map(k => indexes[k])));
+  const childPages = planFor(childs, firstPageHeight);
+  const plan = [...childPages, ...planFor(tasks, (childPages.length === 0 ? firstPageHeight : availableHeight) - TEACHER_HEADING)];
   plan.forEach((indexes, pageIndex) => {
     const page = mixedPage(doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]));
-    titleLines.forEach((line, i) => page.drawText(line, { x: MARGIN, y: PAGE_HEIGHT - 50 - i * 20, size: 16, font: titleFont, color: INK }));
+    const first = pageIndex === 0;
+    if (first) titleLines.forEach((line, i) => page.drawText(line, { x: MARGIN, y: PAGE_HEIGHT - 50 - i * 20, size: 16, font: titleFont, color: INK }));
     const field = (label: string, x: number, y: number, lineEnd: number, value?: string) => {
       const font = fonts.fontFor(label);
       page.drawText(label, { x, y, size: 12, font, color: INK });
@@ -164,17 +169,34 @@ export async function renderDiagnosticPaper(paper: PaperContent): Promise<Uint8A
         page.drawText(text, { x: start + 4, y: y + 1, size, font: valueFont, color: INK });
       }
     };
-    // On every page, so loose pages can be matched to a child.
-    field('Name:', MARGIN, fieldsTop - 16, PAGE_WIDTH - MARGIN, paper.child?.name);
-    field('Class:', MARGIN, fieldsTop - 42, 200, paper.child?.classGroup);
-    field('Section:', 215, fieldsTop - 42, 350, paper.child?.section);
-    field('Date:', 365, fieldsTop - 42, PAGE_WIDTH - MARGIN);
-
-    let y = questionsTop;
-    for (const i of indexes) {
-      blocks[i].draw(page, MARGIN, y);
-      y -= blocks[i].height + QUESTION_GAP_PT;
+    if (first) {
+      field('Name:', MARGIN, fieldsTop - 16, PAGE_WIDTH - MARGIN, paper.child?.name);
+      field('Class:', MARGIN, fieldsTop - 42, 200, paper.child?.classGroup);
+      field('Section:', 215, fieldsTop - 42, 350, paper.child?.section);
+      field('Date:', 365, fieldsTop - 42, PAGE_WIDTH - MARGIN);
     }
+
+    if (!first) {
+      // Small print, so a loose sheet can still be matched to its paper and, when known, its child.
+      const child = [paper.child?.name, paper.child?.classGroup, paper.child?.section].filter(Boolean).join(', ');
+      const label = fonts.safe(child || title).slice(0, 70);
+      page.drawText(label, { x: 150, y: 36, size: 9, font: fonts.fontFor(label), color: GREY });
+    }
+    const used = indexes.reduce((h, i) => h + blocks[i].height, 0) + QUESTION_GAP * (indexes.length - 1);
+    const heading = pageIndex === childPages.length ? TEACHER_HEADING : 0;
+    const spare = (first ? firstPageHeight : availableHeight) - heading - used;
+    const gap = QUESTION_GAP + Math.min(EXTRA_GAP_MAX, Math.max(0, spare / indexes.length));
+    let y = first ? firstTop : laterTop;
+    if (heading) {
+      page.drawText('For the teacher', { x: MARGIN, y: y - 16, size: MIN_FONT_SIZE_PT, font: fonts.fontFor('F', true), color: INK });
+      page.drawText('Do each task with the child, one child at a time. Then tick what you saw.', { x: MARGIN, y: y - 34, size: 12, font: fonts.fontFor(''), color: INK });
+      y -= heading;
+    }
+    indexes.forEach((i, n) => {
+      if (n > 0) drawSeparator(page, MARGIN, y + gap / 2, CONTENT_WIDTH);
+      blocks[i].draw(page, MARGIN, y);
+      y -= blocks[i].height + gap;
+    });
     page.drawText(`Page ${pageIndex + 1} of ${plan.length}`, { x: MARGIN, y: 36, size: 9, font: fonts.fontFor(''), color: GREY });
   });
   return doc.save();

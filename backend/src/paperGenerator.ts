@@ -19,10 +19,8 @@ import { keyRootOf, flatKeyQuestions } from './answerKeyCheck';
 import { mergeAndStamp } from './pdfMerge';
 import { drawQrCode } from './qrCode';
 import { createArtworkLoader, printableText, questionBlock, wrapTextToWidth } from './questionBlockPdf';
-import { drawLayout, measureLayout } from './layoutTemplatePdf';
+import { layoutQuestion } from './layoutTemplatePdf';
 
-/** Space between a layout question's "Q1." label and its first row. */
-const LAYOUT_TOP_GAP = 6;
 import type { ResolvedQuestion } from './services/worksheetContent';
 import JSZip from 'jszip';
 
@@ -697,13 +695,11 @@ export async function renderWorksheetPdf({
     // running past the footer.
     const layoutFonts = { fontFor };
     const blocks = swq.questions.map((q, index) => {
-      // A question built in the Template Builder draws its own layout under a
-      // short "Q1." label; its answer spaces are part of the layout, so no
-      // generic answer box is added.
+      // A question built in the Template Builder is drawn whole, with its own
+      // number and answer spaces, exactly as on a diagnostic paper.
       if (q.layout) {
-        const label = `Q${index + 1}.`;
-        const layoutHeight = measureLayout(q.layout, maxQuestionWidth, layoutFonts);
-        return { q, lines: [label], font: fontFor(label, true), layoutHeight, height: lineHeight + LAYOUT_TOP_GAP + layoutHeight };
+        const question = layoutQuestion(q.layout, index + 1, maxQuestionWidth, layoutFonts);
+        return { q, lines: [] as string[], font: fontFor('', true), question, height: question.height };
       }
       const qText = `Q${index + 1}. [${q.topic}] ${q.question}`;
       const qFont = fontFor(qText, true);
@@ -713,7 +709,7 @@ export async function renderWorksheetPdf({
         questionFontSize,
         maxQuestionWidth
       );
-      return { q, lines, font: qFont, layoutHeight: 0, height: lines.length * lineHeight + answerBoxHeight };
+      return { q, lines, font: qFont, question: null, height: lines.length * lineHeight + answerBoxHeight };
     });
     const pagePlan = planQuestionPages(blocks.map(b => b.height), {
       maxPerPage: questionsPerPage,
@@ -802,9 +798,8 @@ export async function renderWorksheetPdf({
       pageBlocks.forEach(block => {
         const questionLines = block.lines;
 
-        if (block.q.layout) {
-          page.drawText(questionLines[0], { x: 50, y: currentY, size: questionFontSize, font: block.font, color: rgb(0.15, 0.15, 0.15) });
-          drawLayout(page, block.q.layout, 50, currentY - LAYOUT_TOP_GAP, maxQuestionWidth, layoutFonts);
+        if (block.question) {
+          block.question.draw(page, 50, currentY);
           currentY -= block.height + QUESTION_GAP_PT;
           return;
         }
