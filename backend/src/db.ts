@@ -1242,12 +1242,18 @@ export class DBStore {
   async generateClass2PaperFromAtlas(studentId?: string): Promise<Question[]> {
     return await this.generateClassPaperFromAtlas(studentId, 2);
   }
-  async assignDiagnosticPaperToStudent(studentId: string, questions: Question[]) {
+  /**
+   * Make `questions` the paper printed for this child. `paperId` marks a "next paper"
+   * built from the child's weak levels; any other paper clears the marker.
+   */
+  async assignDiagnosticPaperToStudent(studentId: string, questions: Question[], paperId?: string) {
     if (this.mongoDb) {
       try {
         await this.mongoDb.collection('students').updateOne(
           { id: studentId },
-          { $set: { assignedDiagnosticQuestions: questions } }
+          paperId
+            ? { $set: { assignedDiagnosticQuestions: questions, assignedPaperId: paperId } }
+            : { $set: { assignedDiagnosticQuestions: questions }, $unset: { assignedPaperId: '' } }
         );
       } catch (e) {
         console.warn('Failed to persist assigned paper to MongoDB student:', e);
@@ -1255,7 +1261,10 @@ export class DBStore {
     }
     if (this.data && this.data.students) {
       const st = this.data.students.find(s => s.id === studentId);
-      if (st) st.assignedDiagnosticQuestions = questions;
+      if (st) {
+        st.assignedDiagnosticQuestions = questions;
+        if (paperId) st.assignedPaperId = paperId; else delete st.assignedPaperId;
+      }
     }
   }
 

@@ -21,6 +21,11 @@ export interface Student {
   displayId?: string;
   levelHistory: { level: number; subLevel?: number; date: string; reason: string }[];
   assignedDiagnosticQuestions?: Question[];
+  /**
+   * Set when the assigned paper is a "next paper" built from the child's weak levels.
+   * Lets the same-day duplicate check tell this paper's results apart from an earlier one.
+   */
+  assignedPaperId?: string;
   // Extended profile — optional, filled in by the student's own school/teacher.
   // guardianContact and address are PII and are redacted for roles beyond
   // superadmin/school/teacher (§13.2 R-6).
