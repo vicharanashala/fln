@@ -1,4 +1,4 @@
-import { dbStore } from '../db';
+import { dbStore, CycleName } from '../db';
 import { isBalvatikaStage } from '../config/curriculumMap';
 
 /**
@@ -21,8 +21,14 @@ export interface ConceptMasteryResult {
   evidenceCount: number;
 }
 
+/**
+ * `cycle` is optional. When given, only the evaluation reports of that cycle
+ * count; a report with no cycle (older and diagnostic reports) counts as the
+ * Baseline. When it is not given, every report counts, as before.
+ */
 export async function computeConceptMastery(
-  studentId: string
+  studentId: string,
+  cycle?: CycleName
 ): Promise<Record<string, ConceptMasteryResult> | null> {
   const student = await dbStore.getStudentById(studentId);
   if (!student) return null;
@@ -33,7 +39,9 @@ export async function computeConceptMastery(
   }
 
   const reports = await dbStore.getEvaluationReports();
-  const studentReports = reports.filter(r => r.studentId === studentId);
+  const studentReports = reports.filter(
+    r => r.studentId === studentId && (!cycle || (r.cycle ?? 'Baseline') === cycle)
+  );
 
   const attemptsByConcept = new Map<string, boolean[]>();
 

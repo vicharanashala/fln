@@ -1,5 +1,5 @@
 /**
- * Reads a filled-in sheet with Ollama's Gemma 4 vision model. Shared by teacher
+ * Reads a filled-in sheet with a Gemma 4 vision model (services/visionModel.ts). Shared by teacher
  * scanning (routes/evaluation.ts) and superadmin scan tests (routes/scanTests.ts),
  * so a scan test measures exactly what teachers get.
  */
@@ -8,72 +8,14 @@ import fs from 'fs';
 import path from 'path';
 import { AI_SERVICES_DIR, PYTHON_BIN } from '../config';
 import { dbStore } from '../db';
-
-/**
- * The same Gemma 4 model served by Google AI Studio. Used only by superadmin
- * scan tests: on Google's free tier, what is sent may be used to improve its
- * products, so children's papers must not go there.
- */
-export const GOOGLE = 'google-gemma4';
+import { callVisionModel, visionEnvKey, visionLabel, visionModelName, visionProvider, type VisionProvider } from './visionModel';
 
 let cloudKeyCache: Record<string, string> | null = null;
 
-type Reply = { rawText: string } | { error: string };
-
-async function askOllama(model: string, apiKey: string, prompt: string, images: string[], signal?: AbortSignal): Promise<Reply> {
-  const res = await fetch(process.env.OLLAMA_API_URL || 'https://ollama.com/api/chat', {
-    method: 'POST',
-    signal,
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
-    body: JSON.stringify({
-      model,
-      // Several images are the pages of one sheet; the prompt asks for one JSON object for all of them.
-      messages: [{ role: 'user', content: prompt, images }],
-      // Without this the model may wrap the JSON in fences or add prose.
-      format: 'json',
-      stream: false,
-    }),
-  });
-  const json: any = await res.json().catch(() => ({}));
-  if (!res.ok) return { error: 'Ollama Cloud: ' + (json?.error || `Ollama Cloud HTTP ${res.status}`) };
-  return { rawText: json?.message?.content ? String(json.message.content) : '' };
-}
-
-const imageType = (base64: string) => (base64.startsWith('iVBOR') ? 'image/png' : base64.startsWith('UklG') ? 'image/webp' : 'image/jpeg');
-
-/** The free service is often briefly too busy (503). Wait and ask again before giving up. */
-const BUSY_RETRIES = 4;
-const busyWaitMs = () => Number(process.env.GOOGLE_AI_RETRY_MS ?? 15_000);
-
-async function askGoogle(model: string, apiKey: string, prompt: string, images: string[], signal?: AbortSignal): Promise<Reply> {
-  const base = process.env.GOOGLE_AI_API_URL || 'https://generativelanguage.googleapis.com/v1beta';
-  const ask = () => fetch(`${base}/models/${encodeURIComponent(model)}:generateContent`, {
-    method: 'POST',
-    signal,
-    // In a header, not the address: addresses end up in logs.
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [...images.map(data => ({ inline_data: { mime_type: imageType(data), data } })), { text: prompt }] }],
-    }),
-  });
-  let res = await ask();
-  for (let i = 0; i < BUSY_RETRIES && res.status === 503; i++) {
-    await res.arrayBuffer().catch(() => undefined);
-    await new Promise(r => setTimeout(r, busyWaitMs()));
-    res = await ask();
-  }
-  const json: any = await res.json().catch(() => ({}));
-  if (!res.ok) return { error: 'Google AI: ' + (json?.error?.message || `HTTP ${res.status}`) };
-  const parts: any[] = json?.candidates?.[0]?.content?.parts ?? [];
-  const text = parts.filter(p => !p.thought).map(p => p.text ?? '').join('');
-  // There is no JSON-only mode here, so drop anything written around the object.
-  const from = text.indexOf('{');
-  const to = text.lastIndexOf('}');
-  return { rawText: from >= 0 && to > from ? text.slice(from, to + 1) : text };
-}
-
 /** The API key from the environment, or the one a superadmin stored. Never sent to the browser. */
-export const getCloudKey = async (provider: string): Promise<string | null> => {
+export const getCloudKey = async (provider: string, service: VisionProvider = visionProvider()): Promise<string | null> => {
+  // VISION_PROVIDER=google reads sheets with Gemma on the Google Gemini API.
+  if (provider === 'ollama-gemma4' && service === 'google') return visionEnvKey('google') || null;
   const envKey = process.env['ICR_CLOUD_API_KEY_' + provider.toUpperCase()];
   if (envKey) return envKey;
   // Ollama's convention is to call its key OLLAMA_API_KEY (not
@@ -82,7 +24,6 @@ export const getCloudKey = async (provider: string): Promise<string | null> => {
   if (provider === 'ollama-gemma4' && process.env.OLLAMA_API_KEY) {
     return process.env.OLLAMA_API_KEY;
   }
-  if (provider === GOOGLE) return process.env.GOOGLE_AI_API_KEY || null;
   if (!cloudKeyCache) {
     try {
       const stored = await dbStore.getConfig('icrCloudKeys');
@@ -113,7 +54,7 @@ export const runCloudOcrOnImage = async (
   provider: string,
   apiKey: string,
   expectedCount?: number,
-  signal?: AbortSignal,
+  opts: { signal?: AbortSignal; service?: VisionProvider } = {},
 ): Promise<{ status: number; body: any }> => {
   // Several data URLs are page photos of one sheet, already images; a single one may be a PDF.
   const photos = Array.isArray(source) ? source : null;
@@ -133,10 +74,9 @@ export const runCloudOcrOnImage = async (
     // Box-only OCR via Ollama Cloud chat completions, one call per page.
     // Prompt: read ONLY the handwritten value inside each digit-box; ignore
     // printed text. Output a flat { "answers": ["75, null, 89", ...] } array.
-    if (provider === 'ollama-gemma4' || provider === GOOGLE) {
-      const modelName = provider === GOOGLE
-        ? process.env.GOOGLE_GEMMA_MODEL || 'gemma-4-31b-it'
-        : process.env.OLLAMA_MODEL || 'gemma4:cloud';
+    if (provider === 'ollama-gemma4') {
+      const service = opts.service ?? visionProvider();
+      const modelName = visionModelName(service);
 
       // Ollama's vision API only accepts image MIME types. PDFs must be
       // rasterized to PNG first. Multi-page PDFs are rasterized to a
@@ -376,11 +316,10 @@ export const runCloudOcrOnImage = async (
         '- Process ALL pages before writing any output.',
               ].join('\n');
 
-      const asked = provider === GOOGLE
-        ? await askGoogle(modelName, apiKey, ocrPrompt, imageBase64s, signal)
-        : await askOllama(modelName, apiKey, ocrPrompt, imageBase64s, signal);
-      if ('error' in asked) return { status: 502, body: { error: asked.error } };
-      const { rawText } = asked;
+      // Several images are the pages of one sheet; the prompt asks for one JSON object for all of them.
+      const asked = await callVisionModel({ prompt: ocrPrompt, imagesBase64: imageBase64s, mimeType: mimeUsed, apiKey, provider: service, signal: opts.signal });
+      if (!asked.ok) return { status: 502, body: { error: visionLabel(service) + ': ' + asked.error } };
+      const rawText = asked.text;
       // Parse the model's row_N schema. Keep the existing flat `answers[]`
               // shape stable for downstream consumers (the IcrTwoStageScan ->
               // IcrScanner pipeline reads answers[] by index), and additionally
@@ -398,10 +337,12 @@ export const runCloudOcrOnImage = async (
               let meta: any = null;
               if (rawText) {
                 // Strip ```json / ``` fences if the model wrapped anyway.
-                const stripped = rawText
+                const unfenced = rawText
                   .replace(/^```(?:json)?\s*/i, '')
                   .replace(/\s*```\s*$/i, '')
                   .trim();
+                // Google has no JSON-only mode, so drop anything written around the object.
+                const stripped = unfenced.startsWith('{') || !unfenced.includes('{') ? unfenced : unfenced.slice(unfenced.indexOf('{'), unfenced.lastIndexOf('}') + 1);
                 try {
                   const parsed = JSON.parse(stripped);
                   if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {

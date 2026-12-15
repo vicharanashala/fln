@@ -5,7 +5,7 @@ Checks how well the scanner reads a filled-in diagnostic paper. Superadmin only,
 ## Setup
 
 - **Gemma key:** set `OLLAMA_API_KEY` in `backend/.env` and restart the backend. Without it, the key a superadmin stored through `POST /api/icr/cloud-config` is used.
-- **Google instead of Ollama:** set `GOOGLE_AI_API_KEY` to a Google AI Studio key. The same Gemma 4 model can then be chosen as the reader for scan tests, for free. Google may use free-tier content to improve its products, so never send a child's paper. Teacher scanning always uses Ollama. Remove the key to go back to Ollama only.
+- **Google instead of Ollama:** set `GEMINI_API_KEY` to a Google AI Studio key. The reader can then be chosen for each test. `VISION_PROVIDER=google` makes Google the reader for **teacher scanning too**. On the free tier Google may use what is sent to improve its products, so do not use it for real children's papers.
 - **Optional:** `OLLAMA_MODEL` (default `gemma4:cloud`) and `OLLAMA_API_URL`, for example to compare another model.
 - **PDF scans** need the packages in `ai-services/requirements.txt`. Photos do not.
 
@@ -32,6 +32,7 @@ Uploaded pages are not saved. Each test keeps its own copy of the questions and 
 
 ## How it works
 
+- `backend/src/services/visionModel.ts` sends the request to Ollama or Google.
 - `backend/src/services/sheetReader.ts` is the reader, shared with teacher scanning: same model, instructions and settings.
 - `backend/src/services/scanMarking.ts` matches readings to questions by printed number, then position, and marks them.
 - Tests: `npm run test:scan-tests --workspace @fln/backend`.

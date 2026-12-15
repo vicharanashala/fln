@@ -9,9 +9,10 @@ import React, { useState, useEffect } from 'react';
 import { Student, User } from '../../types';
 import { PageHeader } from './PanelShared';
 import { ShieldAlert, CheckCircle2, Upload, FileText } from 'lucide-react';
-import { apiFetch } from '../../services/apiClient';
+import { apiFetch, withBase } from '../../services/apiClient';
 import { parseCSVText, FLNLevelReferenceModal } from '../RoleDashboards';
 import { BulkDiagnosticWorkflow } from '../BulkDiagnosticWorkflow';
+import { ResultsEntryCard } from './ResultsEntryCard';
 
 interface DiagnosticTestPanelProps {
   students: Student[];
@@ -127,19 +128,26 @@ export const DiagnosticTestPanel: React.FC<DiagnosticTestPanelProps> = ({ studen
           // we do NOT keep the URL around for re-download.
           if (pdfUrl) {
             try {
-              const pdfRes = await fetch(pdfUrl, { headers: { Authorization: `Bearer ${token}` } });
-              if (pdfRes.ok) {
-                const blob = await pdfRes.blob();
-                const blobUrl = window.URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = blobUrl;
-                a.download = `${target.name.replace(/\s+/g, '_')}_diagnostic.pdf`;
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
-                // Defer revoke so the browser has time to start the download
-                setTimeout(() => window.URL.revokeObjectURL(blobUrl), 30000);
+              // withBase: the backend returns a root-relative path ("/output/..."),
+              // but the app can be served under a sub-path ("/fln/"). Without it the
+              // request goes to the main site and comes back as an HTML page.
+              const pdfRes = await fetch(withBase(pdfUrl), { headers: { Authorization: `Bearer ${token}` } });
+              // Only save it if it really is a PDF. A "200 OK" web page saved as .pdf
+              // is what produced "Failed to load PDF document".
+              if (!pdfRes.ok || !(pdfRes.headers.get('content-type') || '').toLowerCase().includes('pdf')) {
+                failed.push({ studentId: target.id, studentName: target.name, reason: 'The PDF could not be fetched from the server. Re-try.' });
+                continue;
               }
+              const blob = await pdfRes.blob();
+              const blobUrl = window.URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = blobUrl;
+              a.download = `${target.name.replace(/\s+/g, '_')}_diagnostic.pdf`;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              // Defer revoke so the browser has time to start the download
+              setTimeout(() => window.URL.revokeObjectURL(blobUrl), 30000);
             } catch {
               // Download trigger failed; the paper is still on the server.
               // Don't add to succeeded list because the teacher has no copy.
@@ -207,7 +215,7 @@ export const DiagnosticTestPanel: React.FC<DiagnosticTestPanelProps> = ({ studen
         {showCsvImport && (
           <div className="border-t border-slate-100 dark:border-slate-800 pt-4 space-y-3">
             <p className="text-[10px] text-slate-400 dark:text-slate-500">
-              Required columns: <code className="bg-slate-100 dark:bg-slate-800 px-1 rounded">name, section, age, classGroup, aadharNumber, address</code>
+              Required columns: <code className="bg-slate-100 dark:bg-slate-800 px-1 rounded">name, section, age, classGroup, address</code>
             </p>
             {csvError && (
               <div className="p-3 text-xs bg-red-50 dark:bg-red-950 text-red-700 dark:text-red-300 rounded-lg border border-red-100 dark:border-red-800 font-medium">⚠️ {csvError}</div>
@@ -240,6 +248,10 @@ export const DiagnosticTestPanel: React.FC<DiagnosticTestPanelProps> = ({ studen
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-6 shadow-sm">
         <BulkDiagnosticWorkflow user={currentUser} token={token} userRole={currentUser.role} />
       </div>
+
+      {/* Results without a scanner: mark the printed paper, get the level,
+          print the personalized worksheet. */}
+      <ResultsEntryCard students={students} token={token} refreshStudents={refreshStudents} />
 
       {/* One paper per selected student. Same generator as the bulk job, so the
           answer regions the scanner reads back are stored either way. Select

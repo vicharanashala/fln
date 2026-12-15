@@ -24,9 +24,9 @@ const ollama = http.createServer((req, res) => {
 });
 await new Promise<void>(r => ollama.listen(0, '127.0.0.1', () => r()));
 process.env.OLLAMA_API_URL = `http://127.0.0.1:${(ollama.address() as AddressInfo).port}`;
-process.env.GOOGLE_AI_API_URL = `${process.env.OLLAMA_API_URL}/google`;
-delete process.env.GOOGLE_AI_API_KEY;
-process.env.GOOGLE_AI_RETRY_MS = '5';
+process.env.GEMINI_API_URL = `${process.env.OLLAMA_API_URL}/google`;
+for (const k of ['GEMINI_API_KEY', 'GOOGLE_AI_API_KEY', 'GEMMA_MODEL', 'OLLAMA_MODEL', 'VISION_PROVIDER']) delete process.env[k];
+process.env.GEMINI_BUSY_WAIT_MS = '5';
 let busy = 0;
 
 const { dbStore, UserRole } = await import('../src/db');
@@ -116,10 +116,10 @@ test('problems at the model are explained and save nothing', async () => {
 });
 
 test('Google can be chosen as the reader, once it has a key', async () => {
-  const ask = () => call('POST', '', superadmin, { paperId: 'DP-1', files: pages, reader: 'google-gemma4' });
-  assert.match(errorOf(await ask()), /GOOGLE_AI_API_KEY/);
-  process.env.GOOGLE_AI_API_KEY = 'g';
-  assert.deepEqual((await call('GET', '/readers', superadmin)).body.map((r: any) => [r.id, r.ready]), [['ollama-gemma4', true], ['google-gemma4', true]]);
+  const ask = () => call('POST', '', superadmin, { paperId: 'DP-1', files: pages, reader: 'google' });
+  assert.match(errorOf(await ask()), /GEMINI_API_KEY/);
+  process.env.GEMINI_API_KEY = 'g';
+  assert.deepEqual((await call('GET', '/readers', superadmin)).body.map((r: any) => [r.id, r.ready, r.usedByTeachers]), [['ollama', true, true], ['google', true, false]]);
   assert.equal((await call('POST', '', superadmin, { paperId: 'DP-1', files: pages, reader: 'other' })).status, 400);
 
   reply = { status: 429, body: { error: { message: 'You exceeded your current quota' } } };
@@ -136,11 +136,11 @@ test('Google can be chosen as the reader, once it has a key', async () => {
   assert.equal(made.status, 201, errorOf(made));
   assert.deepEqual(made.body.rows.map((r: any) => r.result), ['correct', 'correct', 'blank']);
   assert.equal(made.body.model, 'gemma-4-31b-it (Google)');
-  assert.equal(sent[0].url, '/google/models/gemma-4-31b-it:generateContent', 'the key is not in the address');
+  assert.equal(sent[0].url, '/google/v1beta/models/gemma-4-31b-it:generateContent', 'the key is not in the address');
   assert.equal(sent[0].googleKey, 'g');
   const parts = sent[0].contents[0].parts;
-  assert.deepEqual(parts.slice(0, 2).map((p: any) => [p.inline_data.mime_type, p.inline_data.data]), pages.map(p => ['image/png', p.split(',')[1]]));
-  assert.match(parts[2].text, /EXACTLY 3 questions/);
+  assert.deepEqual(parts.slice(1).map((p: any) => [p.inline_data.mime_type, p.inline_data.data]), pages.map(p => ['image/png', p.split(',')[1]]));
+  assert.match(parts[0].text, /EXACTLY 3 questions/);
   assert.equal((await call('DELETE', `/${made.body.id}`, superadmin, {})).status, 200);
 });
 

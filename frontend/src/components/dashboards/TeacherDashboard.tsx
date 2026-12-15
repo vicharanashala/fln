@@ -179,12 +179,12 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({ user, token,
   // Issue #294: CSV template matching the exact column schema
   // `POST /api/students/bulk-import` expects (see createStudentFromData in
   // backend/src/routes/students.ts) — required fields first (name,
-  // classGroup, section, aadharNumber), then the optional fields the same
+  // classGroup, section), then the optional fields the same
   // endpoint accepts. Generated client-side rather than a static file in
   // frontend/public/ so it can never silently drift from the real schema.
   const downloadCsvTemplate = () => {
-    const headers = ['name', 'classGroup', 'section', 'aadharNumber', 'dob', 'gender', 'guardianName', 'guardianRelation', 'guardianContact', 'address'];
-    const exampleRow = ['Aarav Sharma', 'Class 2', 'A', '123456789012', '2018-06-15', 'Male', 'Rakesh Sharma', 'Father', '9876543210', 'Village Road, Near School'];
+    const headers = ['name', 'classGroup', 'section', 'dob', 'gender', 'guardianName', 'guardianRelation', 'guardianContact', 'address'];
+    const exampleRow = ['Aarav Sharma', 'Class 2', 'A', '2018-06-15', 'Male', 'Rakesh Sharma', 'Father', '9876543210', 'Village Road, Near School'];
     const csvContent = [headers.join(','), exampleRow.map(v => `"${v.replace(/"/g, '""')}"`).join(',')].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);

@@ -14,7 +14,7 @@
 ## 3. Student papers
 
 - [ ] 3.1 Add the `studentPapers` collection and routes to scan, check, reopen and confirm. Verify with route tests, including other schools, double confirm, and no change before confirming.
-- [ ] 3.2 Add the reader rule for teachers (design D5). Verify with tests that Google is never used unless demo mode is on.
+- [ ] 3.2 Use the server's reader and report which it is (design D5). Verify with tests that a teacher cannot choose another, and that the screen gets the Google warning.
 - [ ] 3.3 Add the next worksheet and the level overview. Verify with tests for the loop: diagnostic, worksheet, improved level.
 - [ ] 3.4 Document the loop in `docs/balvatika-teacher-workflow.md`. Verify the route check passes in a copy without `.env`.
 

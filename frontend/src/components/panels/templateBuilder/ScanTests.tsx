@@ -142,7 +142,7 @@ const Back: React.FC<{ onClick: () => void; disabled?: boolean }> = ({ onClick, 
 const NewTest: React.FC<{ onClose: () => void; onDone: (test: ScanTest, pages: PageFile[]) => void }> = ({ onClose, onDone }) => {
   const [papers, setPapers] = useState<PaperSummary[] | null>(null);
   const [paperId, setPaperId] = useState('');
-  const [readers, setReaders] = useState<{ id: string; label: string; ready: boolean }[]>([]);
+  const [readers, setReaders] = useState<{ id: string; label: string; ready: boolean; usedByTeachers: boolean }[]>([]);
   const [reader, setReader] = useState('');
   const [pages, setPages] = useState<PageFile[]>([]);
   const [busy, setBusy] = useState<'adding' | 'reading' | null>(null);
@@ -158,8 +158,7 @@ const NewTest: React.FC<{ onClose: () => void; onDone: (test: ScanTest, pages: P
     }).catch(err => setError(messageOf(err)));
     request(`${API}/readers`).then(r => r.json()).then((list: typeof readers) => {
       setReaders(list);
-      // Google is there only while it is being used in place of Ollama, so a Google key means: use Google.
-      setReader((list.find(r => r.ready && r.id.startsWith('google')) ?? list.find(r => r.ready))?.id ?? '');
+      setReader((list.find(r => r.ready && r.usedByTeachers) ?? list.find(r => r.ready))?.id ?? '');
     }).catch(err => setError(messageOf(err)));
   }, []);
   useEffect(() => {
@@ -231,11 +230,11 @@ const NewTest: React.FC<{ onClose: () => void; onDone: (test: ScanTest, pages: P
           <label className="flex flex-col gap-1 text-xs font-semibold">3. Who reads it?
             <select value={reader} disabled={busy !== null} onChange={e => setReader(e.target.value)} className="rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-1.5 text-xs font-normal">
               {!reader && <option value="">No reader has a key yet</option>}
-              {readers.map(r => <option key={r.id} value={r.id} disabled={!r.ready}>Gemma 4 on {r.label}{r.ready ? '' : ' – no key set'}</option>)}
+              {readers.map(r => <option key={r.id} value={r.id} disabled={!r.ready}>Gemma 4 on {r.label}{r.usedByTeachers ? ' (what teachers use)' : ''}{r.ready ? '' : ' – no key set'}</option>)}
             </select>
           </label>
           <p className={noticeBox}>
-            {reader.startsWith('google')
+            {reader === 'google'
               ? 'Pages are sent to Google. On the free tier Google may use them to improve its products, so use only test sheets you filled in yourself, never a child’s paper.'
               : 'Pages are sent to Ollama’s cloud service to be read. Do not write a real child’s name on a test paper.'}
           </p>

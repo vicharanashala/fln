@@ -28,7 +28,7 @@
 In one route: claim the attempt first (update only if not confirmed), then write the report, level and history. A repeat finds it claimed and returns the first result. The report uses the existing shape, so dashboards need no change.
 
 ### D5. Reader for teachers
-Teacher scans use Ollama. `TEACHER_SCAN_DEMO=google` allows Google for a demonstration with made-up papers, and shows a warning on the screen. It is off unless set.
+Teacher scans use the service named by `VISION_PROVIDER`, the setting the rest of the app already uses (#954): Ollama by default, Google when it is set to `google`. When it is Google, the screen warns that only made-up papers may be uploaded, because free-tier content may be used to improve Google's products. No second setting is added.
 
 ### D6. Screens
 The paper editor and the reading table move to shared components that take the allowed levels and routes. The teacher panel has three tabs: Papers, Scan, Students. Full width, like the rest of the app.
@@ -36,7 +36,7 @@ The paper editor and the reading table move to shared components that take the a
 ## Risks / Trade-offs
 
 - **A wrong level from one misread answer** → the teacher checks readings and confirms the level; the old level stays in the history.
-- **Ollama needs credit** → without it, teachers can make papers but not scan. The message says why.
+- **No reader is available** (no key, or no credit) → teachers can make papers but not scan. The message says why.
 - **Printing the child's name sends it to the reader** → the name is printed, but the instructions already tell the reader to ignore it. Real use needs the school's agreement.
 - **Approved templates also feed existing worksheets** for levels 19-46, so both paths improve together.
 

@@ -8,8 +8,6 @@ import { WorksheetTemplatesPanel } from './panels/WorksheetTemplatesPanel';
 import { TemplateBuilderPanel } from './panels/templateBuilder/TemplateBuilderPanel';
 import { SystemSettingsPanel } from './panels/SystemSettingsPanel';
 import { StudentListPanel } from './panels/StudentListPanel';
-import { AadhaarRevealPanel } from './panels/AadhaarRevealPanel';
-import { SecurityPanel } from './panels/SecurityPanel';
 import { DiagnosticTestPanel } from './panels/DiagnosticTestPanel';
 import { PerformancePanel } from './panels/PerformancePanel';
 import { WorksheetsPanel } from './panels/WorksheetsPanel';
@@ -33,11 +31,9 @@ interface PanelViewsProps {
   currentUser: User;
   token: string;
   /**
-   * Routes the admin to a different panel (e.g. `security`) when
-   * a sub-flow needs to hand off. The Aadhaar reveal dialog uses
-   * this to send admins to the Security panel when they don't have
-   * an enrolled authenticator yet. Optional so other entry points
-   * (where the sub-flow is never reached) don't need to thread it.
+   * Routes the user to a different panel when a sub-flow needs to hand
+   * off. Optional so entry points that never hand off don't need to
+   * thread it.
    */
   onSelectView?: (view: string) => void;
 }
@@ -121,28 +117,6 @@ export const PanelViews: React.FC<PanelViewsProps> = ({ activePanel, currentUser
 
   if (panel === 'system_settings') return <SystemSettingsPanel />;
   if (panel === 'question_bank') return <QuestionBankPanel currentUser={currentUser} token={token} />;
-
-  // Admin-only Step-Up Aadhaar Reveal (see backend/src/routes/aadhaarDetokenize.ts).
-  // The panel itself enforces role gating as a defence-in-depth; the menu
-  // also gates visibility to admin roles in Layout.tsx.
-  if (panel === 'aadhaar_reveal') {
-    return (
-      <AadhaarRevealPanel
-        students={students}
-        currentUser={currentUser}
-        token={token}
-        onSelectView={onSelectView}
-      />
-    );
-  }
-
-  // Account-level Authenticator enrollment (admin roles only — see
-  // Layout.tsx). The SecurityPanel is the ONLY place a QR is rendered;
-  // the per-student reveal dialog never renders a QR or calls the
-  // enroll endpoint. See CLAUDE.md "Hard invariant" on TOTP factors.
-  if (panel === 'security') {
-    return <SecurityPanel currentUser={currentUser} token={token} />;
-  }
 
   if (panel === 'certification_reviews') {
     return (

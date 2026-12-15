@@ -1,0 +1,102 @@
+// Run: npm run test:vision-model
+import { test, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { callVisionModel, visionProvider, visionModelName, visionLabel, visionEnvKey } from './visionModel';
+
+const realFetch = globalThis.fetch;
+const saved = { ...process.env };
+afterEach(() => {
+  globalThis.fetch = realFetch;
+  process.env = { ...saved };
+});
+
+type Call = { url: string; init: any };
+function mockFetch(status: number, body: unknown): Call[] {
+  const calls: Call[] = [];
+  globalThis.fetch = (async (url: any, init: any) => {
+    calls.push({ url: String(url), init });
+    return { ok: status >= 200 && status < 300, status, json: async () => body } as any;
+  }) as any;
+  return calls;
+}
+
+test('defaults to Ollama and keeps the Ollama request unchanged', async () => {
+  delete process.env.VISION_PROVIDER;
+  delete process.env.OLLAMA_API_URL;
+  delete process.env.OLLAMA_MODEL;
+  assert.equal(visionProvider(), 'ollama');
+  assert.equal(visionModelName(), 'gemma4:cloud');
+  const calls = mockFetch(200, { message: { content: '{"row_1":{"answer":"3"}}' } });
+
+  const r = await callVisionModel({ prompt: 'read', imagesBase64: ['AAA', 'BBB'], apiKey: 'k1' });
+
+  assert.equal(r.ok, true);
+  assert.equal(r.text, '{"row_1":{"answer":"3"}}');
+  assert.equal(calls[0].url, 'https://ollama.com/api/chat');
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer k1');
+  const body = JSON.parse(calls[0].init.body);
+  assert.deepEqual(body.messages, [{ role: 'user', content: 'read', images: ['AAA', 'BBB'] }]);
+  assert.equal(body.format, 'json');
+  assert.equal(body.stream, false);
+});
+
+test('Ollama failure surfaces the upstream message', async () => {
+  delete process.env.VISION_PROVIDER;
+  mockFetch(402, { error: 'Add usage credits' });
+  const r = await callVisionModel({ prompt: 'p', imagesBase64: ['A'], apiKey: 'k' });
+  assert.equal(r.ok, false);
+  assert.equal(r.status, 402);
+  assert.equal(r.error, 'Add usage credits');
+});
+
+test('VISION_PROVIDER=google selects Gemma on the Gemini API and reads GEMINI_API_KEY', () => {
+  process.env.VISION_PROVIDER = 'google';
+  process.env.GEMINI_API_KEY = 'g-key';
+  delete process.env.GEMMA_MODEL;
+  assert.equal(visionProvider(), 'google');
+  assert.equal(visionModelName(), 'gemma-4-31b-it');
+  assert.equal(visionLabel(), 'Google Gemini API');
+  assert.equal(visionEnvKey(), 'g-key');
+  delete process.env.GEMINI_API_KEY;
+  assert.equal(visionEnvKey(), undefined);
+});
+
+test('Google request: model URL, key header, text then inline images', async () => {
+  process.env.VISION_PROVIDER = 'google';
+  process.env.GEMMA_MODEL = 'gemma-4-26b-a4b-it';
+  const calls = mockFetch(200, { candidates: [{ content: { parts: [{ text: '{"row_1":{"answer":"7"}}' }] } }] });
+
+  const r = await callVisionModel({ prompt: 'read the sheet', imagesBase64: ['PAGE1', 'PAGE2'], mimeType: 'image/png', apiKey: 'g-key' });
+
+  assert.equal(calls[0].url, 'https://generativelanguage.googleapis.com/v1beta/models/gemma-4-26b-a4b-it:generateContent');
+  assert.equal(calls[0].init.headers['x-goog-api-key'], 'g-key');
+  const body = JSON.parse(calls[0].init.body);
+  assert.deepEqual(body.contents[0].parts, [
+    { text: 'read the sheet' },
+    { inline_data: { mime_type: 'image/png', data: 'PAGE1' } },
+    { inline_data: { mime_type: 'image/png', data: 'PAGE2' } },
+  ]);
+  assert.equal(body.generationConfig.temperature, 0);
+  assert.equal(r.ok, true);
+  assert.equal(r.text, '{"row_1":{"answer":"7"}}');
+});
+
+test('Google response: thought parts are skipped and answer parts are joined', async () => {
+  process.env.VISION_PROVIDER = 'google';
+  mockFetch(200, { candidates: [{ content: { parts: [{ text: 'thinking...', thought: true }, { text: '{"a":' }, { text: '1}' }] } }] });
+  const r = await callVisionModel({ prompt: 'p', imagesBase64: ['A'], apiKey: 'k' });
+  assert.equal(r.text, '{"a":1}');
+});
+
+test('Google errors: API error message and blocked prompts', async () => {
+  process.env.VISION_PROVIDER = 'google';
+  mockFetch(400, { error: { message: 'API key not valid' } });
+  const bad = await callVisionModel({ prompt: 'p', imagesBase64: ['A'], apiKey: 'k' });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.error, 'API key not valid');
+
+  mockFetch(200, { promptFeedback: { blockReason: 'SAFETY' } });
+  const blocked = await callVisionModel({ prompt: 'p', imagesBase64: ['A'], apiKey: 'k' });
+  assert.equal(blocked.ok, false);
+  assert.match(String(blocked.error), /blocked: SAFETY/);
+});

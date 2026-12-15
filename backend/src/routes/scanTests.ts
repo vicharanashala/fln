@@ -4,7 +4,8 @@ import { dbStore } from '../db';
 import { analyzeScanQuality } from '../scanQuality';
 import { PaperError, answerForKey, questionText } from '../services/diagnosticPaper';
 import { answerKind, matchRows, rowResult, scanScores, type ScanRow } from '../services/scanMarking';
-import { GOOGLE, getCloudKey, runCloudOcrOnImage } from '../services/sheetReader';
+import { getCloudKey, runCloudOcrOnImage } from '../services/sheetReader';
+import { visionProvider, type VisionProvider } from '../services/visionModel';
 import type { ScanTest } from '../types/scanTest';
 import { superadminRoute } from './diagnosticPapers';
 
@@ -14,10 +15,12 @@ const MAX_BODY_BYTES = Math.ceil(MAX_UPLOAD_BYTES * 4 / 3) + 100_000;
 const MAX_PAGES = 25;
 const READ_TIMEOUT_MS = 5 * 60_000;
 
-/** Who can read a sheet. Ollama is what teachers use; Google is a free stand-in for scan tests. */
-const READERS = [
-  { id: 'ollama-gemma4', label: 'Ollama (what teachers use)', key: 'OLLAMA_API_KEY' },
-  { id: GOOGLE, label: 'Google AI Studio (free)', key: 'GOOGLE_AI_API_KEY' },
+const PROVIDER = 'ollama-gemma4';
+
+/** Who can run the model. Teachers get the one named by VISION_PROVIDER; a scan test can also try the other. */
+const READERS: { id: VisionProvider; label: string; key: string }[] = [
+  { id: 'ollama', label: 'Ollama', key: 'OLLAMA_API_KEY' },
+  { id: 'google', label: 'Google AI Studio', key: 'GEMINI_API_KEY' },
 ];
 
 const FILE = /^data:(application\/pdf|image\/jpeg|image\/png|image\/webp);base64,/;
@@ -99,7 +102,7 @@ export function registerScanTestRoutes(app: express.Express) {
 
   /** Which readers have a key on this server. */
   app.get('/api/scan-tests/readers', route(async (_req, res) => {
-    res.json(await Promise.all(READERS.map(async r => ({ id: r.id, label: r.label, ready: Boolean(await getCloudKey(r.id)) }))));
+    res.json(await Promise.all(READERS.map(async r => ({ id: r.id, label: r.label, ready: Boolean(await getCloudKey(PROVIDER, r.id)), usedByTeachers: r.id === visionProvider() }))));
   }));
 
   /** Read a filled-in paper and save the result. Touches no student data. */
@@ -107,13 +110,13 @@ export function registerScanTestRoutes(app: express.Express) {
     const paper = await dbStore.getDiagnosticPaperById(String(req.body?.paperId ?? ''));
     if (!paper) return res.status(404).json({ error: 'Choose a saved diagnostic paper.' });
     const { files, warnings } = checkFiles(req.body?.files);
-    const reader = READERS.find(r => r.id === (req.body?.reader ?? READERS[0].id));
+    const reader = READERS.find(r => r.id === (req.body?.reader ?? visionProvider()));
     if (!reader) return res.status(400).json({ error: 'Choose a reader from the list.' });
-    const apiKey = await getCloudKey(reader.id);
+    const apiKey = await getCloudKey(PROVIDER, reader.id);
     if (!apiKey) return res.status(503).json({ error: `No key is set for this reader. Add ${reader.key} to backend/.env and restart the server.` });
 
     const isPdf = files[0].startsWith('data:application/pdf');
-    const { status, body } = await runCloudOcrOnImage(isPdf ? files[0] : files, reader.id, apiKey, paper.items.length, AbortSignal.timeout(READ_TIMEOUT_MS));
+    const { status, body } = await runCloudOcrOnImage(isPdf ? files[0] : files, PROVIDER, apiKey, paper.items.length, { service: reader.id, signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
     if (status !== 200) return res.status(502).json({ error: explain(String(body?.error ?? `HTTP ${status}`), reader.key) });
     if (!body.structured) return res.status(502).json({ error: `Gemma replied, but not in a form that can be used (${body.structuredError}). Try again.` });
 
@@ -132,7 +135,7 @@ export function registerScanTestRoutes(app: express.Express) {
         itemId: item.id, reading: rows[i]?.reading ?? null, readQuestion: rows[i]?.readQuestion ?? '', checked: null, written: null, manualResult: null,
       })),
       warnings,
-      model: reader.id === GOOGLE ? `${body.model} (Google)` : body.model,
+      model: reader.id === 'google' ? `${body.model} (Google)` : body.model,
       pageCount: isPdf ? null : files.length,
       processingTimeMs: body.processingTimeMs,
       createdAt: new Date().toISOString(),

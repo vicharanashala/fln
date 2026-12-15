@@ -14,6 +14,7 @@ import { invalidateFingerprintCache } from './misconceptions';
 import { assignStudentToArchetype } from '../studentArchetypeService';
 import { CURRICULUM_MAPPING } from '../config/curriculumMap';
 import { directPrerequisites, describeConcept } from '../competencyPrerequisites';
+import { callVisionModel, visionProvider, visionModelName, visionLabel, visionEnvKey } from '../services/visionModel';
 import { analyzeScanQuality } from '../scanQuality';
 import { calculateStandardAdvancement } from '../gradeLevelCalculator';
 import { computeRootCauseAnalysis } from '../rootCauseAnalysis';
@@ -214,9 +215,6 @@ export function registerEvaluationRoutes(app: express.Express) {
     if (provider !== 'ollama-gemma4') {
       return { studentName: null, error: 'name extraction only supports ollama-gemma4' };
     }
-    const modelName = process.env.OLLAMA_MODEL || 'gemma4:cloud';
-    const apiBase = process.env.OLLAMA_API_URL || 'https://ollama.com/api/chat';
-
     // Strip the data URL prefix.
     const commaIdx = dataUrl.indexOf(',');
     const base64Body = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
@@ -289,28 +287,11 @@ export function registerEvaluationRoutes(app: express.Express) {
     ].join('\n');
 
     try {
-      const ollamaRes = await fetch(apiBase, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + apiKey,
-        },
-        body: JSON.stringify({
-          model: modelName,
-          messages: [{
-            role: 'user',
-            content: namePrompt,
-            images: imageBase64s,
-          }],
-          format: 'json',
-          stream: false,
-        }),
-      });
-      if (!ollamaRes.ok) {
-        return { studentName: null, error: 'Ollama HTTP ' + ollamaRes.status };
+      const nameRes = await callVisionModel({ prompt: namePrompt, imagesBase64: imageBase64s, mimeType: 'image/jpeg', apiKey });
+      if (!nameRes.ok) {
+        return { studentName: null, error: visionLabel() + ' HTTP ' + nameRes.status };
       }
-      const ollamaJson = await ollamaRes.json().catch(() => ({}));
-      const raw = (ollamaJson && ollamaJson.message && ollamaJson.message.content) || '';
+      const raw = nameRes.text;
       const stripped = String(raw)
         .replace(/^```(?:json)?\s*/i, '')
         .replace(/\s*```\s*$/i, '')
@@ -520,7 +501,7 @@ export function registerEvaluationRoutes(app: express.Express) {
         pageErrors: r.body.pageErrors || {},
         meta: r.body.meta || null,
         provider: r.body.provider,
-        ocrEngine: r.body.ocrEngine || ('Ollama ' + (process.env.OLLAMA_MODEL || 'gemma4:cloud')),
+        ocrEngine: r.body.ocrEngine || (visionLabel() + ' ' + visionModelName()),
         processingTimeMs: Date.now() - chunkT0,
       });
 

@@ -267,11 +267,6 @@ function randomAge(classIndex: number): number {
   return base + Math.floor(Math.random() * 2);
 }
 
-function generateAadhaar(): string {
-  const last4 = String(Math.floor(Math.random() * 9000) + 1000);
-  return `XXXX-XXXX-${last4}`;
-}
-
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
@@ -466,7 +461,6 @@ async function main() {
                 currentLevel: currentLevel,
                 currentSubLevel: randomSubLevel(),
                 targetLevel: Math.min(currentLevel + 1, LEVEL_COUNT),
-                aadharMasked: generateAadhaar(),
                 levelHistory: [
                   {
                     level: currentLevel,

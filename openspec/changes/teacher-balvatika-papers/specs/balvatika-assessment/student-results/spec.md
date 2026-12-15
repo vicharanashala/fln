@@ -49,9 +49,9 @@ The system SHALL NOT store the uploaded pages.
 - **WHEN** a scan is saved
 - **THEN** it holds the readings and results but no image
 
-### Requirement: Children's papers go only to an approved reader
-Teacher scans SHALL use the Ollama reader. Google's free reader SHALL be usable by teachers only when the server is set to demo mode, and the screen SHALL then say that only made-up papers may be uploaded.
+### Requirement: Teachers know where pages are sent
+Teacher scans SHALL use the reader configured for the server, and the screen SHALL name it. When it is Google, the screen SHALL say that only made-up papers may be uploaded. A teacher SHALL NOT be able to choose another reader.
 
-#### Scenario: Normal server
-- **WHEN** demo mode is off and a Google key is set
-- **THEN** teacher scans are not sent to Google
+#### Scenario: Server set to Google
+- **WHEN** the server reads scans with Google and a teacher opens the scan screen
+- **THEN** the warning is shown before any page can be uploaded
