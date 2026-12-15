@@ -208,6 +208,22 @@ test('a paper with no name is called "Diagnostic paper", not "Untitled paper"', 
   assert.doesNotMatch(textOf(await readPdf(await renderDiagnosticPaper({ name: '', items }))), /Untitled/);
 });
 
+test('picture placeholders read as what is drawn, on the answer key and in the marking text', async () => {
+  const { readablePictures, questionText } = await import('../src/services/diagnosticPaper');
+  assert.equal(readablePictures('Which group? 1. [5 × animals] 2. [8 × animals]'), 'Which group? 1. [5 animals] 2. [8 animals]');
+  assert.equal(readablePictures('Next? [1 × shapes-colors/triangle] [1 × shapes-colors/star] [1 × household/table]'), 'Next? [triangle] [star] [table]');
+  assert.equal(readablePictures('Plain question with no pictures. A) 3 B) 4'), 'Plain question with no pictures. A) 3 B) 4');
+  assert.equal(readablePictures('Count: [12 × toys]'), 'Count: [12 toys]');
+  assert.equal(readablePictures('Point: [2 × body-parts/left-hand] [1 × flowers-plants]'), 'Point: [2 left hand] [flowers plants]');
+
+  const item = layoutItem(3, [{ type: 'text', span: 12, text: 'How many?', size: 'sm', bold: false, align: 'left' }], ['3']);
+  (item as any).content.plainText = 'How many? [3 × fruits/mango] ____';
+  assert.equal(questionText(item as any), 'How many? [3 mango] ____');
+  const key = textOf(await readPdf(await renderAnswerKey({ name: 'K', items: [item as any] })));
+  assert.match(key, /\[3 mango\]/);
+  assert.doesNotMatch(key, /×/);
+});
+
 test('a layout is enlarged so that its smallest text prints at 18 pt', async () => {
   const [page] = await readPdf(await renderDiagnosticPaper({ name: 'P', items: [layoutItem(1, [{ type: 'text', span: 12, text: 'Tiny', size: 'sm', bold: false, align: 'left' }], [])] }));
   assert.match(page.ops, /\n2 0 0 2 50 [\d.]+ cm/);

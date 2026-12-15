@@ -211,6 +211,17 @@ export function answerForKey(item: DiagnosticPaperItem): string {
   }).join(' | ');
 }
 
+/**
+ * A layout's plain text marks each picture as "[5 × animals]" or "[1 × shapes-colors/triangle]". On the
+ * answer key and the marking screen that reads as code, so say what is drawn: "[5 animals]", "[triangle]".
+ */
+export function readablePictures(text: string): string {
+  return text.replace(/\[(\d+) × ([^\]]+)\]/g, (_all, count: string, what: string) => {
+    const name = (what.split('/').pop() ?? what).replace(/[-_]+/g, ' ').trim();
+    return count === '1' ? `[${name}]` : `[${count} ${name}]`;
+  });
+}
+
 export function questionText(item: DiagnosticPaperItem): string {
-  return item.source === 'layout' ? item.content.plainText : item.content.question;
+  return item.source === 'layout' ? readablePictures(item.content.plainText) : item.content.question;
 }
