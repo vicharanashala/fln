@@ -17,6 +17,7 @@ import { DISTRICT_NAMES, BLOCK_NAMES } from '../../constants';
 const STUDENTS_NOT_NEEDED_PANELS = new Set([
   'users',
   'worksheet_templates',
+  'template_builder',
   'content',
   'system_settings',
 ]);

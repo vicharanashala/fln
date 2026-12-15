@@ -60,8 +60,8 @@ test('counting questions draw one picture per object and the sheet still prints'
 });
 
 test('a picture that cannot be read or drawn stops the sheet with a clear error', async () => {
-  const q = (file: string) => question(1, { svgAsset: 'fruits', svgVariant: { variantId: 'x', file }, svgCount: 2 });
-  await assert.rejects(() => sheet([q('does-not-exist.svg')]), /cannot be read/);
+  const q = (file: string) => question(1, { svgAsset: 'fruits', svgVariant: { variantId: 'fruits/gone', file }, svgCount: 2 });
+  await assert.rejects(() => sheet([q('fruits/gone.svg')]), /Picture fruits\/gone \(fruits\/gone\.svg\) for question .+ cannot be read/);
   await assert.rejects(() => sheet([q('../manifest.json')]), /cannot be read/);
 });
 

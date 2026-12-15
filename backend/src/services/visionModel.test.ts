@@ -221,3 +221,23 @@ test('model candidates: default pair, custom primary and fallback, and no duplic
   process.env.VISION_PROVIDER = 'ollama';
   assert.deepEqual(visionModelCandidates(), [visionModelName()]);
 });
+
+test('a scan test can pick Google while the server default is Ollama: Gemma 4 names are used, alternating', async () => {
+  process.env.VISION_PROVIDER = 'ollama';
+  process.env.VISION_RETRY_DELAY_MS = '1';
+  delete process.env.GEMMA_MODEL;
+  delete process.env.GEMMA_FALLBACK_MODEL;
+  assert.deepEqual(visionModelCandidates('google'), ['gemma-4-31b-it', 'gemma-4-26b-a4b-it']);
+  const urls: string[] = [];
+  globalThis.fetch = (async (url: any) => {
+    urls.push(String(url));
+    return urls.length < 2
+      ? ({ ok: false, status: 503, json: async () => ({ error: { message: 'high demand' } }) } as any)
+      : ({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }) } as any);
+  }) as any;
+
+  const r = await callVisionModel({ prompt: 'p', imagesBase64: ['A'], apiKey: 'k', provider: 'google' });
+
+  assert.equal(r.ok, true);
+  assert.deepEqual(urls.map(u => u.match(/models\/([^:]+):/)![1]), ['gemma-4-31b-it', 'gemma-4-26b-a4b-it']);
+});

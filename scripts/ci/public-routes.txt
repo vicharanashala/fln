@@ -6,3 +6,4 @@ GET  /health                                          # liveness probe, no data
 GET  /api/states                                      # static state/UT list for the registration form
 GET  /api/districts/by-state/:stateId                 # static geography list for the registration form
 GET  /api/blocks/by-district/:districtId              # static geography list for the registration form
+GET  /api/svg-library/:category/:file                 # approved worksheet drawings for authoring thumbnails (<img> cannot send the login header); printed art, nothing private; only manifest ids are served

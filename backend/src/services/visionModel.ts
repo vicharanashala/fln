@@ -19,29 +19,29 @@ export function visionProvider(): VisionProvider {
   return (process.env.VISION_PROVIDER || '').trim().toLowerCase() === 'google' ? 'google' : 'ollama';
 }
 
-export function visionModelName(): string {
-  return visionProvider() === 'google'
+export function visionModelName(provider = visionProvider()): string {
+  return provider === 'google'
     ? (process.env.GEMMA_MODEL || 'gemma-4-31b-it')
     : (process.env.OLLAMA_MODEL || 'gemma4:cloud');
 }
 
-/** Models to try, in order. Retries alternate between them. */
-export function visionModelCandidates(): string[] {
-  if (visionProvider() !== 'google') return [visionModelName()];
-  const primary = visionModelName();
+/** Models to try, in order. Retries alternate between them (Google only). */
+export function visionModelCandidates(provider: VisionProvider = visionProvider()): string[] {
+  if (provider !== 'google') return [visionModelName(provider)];
+  const primary = visionModelName('google');
   const other = primary === 'gemma-4-26b-a4b-it' ? 'gemma-4-31b-it' : 'gemma-4-26b-a4b-it';
   const fallback = (process.env.GEMMA_FALLBACK_MODEL || other).trim();
   return fallback && fallback !== primary ? [primary, fallback] : [primary];
 }
 
 /** Short name for messages and the OCR engine label. */
-export function visionLabel(): string {
-  return visionProvider() === 'google' ? 'Google Gemini API' : 'Ollama Cloud';
+export function visionLabel(provider = visionProvider()): string {
+  return provider === 'google' ? 'Google Gemini API' : 'Ollama Cloud';
 }
 
 /** The key for the active provider, or undefined when it is not set. */
-export function visionEnvKey(): string | undefined {
-  if (visionProvider() === 'google') return process.env.GEMINI_API_KEY || undefined;
+export function visionEnvKey(provider = visionProvider()): string | undefined {
+  if (provider === 'google') return process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_API_KEY || undefined;
   return undefined; // Ollama keys also come from the saved config; the caller handles that.
 }
 
@@ -51,6 +51,10 @@ export interface VisionRequest {
   /** MIME type of the images; the rasterized pages are JPEG. */
   mimeType?: string;
   apiKey: string;
+  /** Defaults to VISION_PROVIDER. Superadmin scan tests may pick the other one. */
+  provider?: VisionProvider;
+  /** Time for the whole call. A paper of many pages needs more than the default. */
+  timeoutMs?: number;
 }
 
 export interface VisionResponse {
@@ -61,16 +65,17 @@ export interface VisionResponse {
 }
 
 export async function callVisionModel(req: VisionRequest): Promise<VisionResponse> {
-  return visionProvider() === 'google' ? callGoogle(req) : callOllama(req);
+  return (req.provider ?? visionProvider()) === 'google' ? callGoogle(req) : callOllama(req);
 }
 
 async function callOllama(req: VisionRequest): Promise<VisionResponse> {
   const apiBase = process.env.OLLAMA_API_URL || 'https://ollama.com/api/chat';
   const res = await fetch(apiBase, {
     method: 'POST',
+    signal: req.timeoutMs ? AbortSignal.timeout(req.timeoutMs) : undefined,
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + req.apiKey },
     body: JSON.stringify({
-      model: visionModelName(),
+      model: visionModelName('ollama'),
       messages: [{ role: 'user', content: req.prompt, images: req.imagesBase64 }],
       // Force valid JSON; without it the model may wrap the answer in fences or prose.
       format: 'json',
@@ -103,13 +108,17 @@ function retryDelayMs(attempt: number): number {
   return unit * attempt; // 2 s, then 4 s
 }
 
+/** Photos can be PNG or WebP even when the caller says JPEG; the first bytes tell. */
+const imageType = (base64: string, fallback: string) =>
+  base64.startsWith('iVBOR') ? 'image/png' : base64.startsWith('UklG') ? 'image/webp' : base64.startsWith('/9j/') ? 'image/jpeg' : fallback;
+
 async function callGoogle(req: VisionRequest): Promise<VisionResponse> {
-  const deadline = Date.now() + timeBudgetMs();
+  const deadline = Date.now() + (req.timeoutMs ?? timeBudgetMs());
   let last: VisionResponse = { ok: false, status: 0, text: '', error: 'no attempt made' };
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
-    const models = visionModelCandidates();
+    const models = visionModelCandidates('google');
     last = await callGoogleOnce(req, remaining, models[(attempt - 1) % models.length]);
     if (last.ok || !RETRYABLE_STATUS.has(last.status) || attempt === MAX_ATTEMPTS) return last;
     const wait = retryDelayMs(attempt);
@@ -136,7 +145,7 @@ async function callGoogleOnce(req: VisionRequest, timeoutMs: number, model: stri
           role: 'user',
           parts: [
             { text: req.prompt },
-            ...req.imagesBase64.map(data => ({ inline_data: { mime_type: mime, data } })),
+            ...req.imagesBase64.map(data => ({ inline_data: { mime_type: imageType(data, mime), data } })),
           ],
         }],
         // No JSON-mode flag: Gemma's support for it is not documented. The prompt asks
