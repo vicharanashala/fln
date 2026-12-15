@@ -36,7 +36,10 @@ const LABEL_HEIGHT = MIN_FONT_SIZE_PT * 1.3 + 4;
 
 const hasDevanagari = (text: string) => /[ऀ-ॿ]/.test(text);
 
-type PaperContent = Pick<DiagnosticPaper, 'name' | 'items'>;
+/** The child a paper is printed for: their name, class and section are printed on the paper's lines. */
+export interface PaperChild { name: string; classGroup?: string; section?: string }
+
+type PaperContent = Pick<DiagnosticPaper, 'name' | 'items'> & { child?: PaperChild };
 
 /**
  * The Devanagari font has no Latin letters, so a line that mixes scripts needs
@@ -132,7 +135,7 @@ export async function renderDiagnosticPaper(paper: PaperContent): Promise<Uint8A
     ? layoutBlock(item, i + 1, fonts)
     : questionBlock(item.content, i + 1, artFor, { fontSize: MIN_FONT_SIZE_PT, answerLabelSize: MIN_FONT_SIZE_PT, maxWidth: CONTENT_WIDTH, fonts })));
 
-  const title = fonts.safe(paper.name || 'Untitled paper');
+  const title = fonts.safe(paper.name || 'Diagnostic paper');
   const titleFont = fonts.fontFor(title, true);
   const titleLines = wrapTextToWidth(title, titleFont, 16, CONTENT_WIDTH);
   const fieldsTop = PAGE_HEIGHT - 44 - titleLines.length * 20;
@@ -147,15 +150,24 @@ export async function renderDiagnosticPaper(paper: PaperContent): Promise<Uint8A
   plan.forEach((indexes, pageIndex) => {
     const page = mixedPage(doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]));
     titleLines.forEach((line, i) => page.drawText(line, { x: MARGIN, y: PAGE_HEIGHT - 50 - i * 20, size: 16, font: titleFont, color: INK }));
-    const field = (label: string, x: number, y: number, lineEnd: number) => {
+    const field = (label: string, x: number, y: number, lineEnd: number, value?: string) => {
       const font = fonts.fontFor(label);
       page.drawText(label, { x, y, size: 12, font, color: INK });
-      page.drawLine({ start: { x: x + font.widthOfTextAtSize(label, 12) + 6, y: y - 2 }, end: { x: lineEnd, y: y - 2 }, thickness: 0.8, color: GREY });
+      const start = x + font.widthOfTextAtSize(label, 12) + 6;
+      page.drawLine({ start: { x: start, y: y - 2 }, end: { x: lineEnd, y: y - 2 }, thickness: 0.8, color: GREY });
+      if (value) {
+        // The child's own details, printed on the line, shrunk if they are too long to fit.
+        const text = fonts.safe(value);
+        const valueFont = fonts.fontFor(text, true);
+        const room = lineEnd - start - 6;
+        const size = Math.max(7, Math.min(12, (12 * room) / Math.max(1, valueFont.widthOfTextAtSize(text, 12))));
+        page.drawText(text, { x: start + 4, y: y + 1, size, font: valueFont, color: INK });
+      }
     };
     // On every page, so loose pages can be matched to a child.
-    field('Name:', MARGIN, fieldsTop - 16, PAGE_WIDTH - MARGIN);
-    field('Class:', MARGIN, fieldsTop - 42, 200);
-    field('Section:', 215, fieldsTop - 42, 350);
+    field('Name:', MARGIN, fieldsTop - 16, PAGE_WIDTH - MARGIN, paper.child?.name);
+    field('Class:', MARGIN, fieldsTop - 42, 200, paper.child?.classGroup);
+    field('Section:', 215, fieldsTop - 42, 350, paper.child?.section);
     field('Date:', 365, fieldsTop - 42, PAGE_WIDTH - MARGIN);
 
     let y = questionsTop;
@@ -191,7 +203,7 @@ export async function renderAnswerKey(paper: PaperContent): Promise<Uint8Array> 
     }
   };
 
-  print(lines(`Answer key: ${paper.name || 'Untitled paper'}`, 16, { bold: true }));
+  print(lines(`Answer key: ${paper.name || 'Diagnostic paper'}`, 16, { bold: true }));
   y -= 10;
   paper.items.forEach((item, i) => {
     print([
