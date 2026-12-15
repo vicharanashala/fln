@@ -9,8 +9,9 @@ import {
   LAYOUT_ANSWER_FORMATS, LAYOUT_BLOCK_TYPES, LAYOUT_STATUSES,
   type LayoutTemplate,
 } from '../types/layoutTemplate';
-import { levelPrintsFromLayouts } from '../services/layoutTemplateGeneration';
+import { levelTakesLayouts } from '../services/layoutTemplateGeneration';
 import { questionsPerLevel } from '../levelGenerator';
+import { LEVEL_LAYOUTS, ORAL_LEVELS } from '../data/levelLayouts';
 import { ExpressionError, countDistinctQuestions, resolveLayout, validateLayoutTemplate } from '../services/layoutTemplateEngine';
 
 const SUBJECT = 'question layout templates';
@@ -39,7 +40,7 @@ function tooLarge(body: unknown): boolean {
 function levelProblem(conceptId: string | undefined): string | null {
   const level = getLevelForConcept(conceptId ?? '');
   if (!level) return 'Choose a level that exists in the curriculum.';
-  if (!levelPrintsFromLayouts(level.levelNumber)) return `Level ${level.levelNumber} is not printed from layouts yet.`;
+  if (!levelTakesLayouts(level.levelNumber)) return `Level ${level.levelNumber} is not printed from layouts yet.`;
   return null;
 }
 
@@ -54,7 +55,7 @@ export function registerLayoutTemplateRoutes(app: express.Express) {
   app.get('/api/layout-templates/catalog', (req, res) => {
     if (!requireSuperadmin(req, res, SUBJECT)) return;
     const levels = Object.values(CURRICULUM_MAPPING)
-      .filter(l => levelPrintsFromLayouts(l.levelNumber))
+      .filter(l => levelTakesLayouts(l.levelNumber))
       .sort((a, b) => a.levelNumber - b.levelNumber)
       .map(l => ({ levelNumber: l.levelNumber, levelName: l.levelTitle, conceptId: l.conceptId, stage: l.stage, strand: l.strand }));
     res.json({
@@ -63,6 +64,9 @@ export function registerLayoutTemplateRoutes(app: express.Express) {
       answerFormats: LAYOUT_ANSWER_FORMATS,
       blockTypes: LAYOUT_BLOCK_TYPES,
       statuses: LAYOUT_STATUSES,
+      // Ready-made layouts to start from. Not used by any paper until saved and approved.
+      examples: LEVEL_LAYOUTS,
+      oralLevels: ORAL_LEVELS,
       // The builder shows every drawing of a chosen category as a thumbnail (GET /api/svg-library/<id>.svg).
       pictureCatalog: {
         categories: listPictureCategories().map(c => ({

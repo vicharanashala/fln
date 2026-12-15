@@ -16,6 +16,8 @@ import { BlockInspector } from './BlockInspector';
 import { LayoutPreview } from './LayoutPreview';
 import { VariablesEditor } from './VariablesEditor';
 import { STARTERS } from './starters';
+import { DiagnosticPapers } from './DiagnosticPapers';
+import { ScanTests } from './ScanTests';
 import {
   defaultBlock, emptyTemplate, newId,
   type BlockType, type Catalog, type LayoutBlock, type LayoutTemplate, type ResolvedLayout,
@@ -55,6 +57,8 @@ export const TemplateBuilderPanel: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [tab, setTab] = useState<'templates' | 'papers' | 'scans'>('templates');
+  const [paperOpen, setPaperOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -128,7 +132,7 @@ export const TemplateBuilderPanel: React.FC = () => {
       const saved: LayoutTemplate = await res.json();
       setDraft(saved);
       setDirty(false);
-      setNotice(saved.status === 'approved' ? 'Saved and approved. New worksheets for this level will use it.' : 'Saved as a draft. Approve it when it looks right.');
+      setNotice(saved.status === 'approved' ? 'Saved and approved. New papers for this level will use it.' : 'Saved as a draft. Approve it when it looks right.');
       setList(l => [...l.filter(x => x.id !== saved.id), saved]);
     } catch {
       setSaveErrors(['Could not reach the server.']);
@@ -169,15 +173,34 @@ export const TemplateBuilderPanel: React.FC = () => {
 
   // ------------------------------------------------------------ list view
   if (!draft) {
+    const examples = (catalog?.examples ?? []).flatMap(example => {
+      const level = catalog!.levels.find(l => l.conceptId === example.conceptId);
+      if (!level || (levelFilter && example.conceptId !== levelFilter)) return [];
+      return [{ example, level, added: list.some(t => t.conceptId === example.conceptId && t.name === example.name) }];
+    });
     const shown = list
       .filter(t => !levelFilter || t.conceptId === levelFilter)
       .sort((a, b) => (a.levelNumber ?? 0) - (b.levelNumber ?? 0) || a.name.localeCompare(b.name));
     return (
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-6 shadow-sm space-y-5">
         <PageHeader title="Template Builder" desc="Design how each level's question looks on paper — drag blocks, use random numbers and pictures, preview with the answer key" icon={<LayoutIcon className="h-5 w-5" />} />
+        {!paperOpen && (
+          <div role="tablist" aria-label="Template Builder" className="flex gap-1 border-b border-slate-200 dark:border-slate-700">
+            {([['templates', 'Question templates'], ['papers', 'Diagnostic papers'], ['scans', 'Scan test']] as const).map(([id, label]) => (
+              <button
+                key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
+                className={`-mb-px border-b-2 px-3 py-2 text-sm font-semibold ${tab === id ? 'border-indigo-600 text-indigo-700 dark:text-indigo-300' : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         {loading && <div className="text-sm text-slate-500 dark:text-slate-400">Loading…</div>}
         {loadError && <div role="alert" className="text-sm text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg p-3">{loadError}</div>}
-        {!loading && !loadError && (
+        {!loading && !loadError && tab === 'papers' && <DiagnosticPapers levels={catalog?.levels ?? []} onEditing={setPaperOpen} />}
+        {!loading && !loadError && tab === 'scans' && <ScanTests onEditing={setPaperOpen} />}
+        {!loading && !loadError && tab === 'templates' && (
           <>
             <div className="flex flex-wrap items-center gap-2">
               <select aria-label="Filter by level" className={`${input} max-w-xs`} value={levelFilter} onChange={e => setLevelFilter(e.target.value)}>
@@ -220,8 +243,29 @@ export const TemplateBuilderPanel: React.FC = () => {
               </div>
             )}
 
+            {examples.length > 0 && (
+              <section className="space-y-2">
+                <h3 className="text-sm font-bold">Ready-made templates {levelFilter ? 'for this level' : 'for every level'}</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Open one to check it, then choose Save &amp; approve. Only approved templates are printed. “Oral” levels are normally checked by talking to the child, so these are written stand-ins.</p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+                  {examples.map(({ example, level, added }) => (
+                    <button
+                      key={`${example.conceptId} ${example.name}`} type="button" disabled={added}
+                      onClick={() => startNew({ ...example, status: 'draft' })}
+                      className="rounded-lg border border-slate-200 dark:border-slate-700 p-3 text-left enabled:hover:border-indigo-500 disabled:opacity-60"
+                    >
+                      <div className="text-xs font-bold">{example.name}</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        L{level.levelNumber} · {level.levelName}{catalog?.oralLevels.includes(level.levelNumber) ? ' · Oral' : ''}{added ? ' · Already added' : ''}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
             <section className="space-y-2">
-              <h3 className="text-sm font-bold">Start from an example</h3>
+              <h3 className="text-sm font-bold">Start from a general example</h3>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {STARTERS.map(s => (
                   <button key={s.name} type="button" onClick={() => startNew(s)} className="rounded-lg border border-slate-200 dark:border-slate-700 p-3 text-left hover:border-indigo-500">
@@ -252,7 +296,7 @@ export const TemplateBuilderPanel: React.FC = () => {
             <option value="">Choose a level…</option>
             {catalog?.levels.map(l => <option key={l.conceptId} value={l.conceptId}>L{l.levelNumber} · {l.levelName} ({l.conceptId})</option>)}
           </select>
-          <span className="w-64 text-[10px] font-normal text-slate-500 dark:text-slate-400">Only Balvatika levels (19–46) are listed: other levels are not printed from layouts yet.</span>
+          <span className="w-64 text-[10px] font-normal text-slate-500 dark:text-slate-400">Levels 19–60 can be printed on diagnostic papers. Worksheets use templates for Balvatika levels (19–46) only.</span>
         </label>
         <label className="flex flex-col gap-0.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">Question family
           <select className={input} value={draft.questionFamily} onChange={e => edit({ questionFamily: e.target.value })}>

@@ -480,7 +480,7 @@ export function countDistinctQuestions(template: LayoutTemplate, limit: number):
 const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,23}$/;
 const RESERVED = new Set(Object.keys(FUNCTIONS));
 export const MAX_ROWS = 20;
-export const MAX_BLOCKS_PER_ROW = 4;
+export const MAX_BLOCKS_PER_ROW = 6;
 export const MAX_VARIABLES = 12;
 
 /**

@@ -12,7 +12,7 @@
 
 import { randomUUID } from 'crypto';
 import { dbStore, type Question } from '../db';
-import { getLevelForConcept, isBalvatikaStage } from '../config/curriculumMap';
+import { CURRICULUM_MAPPING, getLevelForConcept, isBalvatikaStage } from '../config/curriculumMap';
 import type { LayoutTemplate, ResolvedLayout } from '../types/layoutTemplate';
 import { resolveLayoutWithKey } from './layoutTemplateEngine';
 
@@ -33,6 +33,15 @@ export function stripPreviewMarkup(layout: ResolvedLayout): ResolvedLayout {
  */
 export function levelPrintsFromLayouts(levelNumber: number): boolean {
   return isBalvatikaStage(levelNumber);
+}
+
+/**
+ * Levels a layout can be authored for. Diagnostic papers print from layouts for
+ * Balvatika and Class 1; worksheets do so for Balvatika only (see above).
+ */
+export function levelTakesLayouts(levelNumber: number): boolean {
+  const stage = CURRICULUM_MAPPING[levelNumber]?.stage;
+  return stage === 3 || stage === 4;
 }
 
 export async function generateQuestionsFromLayouts(

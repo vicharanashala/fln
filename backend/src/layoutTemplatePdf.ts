@@ -233,6 +233,64 @@ function rowGeometry(blocks: ResolvedBlock[], width: number, fonts: LayoutFonts)
   return { height: Math.max(0, ...placed.map(p => p.g.height)), placed };
 }
 
+/** The narrowest width at which nothing in the block overlaps or runs past its edge. */
+function minBlockWidth(block: ResolvedBlock, fonts: LayoutFonts): number {
+  const widthOf = (text: string, size: number, bold = false) => {
+    const t = safe(text);
+    return fonts.fontFor(t, bold).widthOfTextAtSize(t, size);
+  };
+  const longestWord = (text: string, size: number, bold = false) =>
+    Math.max(0, ...String(text ?? '').split(/\s+/).map(w => widthOf(w, size, bold)));
+  switch (block.type) {
+    case 'text': return longestWord(block.text, TEXT_SIZE[block.size] ?? 11, block.bold);
+    case 'number': return widthOf(block.value, NUMBER_SIZE[block.size] ?? 20, true) + 16;
+    case 'picture': return block.count > 0 ? PICTURE_SIZE[block.size] ?? 30 : 0;
+    case 'answerBox': return (block.label ? widthOf(block.label, 11) + 6 : 0) + block.boxes * (BOX.w + 4) - 4;
+    case 'mcq': {
+      const widest = Math.max(0, ...block.options.map((o, i) => widthOf(`${String.fromCharCode(65 + i)})  ${o}`, 11))) + 14;
+      return block.layout === 'inline' ? (widest + 6) * block.options.length : widest;
+    }
+    case 'trueFalse': return Math.max(longestWord(block.statement, 11), 70 + 17 + widthOf('False', 10.5));
+    case 'match': {
+      const left = Math.max(0, ...block.left.map((t, i) => widthOf(`${i + 1}. ${t}`, 11))) + 6;
+      const right = Math.max(0, ...block.right.map((t, i) => widthOf(`${String.fromCharCode(65 + i)}. ${t}`, 11))) + 8;
+      return 2 * Math.max(left, right) + 40;
+    }
+    case 'fillBlank': return Math.max(longestWord(block.parts.join(' '), 11), widthOf('________', 11));
+    case 'arrange': {
+      const widest = Math.max(0, ...block.items.map(it => widthOf(it, 12)));
+      // Cells are never wider than 48, whatever room there is.
+      return widest + 4 > 48 ? Infinity : Math.max(block.items.length * (widest + 8) + 4, 100);
+    }
+    case 'spacer':
+    case 'divider': return 0;
+  }
+}
+
+/**
+ * Rearrange a layout so that nothing overlaps at `width`: choices on one line
+ * are stacked, and blocks that share a row get a row each. Rows that already
+ * fit are left as the author made them. Returns null when it still cannot fit.
+ */
+export function fitLayout(layout: ResolvedLayout, width: number, fonts: LayoutFonts): ResolvedLayout | null {
+  const fits = (blocks: ResolvedBlock[]) => blocks.every(b =>
+    minBlockWidth(b, fonts) <= b.span * (width / 12) - (blocks.length > 1 ? COL_GAP : 0));
+  const stack = (b: ResolvedBlock): ResolvedBlock => (b.type === 'mcq' ? { ...b, layout: 'stacked' } : b);
+  const rows: ResolvedLayout['rows'] = [];
+  for (const row of layout.rows) {
+    if (fits(row.blocks)) { rows.push(row); continue; }
+    const stacked = row.blocks.map(stack);
+    if (fits(stacked)) { rows.push({ blocks: stacked }); continue; }
+    for (const block of row.blocks) {
+      const own: ResolvedBlock = { ...block, span: 12 };
+      const choice = [[own], [stack(own)]].find(fits);
+      if (!choice) return null;
+      rows.push({ blocks: choice });
+    }
+  }
+  return { ...layout, rows };
+}
+
 /** Height in points the layout needs at `width`. */
 export function measureLayout(layout: ResolvedLayout, width: number, fonts: LayoutFonts): number {
   return layout.rows.reduce((h, r, i) => h + rowGeometry(r.blocks, width, fonts).height + (i > 0 ? ROW_GAP : 0), 0);

@@ -52,6 +52,10 @@ export interface Catalog {
   questionFamilies: string[];
   answerFormats: string[];
   pictureCatalog: PictureCatalog;
+  /** Ready-made layouts for each level. */
+  examples: Omit<LayoutTemplate, 'status'>[];
+  /** Levels normally checked by talking to the child; their examples are written stand-ins. */
+  oralLevels: number[];
 }
 
 export interface PictureCatalog {
@@ -63,7 +67,7 @@ export interface PictureCatalog {
 /** Where the browser loads a library drawing from (served read-only by the backend). */
 export const drawingUrl = (drawingId: string) => `/api/svg-library/${drawingId}.svg`;
 
-export const MAX_BLOCKS_PER_ROW = 4;
+export const MAX_BLOCKS_PER_ROW = 6;
 
 /** Palette entries, grouped the way an author thinks about a question. */
 export const PALETTE: { group: string; items: { type: BlockType; label: string; hint: string }[] }[] = [

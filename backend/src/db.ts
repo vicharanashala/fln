@@ -9,6 +9,8 @@ import type { StudentCycleLock } from './paperLock';
 import type { ScanQualityResult } from './scanQuality';
 import type { QuestionFamily } from './types/questionTemplateParams';
 import type { LayoutTemplate } from './types/layoutTemplate';
+import type { DiagnosticPaper } from './types/diagnosticPaper';
+import type { ScanTest } from './types/scanTest';
 import type { ErrorType } from './errorClassification';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -227,6 +229,8 @@ extractedResponses: ExtractedResponse[];
   questionTemplates: QuestionTemplate[];
   questionOptions: QuestionOption[];
   layoutTemplates: LayoutTemplate[];
+  diagnosticPapers: DiagnosticPaper[];
+  scanTests: ScanTest[];
   curriculumLevels: CurriculumLevel[];
   studentCycleLocks: StudentCycleLock[];
   generationWindows: WorksheetGenerationWindow[];
@@ -265,6 +269,8 @@ extractedResponses: 'extracted_responses',
   questionTemplates: 'questionTemplates',
   questionOptions: 'questionOptions',
   layoutTemplates: 'layoutTemplates',
+  diagnosticPapers: 'diagnosticPapers',
+  scanTests: 'scanTests',
   curriculumLevels: 'curriculumLevels',
   studentCycleLocks: 'studentCycleLocks',
   generationWindows: 'generationWindows',
@@ -470,6 +476,14 @@ export class DBStore {
           const layoutsColl = db.collection('layoutTemplates');
           await layoutsColl.createIndex({ id: 1 }, { unique: true });
           await layoutsColl.createIndex({ conceptId: 1, status: 1, deletedAt: 1 });
+
+          const papersColl = db.collection('diagnosticPapers');
+          await papersColl.createIndex({ id: 1 }, { unique: true });
+          await papersColl.createIndex({ deletedAt: 1, updatedAt: -1 });
+
+          const scanTestsColl = db.collection('scanTests');
+          await scanTestsColl.createIndex({ id: 1 }, { unique: true });
+          await scanTestsColl.createIndex({ deletedAt: 1, createdAt: -1 });
 
           const optionsColl = db.collection('questionOptions');
           await optionsColl.createIndex({ id: 1 }, { unique: true });
@@ -2647,6 +2661,84 @@ export class DBStore {
     const { id: _ignored, ...rest } = updates as any;
     await this.mongoDb!.collection('layoutTemplates').updateOne({ id }, { $set: rest });
     return this.getLayoutTemplateById(id);
+  }
+
+  // --- Diagnostic Paper Methods (Template Builder) -------------------------
+  // Deleted papers are never returned. See types/diagnosticPaper.ts.
+
+  /** Newest first. With MongoDB the question content is left out: the list does not need it. */
+  async getDiagnosticPapers(): Promise<DiagnosticPaper[]> {
+    if (!this.mongoDb) {
+      return (this.data?.diagnosticPapers || []).filter(p => p.deletedAt == null)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    }
+    return await this.mongoDb!.collection<DiagnosticPaper>('diagnosticPapers')
+      .find({ deletedAt: null }, { projection: { _id: 0, 'items.content': 0 } }).sort({ updatedAt: -1 }).toArray() as unknown as DiagnosticPaper[];
+  }
+
+  async getDiagnosticPaperById(id: string): Promise<DiagnosticPaper | undefined> {
+    if (!this.mongoDb) return (this.data?.diagnosticPapers || []).find(p => p.id === id && p.deletedAt == null);
+    return (await this.mongoDb!.collection<DiagnosticPaper>('diagnosticPapers').findOne({ id, deletedAt: null }, { projection: { _id: 0 } })) || undefined;
+  }
+
+  async addDiagnosticPaper(paper: DiagnosticPaper): Promise<DiagnosticPaper> {
+    if (!this.mongoDb) {
+      if (this.data) {
+        (this.data.diagnosticPapers ||= []).push(paper);
+        await this.save();
+      }
+      return paper;
+    }
+    await this.mongoDb!.collection('diagnosticPapers').insertOne({ ...paper });
+    return paper;
+  }
+
+  async updateDiagnosticPaper(id: string, updates: Partial<Omit<DiagnosticPaper, 'id'>>): Promise<void> {
+    if (!this.mongoDb) {
+      const paper = this.data?.diagnosticPapers?.find(p => p.id === id);
+      if (!paper) return;
+      Object.assign(paper, updates);
+      await this.save();
+      return;
+    }
+    await this.mongoDb!.collection('diagnosticPapers').updateOne({ id }, { $set: updates });
+  }
+
+  // --- Scan Test Methods (Template Builder) --------------------------------
+  // Deleted tests are never returned. See types/scanTest.ts.
+
+  async getScanTests(): Promise<ScanTest[]> {
+    if (!this.mongoDb) {
+      return (this.data?.scanTests || []).filter(t => t.deletedAt == null).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+    return await this.mongoDb!.collection<ScanTest>('scanTests')
+      .find({ deletedAt: null }, { projection: { _id: 0 } }).sort({ createdAt: -1 }).toArray() as ScanTest[];
+  }
+
+  async getScanTestById(id: string): Promise<ScanTest | undefined> {
+    if (!this.mongoDb) return (this.data?.scanTests || []).find(t => t.id === id && t.deletedAt == null);
+    return (await this.mongoDb!.collection<ScanTest>('scanTests').findOne({ id, deletedAt: null }, { projection: { _id: 0 } })) || undefined;
+  }
+
+  async addScanTest(test: ScanTest): Promise<void> {
+    if (!this.mongoDb) {
+      if (!this.data) return;
+      (this.data.scanTests ||= []).push(test);
+      await this.save();
+      return;
+    }
+    await this.mongoDb!.collection('scanTests').insertOne({ ...test });
+  }
+
+  async updateScanTest(id: string, updates: Partial<Pick<ScanTest, 'rows' | 'deletedAt'>>): Promise<void> {
+    if (!this.mongoDb) {
+      const test = this.data?.scanTests?.find(t => t.id === id);
+      if (!test) return;
+      Object.assign(test, updates);
+      await this.save();
+      return;
+    }
+    await this.mongoDb!.collection('scanTests').updateOne({ id }, { $set: updates });
   }
 
   // --- Question Option Methods -------------------------------------------
@@ -5012,6 +5104,8 @@ extractedResponses: [],
             questionOptions: [],
       // Authored by a real Superadmin in the Template Builder; nothing to seed.
       layoutTemplates: [],
+      diagnosticPapers: [],
+      scanTests: [],
       // Populated by `npm run seed:levels`, not by the demo seed — the
       // curriculum is real data with one source, not fixture content.
       curriculumLevels: [],
