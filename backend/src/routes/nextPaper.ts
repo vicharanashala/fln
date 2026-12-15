@@ -8,6 +8,7 @@ import { CURRICULUM_MAPPING } from '../config/curriculumMap';
 import { levelTakesLayouts } from '../services/layoutTemplateGeneration';
 import { NextPaperError, buildNextPaper, type NextPaper } from '../services/nextPaper';
 import { pendingLevelsOf } from '../services/pendingLevels';
+import { buildProgress } from '../services/studentProgress';
 
 type AuthUser = NonNullable<ReturnType<typeof getAuthUser>>;
 
@@ -46,6 +47,44 @@ async function deliver(res: express.Response, user: AuthUser, student: Student, 
 const levelInfo = (levelNumber: number) => ({ levelNumber, levelName: CURRICULUM_MAPPING[levelNumber]?.levelTitle ?? `Level ${levelNumber}` });
 
 export function registerNextPaperRoutes(app: express.Express) {
+  // The child's progress for the teacher: every level they have been asked about (required or cleared, with
+  // attempts) and each graded paper. No answers and no answer keys.
+  app.get('/api/students/:id/progress', async (req, res) => {
+    const user = getAuthUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+    const student = await dbStore.getStudentById(req.params.id);
+    if (!student) return res.status(404).json({ error: 'Student not found.' });
+    if (!(await canAccessStudent(user, student))) return res.status(403).json({ error: 'Forbidden.' });
+    res.json(await buildProgress(student, await dbStore.getEvaluationReports({ studentIds: [student.id] })));
+  });
+
+  // The class view: for each listed child, the levels still required, how many are cleared and when they were last
+  // assessed. Worked out from each child's graded papers, the same way as the single-child progress.
+  app.post('/api/students/progress-summary', async (req, res) => {
+    const user = getAuthUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+    const ids = req.body?.studentIds;
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 500 || ids.some(id => typeof id !== 'string')) {
+      return res.status(400).json({ error: 'studentIds must be a list of 1 to 500 student ids.' });
+    }
+    const allowed = [];
+    for (const id of new Set<string>(ids)) {
+      const student = await dbStore.getStudentById(id);
+      if (student && (await canAccessStudent(user, student))) allowed.push(student);
+    }
+    const reports = await dbStore.getEvaluationReports({ studentIds: allowed.map(s => s.id) });
+    const summaries: Record<string, { pending: number[]; clearedCount: number; lastAssessedAt: string | null }> = {};
+    for (const student of allowed) {
+      const progress = await buildProgress(student, reports.filter(r => r.studentId === student.id));
+      summaries[student.id] = {
+        pending: progress.levels.filter(l => l.status === 'pending').map(l => l.levelNumber),
+        clearedCount: progress.summary.clearedCount,
+        lastAssessedAt: progress.summary.lastAssessedAt,
+      };
+    }
+    res.json({ summaries });
+  });
+
   // Where the child stands: the levels they must still clear (mandatory in the next paper), the levels
   // they have cleared, and the levels a teacher may add. No answers, no answer keys.
   app.get('/api/students/:id/assessment-state', async (req, res) => {

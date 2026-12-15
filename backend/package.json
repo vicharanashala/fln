@@ -28,6 +28,7 @@
     "test:vision-model": "tsx --test src/services/visionModel.test.ts",
     "test:level-progression": "tsx --test tests/level-progression.test.ts",
     "test:next-paper": "tsx --test tests/next-paper.test.ts",
+    "test:student-progress": "tsx --test tests/student-progress.test.ts",
     "test:search-index": "tsx --test tests/students-search-index.test.ts",
     "test:student-create": "tsx --test tests/create-student-from-data.test.ts",
     "test:school-geography": "tsx --test tests/school-geography.test.ts",

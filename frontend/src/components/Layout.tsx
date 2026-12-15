@@ -155,7 +155,8 @@ export const Layout: React.FC<LayoutProps> = ({
           icon: GraduationCap,
           subItems: [
             { name: 'Student List', view: 'student_list' },
-            { name: 'Student Profile', view: 'student_profile' }
+            { name: 'Student Profile', view: 'student_profile' },
+            { name: 'Class Progress', view: 'student_progress' }
           ]
         });
         list.push({ name: 'Worksheets', view: 'worksheets', icon: ClipboardList });
