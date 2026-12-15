@@ -17,6 +17,7 @@ import { directPrerequisites, describeConcept } from '../competencyPrerequisites
 import { callVisionModel, visionProvider, visionModelName, visionLabel, visionEnvKey } from '../services/visionModel';
 import { analyzeScanQuality } from '../scanQuality';
 import { calculateStandardAdvancement } from '../gradeLevelCalculator';
+import { levelAfterPass } from '../services/levelProgression';
 import { computeRootCauseAnalysis } from '../rootCauseAnalysis';
 import { matchesChoiceLetter } from '../answerMatching';
 import { getCloudKey, runCloudOcrOnImage, setCloudKey } from '../services/sheetReader';
@@ -644,7 +645,11 @@ export function registerEvaluationRoutes(app: express.Express) {
       evaluation.score
     );
 
-    const recommendedLevel = advancement.newLevel;
+    // When the child moves up, skip levels their diagnostic already showed they know,
+    // so the next sheet is the next level that still needs work.
+    const recommendedLevel = advancement.newLevel > student.currentLevel
+      ? await levelAfterPass(student.id, advancement.newLevel)
+      : advancement.newLevel;
     const newSubLevel = advancement.newSubLevel;
 
 

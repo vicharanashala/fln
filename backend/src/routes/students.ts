@@ -12,6 +12,7 @@ import { resolvePrerequisites, describeConcept, directPrerequisites } from '../c
 import { CURRICULUM_MAPPING } from '../config/curriculumMap';
 import { computeStudentDisplayId } from '../displayId';
 import { generateStudentId } from '../idGenerator';
+import { levelAfterPass } from '../services/levelProgression';
 // #402 follow-up: extracted into ../rootCauseAnalysis.ts as
 // computeRootCauseAnalysis so routes/evaluation.ts can use the exact same
 // logic — see that module for the full history (FLN #458, #459). Re-exported
@@ -901,6 +902,9 @@ export function registerStudentRoutes(app: express.Express) {
       // Capped at 59, not 93: worksheet generation still throws UnknownLevelError above 59.
       const maxLevel = Math.max(0, ...assessedLevels);
       recommendedLevel = Math.min(59, maxLevel + 1);
+      // Skip levels an earlier diagnostic already showed the child knows; stop at the
+      // next level that failed or was never checked.
+      recommendedLevel = await levelAfterPass(student.id, recommendedLevel, new Date().toISOString());
     }
     pipelineDetail = readPipelineDetail({}, questions, answers);
     narrative = `Determined locally: student solved ${score}/${questions.length} questions correctly. Placed at Level ${recommendedLevel} using Weakest-Level Mapping.`;
