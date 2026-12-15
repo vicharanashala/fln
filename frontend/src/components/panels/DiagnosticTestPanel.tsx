@@ -9,7 +9,7 @@ import React, { useState, useEffect } from 'react';
 import { Student, User } from '../../types';
 import { PageHeader } from './PanelShared';
 import { ShieldAlert, CheckCircle2, Upload, FileText } from 'lucide-react';
-import { apiFetch } from '../../services/apiClient';
+import { apiFetch, withBase } from '../../services/apiClient';
 import { parseCSVText, FLNLevelReferenceModal } from '../RoleDashboards';
 import { BulkDiagnosticWorkflow } from '../BulkDiagnosticWorkflow';
 import { ResultsEntryCard } from './ResultsEntryCard';
@@ -128,19 +128,26 @@ export const DiagnosticTestPanel: React.FC<DiagnosticTestPanelProps> = ({ studen
           // we do NOT keep the URL around for re-download.
           if (pdfUrl) {
             try {
-              const pdfRes = await fetch(pdfUrl, { headers: { Authorization: `Bearer ${token}` } });
-              if (pdfRes.ok) {
-                const blob = await pdfRes.blob();
-                const blobUrl = window.URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = blobUrl;
-                a.download = `${target.name.replace(/\s+/g, '_')}_diagnostic.pdf`;
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
-                // Defer revoke so the browser has time to start the download
-                setTimeout(() => window.URL.revokeObjectURL(blobUrl), 30000);
+              // withBase: the backend returns a root-relative path ("/output/..."),
+              // but the app can be served under a sub-path ("/fln/"). Without it the
+              // request goes to the main site and comes back as an HTML page.
+              const pdfRes = await fetch(withBase(pdfUrl), { headers: { Authorization: `Bearer ${token}` } });
+              // Only save it if it really is a PDF. A "200 OK" web page saved as .pdf
+              // is what produced "Failed to load PDF document".
+              if (!pdfRes.ok || !(pdfRes.headers.get('content-type') || '').toLowerCase().includes('pdf')) {
+                failed.push({ studentId: target.id, studentName: target.name, reason: 'The PDF could not be fetched from the server. Re-try.' });
+                continue;
               }
+              const blob = await pdfRes.blob();
+              const blobUrl = window.URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = blobUrl;
+              a.download = `${target.name.replace(/\s+/g, '_')}_diagnostic.pdf`;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              // Defer revoke so the browser has time to start the download
+              setTimeout(() => window.URL.revokeObjectURL(blobUrl), 30000);
             } catch {
               // Download trigger failed; the paper is still on the server.
               // Don't add to succeeded list because the teacher has no copy.
