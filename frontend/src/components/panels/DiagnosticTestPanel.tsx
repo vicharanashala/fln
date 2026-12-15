@@ -21,6 +21,28 @@ interface DiagnosticTestPanelProps {
   refreshStudents: () => void;
 }
 
+/** Classes in teaching order, so the class filter lists them the way a teacher expects. */
+const CLASS_ORDER = ['Preschool 1', 'Preschool 2', 'Balvatika', 'Class 1', 'Class 2', 'Class 3', 'Class 4'];
+const classRank = (classGroup: string) => {
+  const i = CLASS_ORDER.indexOf(classGroup);
+  return i === -1 ? CLASS_ORDER.length : i;
+};
+const isBalvatika = (classGroup: string) => classGroup.trim().toLowerCase() === 'balvatika';
+const isPreschool = (classGroup: string) => /^preschool/i.test(classGroup.trim());
+
+/** Save a PDF that arrived as base64 (the paper and its answer key come back in the response). */
+function downloadBase64Pdf(base64: string, fileName: string) {
+  const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+  const url = window.URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => window.URL.revokeObjectURL(url), 30000);
+}
+
 export const DiagnosticTestPanel: React.FC<DiagnosticTestPanelProps> = ({ students, currentUser, token, refreshStudents }) => {
   const pending = students.filter(s => s.levelHistory.length === 0);
   const completed = students.filter(s => s.levelHistory.length > 0);
@@ -56,6 +78,10 @@ export const DiagnosticTestPanel: React.FC<DiagnosticTestPanelProps> = ({ studen
   // reads it (TDZ would crash the whole component on render).
   const [studentLocks, setStudentLocks] = useState<Record<string, { generatedByEmail: string; createdAt: string }>>({});
   const pendingStudents = students.filter(s => !studentLocks[s.id]);
+  // Which class's children the list shows. A teacher with Balvatika and Class 1 in one school picks one at a time.
+  const [classFilter, setClassFilter] = useState('all');
+  const classesPresent = [...new Set(pendingStudents.map(s => s.classGroup))].sort((a, b) => classRank(a) - classRank(b) || a.localeCompare(b));
+  const visibleStudents = classFilter === 'all' ? pendingStudents : pendingStudents.filter(s => s.classGroup === classFilter);
 
   const refreshLocks = () => {
     apiFetch('/api/students/locks', { headers: { Authorization: `Bearer ${token}` } })
@@ -112,6 +138,33 @@ export const DiagnosticTestPanel: React.FC<DiagnosticTestPanelProps> = ({ studen
       const target = students.find(s => s.id === studentId);
       if (!target) {
         failed.push({ studentId, studentName: '(unknown)', reason: 'Student not found in local list.' });
+        continue;
+      }
+      // Preschool has no diagnostic yet. The old generator reads the class number from the name and would print a Class 1 paper.
+      if (isPreschool(target.classGroup)) {
+        failed.push({ studentId: target.id, studentName: target.name, reason: `${target.classGroup} has no diagnostic paper yet.` });
+        continue;
+      }
+      // Balvatika: a short paper from the approved templates, one question from each of five levels of the class.
+      if (isBalvatika(target.classGroup)) {
+        try {
+          const res = await apiFetch(`/api/students/${encodeURIComponent(target.id)}/class-diagnostic`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ questions: 5 }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            failed.push({ studentId: target.id, studentName: target.name, reason: data.error || `HTTP ${res.status}` });
+            continue;
+          }
+          const base = target.name.replace(/\s+/g, '_');
+          downloadBase64Pdf(data.paperPdfBase64, `${base}_diagnostic.pdf`);
+          downloadBase64Pdf(data.keyPdfBase64, `${base}_answer_key.pdf`);
+          succeeded.push({ studentId: target.id, studentName: target.name, mockMode: false });
+        } catch {
+          failed.push({ studentId: target.id, studentName: target.name, reason: 'Network error.' });
+        }
         continue;
       }
       try {
@@ -182,10 +235,10 @@ export const DiagnosticTestPanel: React.FC<DiagnosticTestPanelProps> = ({ studen
     setSingleError('');
   };
   const toggleAllPending = () => {
-    if (selectedStudentIds.length === pendingStudents.length) {
+    if (selectedStudentIds.length === visibleStudents.length) {
       setSelectedStudentIds([]);
     } else {
-      setSelectedStudentIds(pendingStudents.map(s => s.id));
+      setSelectedStudentIds(visibleStudents.map(s => s.id));
     }
     setMultiResult(null);
     setSingleError('');
@@ -262,25 +315,44 @@ export const DiagnosticTestPanel: React.FC<DiagnosticTestPanelProps> = ({ studen
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
-              Select students ({selectedStudentIds.length} of {pendingStudents.length} pending)
+              Select students ({selectedStudentIds.length} of {visibleStudents.length} pending)
             </label>
-            {pendingStudents.length > 0 && (
+            {visibleStudents.length > 0 && (
               <button
                 type="button"
                 onClick={toggleAllPending}
                 className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400 hover:underline"
               >
-                {selectedStudentIds.length === pendingStudents.length ? 'Deselect all' : 'Select all pending'}
+                {selectedStudentIds.length === visibleStudents.length ? 'Deselect all' : 'Select all pending'}
               </button>
             )}
           </div>
-          {pendingStudents.length === 0 ? (
+          {classesPresent.length > 1 && (
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Class">
+              {['all', ...classesPresent].map(c => {
+                const count = c === 'all' ? pendingStudents.length : pendingStudents.filter(s => s.classGroup === c).length;
+                const on = classFilter === c;
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => { setClassFilter(c); setSelectedStudentIds([]); setMultiResult(null); setSingleError(''); }}
+                    className={`text-xs font-semibold px-3 py-1.5 rounded-full border cursor-pointer ${on ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700'}`}
+                  >
+                    {c === 'all' ? 'All classes' : c} ({count})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {visibleStudents.length === 0 ? (
             <p className="text-xs text-slate-400 dark:text-slate-500 text-center py-6 border border-dashed border-slate-200 dark:border-slate-700 rounded-lg">
               All students have a diagnostic on file. See Completed Diagnostics below.
             </p>
           ) : (
             <div className="max-h-64 overflow-y-auto border border-slate-200 dark:border-slate-700 rounded-lg divide-y divide-slate-100 dark:divide-slate-800">
-              {pendingStudents.map(s => (
+              {visibleStudents.map(s => (
                 <label
                   key={s.id}
                   className="flex items-center gap-3 px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer"
