@@ -26,7 +26,7 @@ await new Promise<void>(r => ollama.listen(0, '127.0.0.1', () => r()));
 process.env.OLLAMA_API_URL = `http://127.0.0.1:${(ollama.address() as AddressInfo).port}`;
 process.env.GEMINI_API_URL = `${process.env.OLLAMA_API_URL}/google`;
 for (const k of ['GEMINI_API_KEY', 'GOOGLE_AI_API_KEY', 'GEMMA_MODEL', 'OLLAMA_MODEL', 'VISION_PROVIDER']) delete process.env[k];
-process.env.GEMINI_BUSY_WAIT_MS = '5';
+process.env.VISION_RETRY_DELAY_MS = '5';
 let busy = 0;
 
 const { dbStore, UserRole } = await import('../src/db');

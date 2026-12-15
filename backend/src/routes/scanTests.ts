@@ -56,7 +56,7 @@ function explain(error: string, key: string): string {
   if (/high demand|overloaded|unavailable|503/i.test(error)) return 'Google’s free service is too busy right now. Your pages are still here: try again in a few minutes.';
   if (/quota|rate limit|resource.?exhausted|429/i.test(error)) return `The free limit was reached. Wait a minute and try again, or use fewer pages. (${error.slice(0, 200)})`;
   if (/pymupdf|rasteriz/i.test(error)) return 'This server cannot read PDFs yet. Upload photos of the pages instead.';
-  if (/abort|timeout/i.test(error)) return 'Gemma took longer than 5 minutes. Try again, or try with fewer pages.';
+  if (/abort|timeout|too long/i.test(error)) return 'Gemma took longer than 5 minutes. Try again, or try with fewer pages.';
   return `The sheet could not be read: ${error}`;
 }
 
@@ -116,7 +116,7 @@ export function registerScanTestRoutes(app: express.Express) {
     if (!apiKey) return res.status(503).json({ error: `No key is set for this reader. Add ${reader.key} to backend/.env and restart the server.` });
 
     const isPdf = files[0].startsWith('data:application/pdf');
-    const { status, body } = await runCloudOcrOnImage(isPdf ? files[0] : files, PROVIDER, apiKey, paper.items.length, { service: reader.id, signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
+    const { status, body } = await runCloudOcrOnImage(isPdf ? files[0] : files, PROVIDER, apiKey, paper.items.length, { service: reader.id, timeoutMs: READ_TIMEOUT_MS });
     if (status !== 200) return res.status(502).json({ error: explain(String(body?.error ?? `HTTP ${status}`), reader.key) });
     if (!body.structured) return res.status(502).json({ error: `Gemma replied, but not in a form that can be used (${body.structuredError}). Try again.` });
 

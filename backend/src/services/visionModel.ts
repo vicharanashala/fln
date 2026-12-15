@@ -42,7 +42,8 @@ export interface VisionRequest {
   apiKey: string;
   /** Defaults to VISION_PROVIDER. Superadmin scan tests may pick the other one. */
   provider?: VisionProvider;
-  signal?: AbortSignal;
+  /** Time for the whole call. A paper of many pages needs more than the default. */
+  timeoutMs?: number;
 }
 
 export interface VisionResponse {
@@ -60,7 +61,7 @@ async function callOllama(req: VisionRequest): Promise<VisionResponse> {
   const apiBase = process.env.OLLAMA_API_URL || 'https://ollama.com/api/chat';
   const res = await fetch(apiBase, {
     method: 'POST',
-    signal: req.signal,
+    signal: req.timeoutMs ? AbortSignal.timeout(req.timeoutMs) : undefined,
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + req.apiKey },
     body: JSON.stringify({
       model: visionModelName('ollama'),
@@ -77,39 +78,73 @@ async function callOllama(req: VisionRequest): Promise<VisionResponse> {
   return { ok: true, status: res.status, text: json?.message?.content ? String(json.message.content) : '' };
 }
 
+// Google answers 429/500/503/504 when it is overloaded or rate limiting. These
+// usually clear within seconds, so retry a couple of times before giving up.
+const RETRYABLE_STATUS = new Set([429, 500, 503, 504]);
+const MAX_ATTEMPTS = 3;
+
+// The website's reverse proxy gives up after about 60 s and returns an HTML page
+// the browser cannot read. Answer with a clear error before that happens: the
+// whole call (all attempts together) gets this budget. VISION_TIMEOUT_MS overrides.
+function timeBudgetMs(): number {
+  const v = Number(process.env.VISION_TIMEOUT_MS);
+  return Number.isFinite(v) && v > 0 ? v : 50_000;
+}
+
+function retryDelayMs(attempt: number): number {
+  const base = Number(process.env.VISION_RETRY_DELAY_MS);
+  const unit = Number.isFinite(base) && base >= 0 ? base : 2000;
+  return unit * attempt; // 2 s, then 4 s
+}
+
 /** Photos can be PNG or WebP even when the caller says JPEG; the first bytes tell. */
 const imageType = (base64: string, fallback: string) =>
   base64.startsWith('iVBOR') ? 'image/png' : base64.startsWith('UklG') ? 'image/webp' : base64.startsWith('/9j/') ? 'image/jpeg' : fallback;
 
-/** The free Google service is often briefly too busy (503). Wait and ask again before giving up. */
-const BUSY_RETRIES = 4;
-const busyWaitMs = () => Number(process.env.GEMINI_BUSY_WAIT_MS ?? 15_000);
-
 async function callGoogle(req: VisionRequest): Promise<VisionResponse> {
+  const deadline = Date.now() + (req.timeoutMs ?? timeBudgetMs());
+  let last: VisionResponse = { ok: false, status: 0, text: '', error: 'no attempt made' };
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    last = await callGoogleOnce(req, remaining);
+    if (last.ok || !RETRYABLE_STATUS.has(last.status) || attempt === MAX_ATTEMPTS) return last;
+    const wait = retryDelayMs(attempt);
+    if (Date.now() + wait >= deadline) return last; // no time left for another try
+    await new Promise(resolve => setTimeout(resolve, wait));
+  }
+  return last.status === 0
+    ? { ok: false, status: 504, text: '', error: 'The scanning service took too long to answer. Please try again in a minute.' }
+    : last;
+}
+
+async function callGoogleOnce(req: VisionRequest, timeoutMs: number): Promise<VisionResponse> {
   const base = (process.env.GEMINI_API_URL || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
   const url = `${base}/v1beta/models/${encodeURIComponent(visionModelName('google'))}:generateContent`;
   const mime = req.mimeType || 'image/jpeg';
-  const ask = () => fetch(url, {
-    method: 'POST',
-    signal: req.signal,
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': req.apiKey },
-    body: JSON.stringify({
-      contents: [{
-        role: 'user',
-        parts: [
-          { text: req.prompt },
-          ...req.imagesBase64.map(data => ({ inline_data: { mime_type: imageType(data, mime), data } })),
-        ],
-      }],
-      // No JSON-mode flag: Gemma's support for it is not documented. The prompt asks
-      // for JSON and the callers already strip ```json fences.
-      generationConfig: { temperature: 0 },
-    }),
-  });
-  let res = await ask();
-  for (let i = 0; i < BUSY_RETRIES && res.status === 503; i++) {
-    await new Promise(r => setTimeout(r, busyWaitMs()));
-    res = await ask();
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': req.apiKey },
+      body: JSON.stringify({
+        contents: [{
+          role: 'user',
+          parts: [
+            { text: req.prompt },
+            ...req.imagesBase64.map(data => ({ inline_data: { mime_type: imageType(data, mime), data } })),
+          ],
+        }],
+        // No JSON-mode flag: Gemma's support for it is not documented. The prompt asks
+        // for JSON and the callers already strip ```json fences.
+        generationConfig: { temperature: 0 },
+      }),
+    });
+  } catch (e: any) {
+    // AbortSignal.timeout rejects with a TimeoutError; anything else is a network failure.
+    const timedOut = e?.name === 'TimeoutError' || e?.name === 'AbortError';
+    return { ok: false, status: timedOut ? 504 : 502, text: '', error: timedOut ? 'The scanning service took too long to answer. Please try again in a minute.' : 'Could not reach the scanning service: ' + (e?.message || e) };
   }
   const json: any = await res.json().catch(() => ({}));
   if (!res.ok) {

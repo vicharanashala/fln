@@ -54,7 +54,7 @@ export const runCloudOcrOnImage = async (
   provider: string,
   apiKey: string,
   expectedCount?: number,
-  opts: { signal?: AbortSignal; service?: VisionProvider } = {},
+  opts: { timeoutMs?: number; service?: VisionProvider } = {},
 ): Promise<{ status: number; body: any }> => {
   // Several data URLs are page photos of one sheet, already images; a single one may be a PDF.
   const photos = Array.isArray(source) ? source : null;
@@ -317,7 +317,7 @@ export const runCloudOcrOnImage = async (
               ].join('\n');
 
       // Several images are the pages of one sheet; the prompt asks for one JSON object for all of them.
-      const asked = await callVisionModel({ prompt: ocrPrompt, imagesBase64: imageBase64s, mimeType: mimeUsed, apiKey, provider: service, signal: opts.signal });
+      const asked = await callVisionModel({ prompt: ocrPrompt, imagesBase64: imageBase64s, mimeType: mimeUsed, apiKey, provider: service, timeoutMs: opts.timeoutMs });
       if (!asked.ok) return { status: 502, body: { error: visionLabel(service) + ': ' + asked.error } };
       const rawText = asked.text;
       // Parse the model's row_N schema. Keep the existing flat `answers[]`
