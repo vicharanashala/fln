@@ -24,6 +24,11 @@ interface Placement {
   subLevel: number | null;
 }
 
+interface LevelInfo { levelNumber: number; levelName: string }
+interface PendingLevel extends LevelInfo { attempts: number; fails: number; covered: boolean }
+interface ClearedLevel extends LevelInfo { attempts: number; lastAt: string }
+/** Where a child stands: levels they must still clear, levels cleared, and levels a teacher may add. */
+interface AssessmentState { pending: PendingLevel[]; cleared: ClearedLevel[]; addableLevels: LevelInfo[] }
 interface NextPaperLevel { levelNumber: number; levelName: string; count: number }
 interface NextPaperShortfall { levelNumber: number; levelName: string; requested: number; added: number }
 interface NextPaperBuilt {
@@ -69,11 +74,23 @@ export const ResultsEntryCard: React.FC<ResultsEntryCardProps> = ({ students, to
   // The child's level (from the saved paper, then from the placement) decides whether a next paper can be built.
   const [paperLevel, setPaperLevel] = useState<number | null>(null);
   const [perLevel, setPerLevel] = useState(2);
+  const [assessment, setAssessment] = useState<AssessmentState | null>(null);
+  // Levels the teacher adds on top of the child's pending ones.
+  const [extraLevels, setExtraLevels] = useState<number[]>([]);
   const [nextPaper, setNextPaper] = useState<NextPaperBuilt | null>(null);
   const [nextLoading, setNextLoading] = useState(false);
   const [nextError, setNextError] = useState('');
 
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+
+  const loadAssessment = async (id: string) => {
+    try {
+      const res = await apiFetch(`/api/students/${encodeURIComponent(id)}/assessment-state`, { headers });
+      setAssessment(res.ok ? await res.json() : null);
+    } catch {
+      setAssessment(null);
+    }
+  };
 
   const pickStudent = async (id: string, keepNextPaper = false) => {
     setStudentId(id);
@@ -86,8 +103,11 @@ export const ResultsEntryCard: React.FC<ResultsEntryCardProps> = ({ students, to
       setNextPaper(null);
       setNextError('');
       setPaperLevel(null);
+      setExtraLevels([]);
     }
+    setAssessment(null);
     if (!id) return;
+    loadAssessment(id);
     setLoading(true);
     try {
       const res = await apiFetch(`/api/students/${encodeURIComponent(id)}/diagnostic/paper`, { headers });
@@ -132,6 +152,9 @@ export const ResultsEntryCard: React.FC<ResultsEntryCardProps> = ({ students, to
         subLevel: report.recommendedSubLevel ?? null,
       });
       setPaperLevel(typeof report.recommendedLevel === 'number' ? report.recommendedLevel : paperLevel);
+      // The paper just graded is finished; its download links and summary no longer apply.
+      setNextPaper(null);
+      loadAssessment(studentId);
       refreshStudents();
     } catch {
       setError('Network error saving the results.');
@@ -172,7 +195,7 @@ export const ResultsEntryCard: React.FC<ResultsEntryCardProps> = ({ students, to
         {
           method: 'POST',
           headers,
-          body: JSON.stringify(kind === 'diagnostic' ? { questions: DIAGNOSTIC_QUESTIONS } : { questionsPerLevel: perLevel }),
+          body: JSON.stringify(kind === 'diagnostic' ? { questions: DIAGNOSTIC_QUESTIONS } : { questionsPerLevel: perLevel, extraLevels }),
         },
       );
       const data = await res.json();
@@ -198,7 +221,8 @@ export const ResultsEntryCard: React.FC<ResultsEntryCardProps> = ({ students, to
     }
   };
 
-  const canBuildNext = !!studentId && (paperLevel !== null || placement !== null);
+  const canBuildNext = !!studentId && (paperLevel !== null || placement !== null || (assessment?.pending.length ?? 0) > 0);
+  const toggleExtra = (level: number) => setExtraLevels(prev => (prev.includes(level) ? prev.filter(l => l !== level) : [...prev, level].sort((a, b) => a - b)));
 
   return (
     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-6 shadow-sm space-y-4">
@@ -273,7 +297,7 @@ export const ResultsEntryCard: React.FC<ResultsEntryCardProps> = ({ students, to
       {studentId && (
         <div className="space-y-3 border border-indigo-200 dark:border-indigo-800 rounded-lg p-4">
           <p className="text-sm text-slate-800 dark:text-slate-100">
-            <strong>Build a paper</strong>. First a short diagnostic ({DIAGNOSTIC_QUESTIONS} questions, each from a different level of the child's class). Once it is marked, the wrong answers name the levels the child missed, and the next paper is made of new questions from exactly those levels.
+            <strong>Build a paper</strong>. First a short diagnostic ({DIAGNOSTIC_QUESTIONS} questions, each from a different level of the child's class). Every level the child gets wrong stays on their required list until they get it fully right. The next paper always includes the required levels, and you can add more.
           </p>
           <div className="flex flex-wrap items-center gap-3">
             <button
@@ -286,7 +310,7 @@ export const ResultsEntryCard: React.FC<ResultsEntryCardProps> = ({ students, to
             {canBuildNext && (
               <>
                 <label className="text-xs font-mono text-slate-500 dark:text-slate-400">
-                  Questions per missed level{' '}
+                  Questions per level{' '}
                   <select
                     value={perLevel}
                     onChange={(e) => setPerLevel(Number(e.target.value))}
@@ -300,11 +324,48 @@ export const ResultsEntryCard: React.FC<ResultsEntryCardProps> = ({ students, to
                   disabled={nextLoading}
                   className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-sm px-4 py-2.5 rounded-lg cursor-pointer"
                 >
-                  {nextLoading ? 'Building…' : 'Build next paper from missed levels'}
+                  {nextLoading ? 'Building…' : 'Build next paper'}
                 </button>
               </>
             )}
           </div>
+          {assessment && (assessment.pending.length > 0 || assessment.cleared.length > 0) && (
+            <div className="space-y-2 text-sm text-slate-800 dark:text-slate-100">
+              {assessment.pending.length > 0 && (
+                <div>
+                  <p className="font-semibold">Required levels <span className="font-normal text-xs text-slate-500 dark:text-slate-400">(missed and not cleared yet, always in the next paper)</span></p>
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    {assessment.pending.map(l => (
+                      <span key={l.levelNumber} className="inline-flex items-center gap-1 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 px-2 py-1 text-xs text-amber-800 dark:text-amber-200">
+                        L{l.levelNumber} {l.levelName}
+                        <span className="opacity-70">· tried {l.attempts}x{l.covered ? '' : ' · no templates yet'}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {assessment.cleared.length > 0 && (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Cleared: {assessment.cleared.map(l => `L${l.levelNumber}`).join(', ')}
+                </p>
+              )}
+            </div>
+          )}
+          {canBuildNext && assessment && assessment.addableLevels.length > 0 && (
+            <details className="text-sm text-slate-800 dark:text-slate-100">
+              <summary className="cursor-pointer font-semibold">
+                Add more levels{extraLevels.length > 0 ? ` (${extraLevels.length} added: ${extraLevels.map(l => `L${l}`).join(', ')})` : ''}
+              </summary>
+              <div className="mt-2 grid gap-1 sm:grid-cols-2 max-h-56 overflow-y-auto pr-1">
+                {assessment.addableLevels.map(l => (
+                  <label key={l.levelNumber} className="flex items-center gap-2 text-xs cursor-pointer">
+                    <input type="checkbox" checked={extraLevels.includes(l.levelNumber)} onChange={() => toggleExtra(l.levelNumber)} />
+                    L{l.levelNumber} {l.levelName}
+                  </label>
+                ))}
+              </div>
+            </details>
+          )}
           {nextError && <p className="text-sm text-amber-600 dark:text-amber-400">{nextError}</p>}
           {nextPaper && (
             <div className="space-y-2 text-sm text-slate-800 dark:text-slate-100">
