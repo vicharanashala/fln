@@ -149,3 +149,40 @@ test('Google: a permanent error (bad key) is not retried', async () => {
   assert.equal(n, 1, 'no retry for a 400');
   assert.equal(r.error, 'API key not valid');
 });
+
+test('Google: a call that never answers is cut off with a clear message', async () => {
+  process.env.VISION_PROVIDER = 'google';
+  process.env.VISION_TIMEOUT_MS = '40';
+  // Like a real fetch: stays pending until its abort signal fires.
+  globalThis.fetch = ((_url: any, init: any) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener('abort', () => reject(init.signal.reason));
+  })) as any;
+
+  // AbortSignal.timeout does not keep Node alive by itself (the real server is
+  // kept alive by its HTTP listener), so hold the test process open while waiting.
+  const keepAlive = setTimeout(() => {}, 5000);
+  const t0 = Date.now();
+  const r = await callVisionModel({ prompt: 'p', imagesBase64: ['A'], apiKey: 'k' });
+  clearTimeout(keepAlive);
+
+  assert.equal(r.ok, false);
+  assert.equal(r.status, 504);
+  assert.match(String(r.error), /took too long/);
+  assert.ok(Date.now() - t0 < 2000, 'returns promptly, not after the proxy gives up');
+});
+
+test('Google: retries stop when the time budget is used up', async () => {
+  process.env.VISION_PROVIDER = 'google';
+  process.env.VISION_TIMEOUT_MS = '30';
+  process.env.VISION_RETRY_DELAY_MS = '1000'; // longer than the whole budget
+  let n = 0;
+  globalThis.fetch = (async () => {
+    n += 1;
+    return { ok: false, status: 503, json: async () => ({ error: { message: 'high demand' } }) } as any;
+  }) as any;
+
+  const r = await callVisionModel({ prompt: 'p', imagesBase64: ['A'], apiKey: 'k' });
+
+  assert.equal(n, 1, 'no second attempt when the wait would exceed the budget');
+  assert.equal(r.error, 'high demand');
+});
