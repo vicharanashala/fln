@@ -100,3 +100,52 @@ test('Google errors: API error message and blocked prompts', async () => {
   assert.equal(blocked.ok, false);
   assert.match(String(blocked.error), /blocked: SAFETY/);
 });
+
+test('Google: a temporary "high demand" error is retried and then succeeds', async () => {
+  process.env.VISION_PROVIDER = 'google';
+  process.env.VISION_RETRY_DELAY_MS = '1';
+  let n = 0;
+  globalThis.fetch = (async () => {
+    n += 1;
+    return n < 3
+      ? ({ ok: false, status: 503, json: async () => ({ error: { message: 'This model is currently experiencing high demand.' } }) } as any)
+      : ({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: '{"ok":1}' }] } }] }) } as any);
+  }) as any;
+
+  const r = await callVisionModel({ prompt: 'p', imagesBase64: ['A'], apiKey: 'k' });
+
+  assert.equal(n, 3, 'two retries, then success');
+  assert.equal(r.ok, true);
+  assert.equal(r.text, '{"ok":1}');
+});
+
+test('Google: gives up after 3 attempts and reports Google\'s message', async () => {
+  process.env.VISION_PROVIDER = 'google';
+  process.env.VISION_RETRY_DELAY_MS = '1';
+  let n = 0;
+  globalThis.fetch = (async () => {
+    n += 1;
+    return { ok: false, status: 503, json: async () => ({ error: { message: 'high demand' } }) } as any;
+  }) as any;
+
+  const r = await callVisionModel({ prompt: 'p', imagesBase64: ['A'], apiKey: 'k' });
+
+  assert.equal(n, 3);
+  assert.equal(r.ok, false);
+  assert.equal(r.error, 'high demand');
+});
+
+test('Google: a permanent error (bad key) is not retried', async () => {
+  process.env.VISION_PROVIDER = 'google';
+  process.env.VISION_RETRY_DELAY_MS = '1';
+  let n = 0;
+  globalThis.fetch = (async () => {
+    n += 1;
+    return { ok: false, status: 400, json: async () => ({ error: { message: 'API key not valid' } }) } as any;
+  }) as any;
+
+  const r = await callVisionModel({ prompt: 'p', imagesBase64: ['A'], apiKey: 'k' });
+
+  assert.equal(n, 1, 'no retry for a 400');
+  assert.equal(r.error, 'API key not valid');
+});

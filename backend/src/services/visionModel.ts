@@ -73,7 +73,28 @@ async function callOllama(req: VisionRequest): Promise<VisionResponse> {
   return { ok: true, status: res.status, text: json?.message?.content ? String(json.message.content) : '' };
 }
 
+// Google answers 429/500/503/504 when it is overloaded or rate limiting. These
+// usually clear within seconds, so retry a couple of times before giving up.
+const RETRYABLE_STATUS = new Set([429, 500, 503, 504]);
+const MAX_ATTEMPTS = 3;
+
+function retryDelayMs(attempt: number): number {
+  const base = Number(process.env.VISION_RETRY_DELAY_MS);
+  const unit = Number.isFinite(base) && base >= 0 ? base : 2000;
+  return unit * attempt; // 2 s, then 4 s
+}
+
 async function callGoogle(req: VisionRequest): Promise<VisionResponse> {
+  let last: VisionResponse = { ok: false, status: 0, text: '', error: 'no attempt made' };
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    last = await callGoogleOnce(req);
+    if (last.ok || !RETRYABLE_STATUS.has(last.status) || attempt === MAX_ATTEMPTS) return last;
+    await new Promise(resolve => setTimeout(resolve, retryDelayMs(attempt)));
+  }
+  return last;
+}
+
+async function callGoogleOnce(req: VisionRequest): Promise<VisionResponse> {
   const base = (process.env.GEMINI_API_URL || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
   const url = `${base}/v1beta/models/${encodeURIComponent(visionModelName())}:generateContent`;
   const mime = req.mimeType || 'image/jpeg';

@@ -255,9 +255,9 @@ export const IcrTwoStageScan: React.FC<IcrTwoStageScanProps> = ({
         const providerMsg = data.error || `Cloud OCR HTTP ${res.status}`;
         const adminHint =
           res.status === 503
-            ? ` Admin must set the OLLAMA_API_KEY (or ICR_CLOUD_API_KEY_OLLAMA_GEMMA4) env var or POST a key to /api/icr/cloud-config.`
+            ? ` The scanning key is not set on the server. Ask the admin to set one (OLLAMA_API_KEY, or GEMINI_API_KEY with VISION_PROVIDER=google).`
             : res.status === 502
-            ? ` The upstream Ollama Cloud rejected the request — likely an invalid/revoked key, billing not enabled, or rate limit. Ask the admin to verify the OLLAMA_API_KEY value.`
+            ? ` The scanning service did not accept the request. If the message above says high demand or rate limit, wait a minute and try again. Otherwise ask the admin to check the key and plan for the scanning service.`
             : '';
         if (data.qualityResult) {
           setQualityResult(data.qualityResult);
@@ -417,12 +417,12 @@ export const IcrTwoStageScan: React.FC<IcrTwoStageScanProps> = ({
       <div className="space-y-2">
         <BigButton
           icon={<CloudIcon />}
-          title="Run OCR with Ollama Gemma 4"
+          title="Run OCR with Gemma 4"
           subtitle={
             cloudProvidersConfigured['ollama-gemma4'] === true
-              ? 'Server has OLLAMA_API_KEY configured.'
+              ? 'Scanning key is set on the server.'
               : cloudProvidersConfigured['ollama-gemma4'] === false
-              ? 'No API key — ask admin to set OLLAMA_API_KEY (or ICR_CLOUD_API_KEY_OLLAMA_GEMMA4).'
+              ? 'No scanning key — ask the admin to set one (OLLAMA_API_KEY, or GEMINI_API_KEY with VISION_PROVIDER=google).'
               : 'Checking server configuration…'
           }
           timeTaken={null}
@@ -439,7 +439,7 @@ export const IcrTwoStageScan: React.FC<IcrTwoStageScanProps> = ({
           may come back before that state was set (e.g. file too large). */}
       {cloudError && (
         <ErrorPanel
-          title="Ollama Gemma 4 — Cloud OCR failed"
+          title="Gemma 4 — Cloud OCR failed"
           error={cloudError}
           onRetry={() => runCloudOcr(proceedOverride)}
           onDismiss={() => {
