@@ -14,6 +14,7 @@ import { invalidateFingerprintCache } from './misconceptions';
 import { assignStudentToArchetype } from '../studentArchetypeService';
 import { CURRICULUM_MAPPING } from '../config/curriculumMap';
 import { directPrerequisites, describeConcept } from '../competencyPrerequisites';
+import { callVisionModel, visionProvider, visionModelName, visionLabel, visionEnvKey } from '../services/visionModel';
 import { analyzeScanQuality } from '../scanQuality';
 import { calculateStandardAdvancement } from '../gradeLevelCalculator';
 import { computeRootCauseAnalysis } from '../rootCauseAnalysis';
@@ -38,6 +39,10 @@ export function registerEvaluationRoutes(app: express.Express) {
 
   let _cloudKeyCache = null;
   const getCloudKey = async (provider) => {
+    // VISION_PROVIDER=google reads sheets with Gemma on the Google Gemini API.
+    if (provider === 'ollama-gemma4' && visionProvider() === 'google') {
+      return visionEnvKey() || null;
+    }
     const envKey = process.env['ICR_CLOUD_API_KEY_' + provider.toUpperCase()];
     if (envKey) return envKey;
     // Ollama's convention is to call its key OLLAMA_API_KEY (not
@@ -146,8 +151,7 @@ export function registerEvaluationRoutes(app: express.Express) {
       // Prompt: read ONLY the handwritten value inside each digit-box; ignore
       // printed text. Output a flat { "answers": ["75, null, 89", ...] } array.
       if (provider === 'ollama-gemma4') {
-        const modelName = process.env.OLLAMA_MODEL || 'gemma4:cloud';
-        const apiBase = process.env.OLLAMA_API_URL || 'https://ollama.com/api/chat';
+        const modelName = visionModelName();
 
         // Ollama's vision API only accepts image MIME types. PDFs must be
         // rasterized to PNG first. Multi-page PDFs are rasterized to a
@@ -387,44 +391,18 @@ export function registerEvaluationRoutes(app: express.Express) {
           '- Process ALL pages before writing any output.',
                 ].join('\n');
 
-        const ollamaRes = await fetch(apiBase, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer ' + apiKey,
-          },
-          body: JSON.stringify({
-            model: modelName,
-            messages: [
-              {
-                role: 'user',
-                content: ocrPrompt,
-                // Multiple images = multiple pages of the same student's
-                // answer sheet. The prompt asks for a single unified
-                // JSON object with row numbering continuous across pages.
-                images: imageBase64s,
-              },
-            ],
-            // Force the model to emit valid JSON. Without this, even with
-            // a strong prompt it may wrap the JSON in ```json fences or
-            // add prose the frontend then can't parse.
-            format: 'json',
-            stream: false,
-          }),
-        });
-        const ollamaJson = await ollamaRes.json().catch(() => ({}));
-        if (!ollamaRes.ok) {
-          const msg = (ollamaJson && ollamaJson.error)
-            || ('Ollama Cloud HTTP ' + ollamaRes.status);
-          return { status: 502, body: { error: 'Ollama Cloud: ' + msg } };
+        // Multiple images = multiple pages of the same student's answer sheet.
+        // The prompt asks for a single unified JSON object with row numbering
+        // continuous across pages. callVisionModel talks to Ollama, or to Google
+        // when VISION_PROVIDER=google.
+        const visionRes = await callVisionModel({ prompt: ocrPrompt, imagesBase64: imageBase64s, mimeType: mimeUsed, apiKey });
+        if (!visionRes.ok) {
+          return { status: 502, body: { error: visionLabel() + ': ' + visionRes.error } };
         }
-        // Ollama's /api/chat with format:'json' returns the model's
-        // JSON object as a string under message.content. Parse it; on
-        // any failure (fenced markdown, prose wrapper, etc.) fall back
-        // to the raw text we did receive.
-        const rawText = (ollamaJson && ollamaJson.message && ollamaJson.message.content)
-          ? String(ollamaJson.message.content)
-          : '';
+        // The model returns its JSON object as text. Parse it below; on any
+        // failure (fenced markdown, prose wrapper, etc.) fall back to the raw
+        // text we did receive.
+        const rawText = visionRes.text;
         // Parse the model's row_N schema. Keep the existing flat `answers[]`
                 // shape stable for downstream consumers (the IcrTwoStageScan ->
                 // IcrScanner pipeline reads answers[] by index), and additionally
@@ -670,9 +648,6 @@ export function registerEvaluationRoutes(app: express.Express) {
     if (provider !== 'ollama-gemma4') {
       return { studentName: null, error: 'name extraction only supports ollama-gemma4' };
     }
-    const modelName = process.env.OLLAMA_MODEL || 'gemma4:cloud';
-    const apiBase = process.env.OLLAMA_API_URL || 'https://ollama.com/api/chat';
-
     // Strip the data URL prefix.
     const commaIdx = dataUrl.indexOf(',');
     const base64Body = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
@@ -745,28 +720,11 @@ export function registerEvaluationRoutes(app: express.Express) {
     ].join('\n');
 
     try {
-      const ollamaRes = await fetch(apiBase, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + apiKey,
-        },
-        body: JSON.stringify({
-          model: modelName,
-          messages: [{
-            role: 'user',
-            content: namePrompt,
-            images: imageBase64s,
-          }],
-          format: 'json',
-          stream: false,
-        }),
-      });
-      if (!ollamaRes.ok) {
-        return { studentName: null, error: 'Ollama HTTP ' + ollamaRes.status };
+      const nameRes = await callVisionModel({ prompt: namePrompt, imagesBase64: imageBase64s, mimeType: 'image/jpeg', apiKey });
+      if (!nameRes.ok) {
+        return { studentName: null, error: visionLabel() + ' HTTP ' + nameRes.status };
       }
-      const ollamaJson = await ollamaRes.json().catch(() => ({}));
-      const raw = (ollamaJson && ollamaJson.message && ollamaJson.message.content) || '';
+      const raw = nameRes.text;
       const stripped = String(raw)
         .replace(/^```(?:json)?\s*/i, '')
         .replace(/\s*```\s*$/i, '')
@@ -976,7 +934,7 @@ export function registerEvaluationRoutes(app: express.Express) {
         pageErrors: r.body.pageErrors || {},
         meta: r.body.meta || null,
         provider: r.body.provider,
-        ocrEngine: r.body.ocrEngine || ('Ollama ' + (process.env.OLLAMA_MODEL || 'gemma4:cloud')),
+        ocrEngine: r.body.ocrEngine || (visionLabel() + ' ' + visionModelName()),
         processingTimeMs: Date.now() - chunkT0,
       });
 
