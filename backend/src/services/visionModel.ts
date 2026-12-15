@@ -6,7 +6,9 @@
 // Set VISION_PROVIDER=google to use Gemma through the Google Gemini API
 // instead (key from Google AI Studio). It reuses GEMINI_API_KEY, the same key
 // the text-evaluation code already reads. Optional: GEMMA_MODEL (default
-// gemma-4-31b-it) and GEMINI_API_URL (default https://generativelanguage.googleapis.com).
+// gemma-4-31b-it), GEMMA_FALLBACK_MODEL (default gemma-4-26b-a4b-it; retries
+// alternate between the two so one overloaded model does not fail the scan) and
+// GEMINI_API_URL (default https://generativelanguage.googleapis.com).
 //
 // Callers get the model's text back and parse it themselves, so the scan flow
 // above this module does not change.
@@ -21,6 +23,15 @@ export function visionModelName(): string {
   return visionProvider() === 'google'
     ? (process.env.GEMMA_MODEL || 'gemma-4-31b-it')
     : (process.env.OLLAMA_MODEL || 'gemma4:cloud');
+}
+
+/** Models to try, in order. Retries alternate between them. */
+export function visionModelCandidates(): string[] {
+  if (visionProvider() !== 'google') return [visionModelName()];
+  const primary = visionModelName();
+  const other = primary === 'gemma-4-26b-a4b-it' ? 'gemma-4-31b-it' : 'gemma-4-26b-a4b-it';
+  const fallback = (process.env.GEMMA_FALLBACK_MODEL || other).trim();
+  return fallback && fallback !== primary ? [primary, fallback] : [primary];
 }
 
 /** Short name for messages and the OCR engine label. */
@@ -98,7 +109,8 @@ async function callGoogle(req: VisionRequest): Promise<VisionResponse> {
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
-    last = await callGoogleOnce(req, remaining);
+    const models = visionModelCandidates();
+    last = await callGoogleOnce(req, remaining, models[(attempt - 1) % models.length]);
     if (last.ok || !RETRYABLE_STATUS.has(last.status) || attempt === MAX_ATTEMPTS) return last;
     const wait = retryDelayMs(attempt);
     if (Date.now() + wait >= deadline) return last; // no time left for another try
@@ -109,9 +121,9 @@ async function callGoogle(req: VisionRequest): Promise<VisionResponse> {
     : last;
 }
 
-async function callGoogleOnce(req: VisionRequest, timeoutMs: number): Promise<VisionResponse> {
+async function callGoogleOnce(req: VisionRequest, timeoutMs: number, model: string): Promise<VisionResponse> {
   const base = (process.env.GEMINI_API_URL || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
-  const url = `${base}/v1beta/models/${encodeURIComponent(visionModelName())}:generateContent`;
+  const url = `${base}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const mime = req.mimeType || 'image/jpeg';
   let res: Response;
   try {
