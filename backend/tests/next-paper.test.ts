@@ -25,7 +25,8 @@ const { JWT_SECRET } = await import('../src/auth');
 const { CURRICULUM_MAPPING } = await import('../src/config/curriculumMap');
 const { registerStudentRoutes } = await import('../src/routes/students');
 const { registerNextPaperRoutes } = await import('../src/routes/nextPaper');
-const { missedLevels } = await import('../src/services/nextPaper');
+const { paperLevels } = await import('../src/services/nextPaper');
+const { applyResults } = await import('../src/services/pendingLevels');
 const { classLevelRange, spreadLevels } = await import('../src/services/classDiagnostic');
 
 await dbStore.init();
@@ -78,27 +79,49 @@ const layout = (level: number, id: string) => ({
 // Approved templates for levels 19, 22, 23, 33 and 46 only.
 for (const level of [19, 22, 23, 33, 46]) await dbStore.addLayoutTemplate(layout(level, `LT-${level}`));
 
-// ---------------------------------------------------------------- the levels the child missed
+// ---------------------------------------------------------------- the pending list
 
-test('missed levels: failed levels from the current one up, lowest first, passed levels left out', () => {
-  assert.deepEqual(missedLevels(19, { passedLevels: [20, 21, 23, 24], failedLevels: [25, 19, 22] }, 6), [19, 22, 25]);
+const empty = { pending: [] as number[], records: {} };
+
+test('pending: a missed level goes on the list, a level answered right does not', () => {
+  const after = applyResults(empty, [21, 22, 24], [23, 25], '2026-12-15T10:00:00.000Z');
+  assert.deepEqual(after.pending, [23, 25]);
 });
 
-test('missed levels: a failed level below the current one was passed again on the way, so it is left out', () => {
-  assert.deepEqual(missedLevels(22, { passedLevels: [], failedLevels: [19, 22, 25] }, 6), [22, 25]);
+test('pending: a level stays pending until a later paper has every question on it right', () => {
+  const first = applyResults(empty, [21, 22, 24], [23, 25], '2026-12-15T10:00:00.000Z');
+  // The next paper has 23 and 25 again: 23 is cleared, 25 fails again.
+  const second = applyResults(first, [23], [25], '2026-12-16T10:00:00.000Z');
+  assert.deepEqual(second.pending, [25]);
+  // A paper that does not ask about 25 does not clear it.
+  const third = applyResults(second, [30], [], '2026-12-17T10:00:00.000Z');
+  assert.deepEqual(third.pending, [25]);
+  const fourth = applyResults(third, [25], [], '2026-12-18T10:00:00.000Z');
+  assert.deepEqual(fourth.pending, []);
 });
 
-test('missed levels: only levels the Template Builder covers (19 to 60)', () => {
-  assert.deepEqual(missedLevels(19, { passedLevels: [], failedLevels: [10, 19, 61] }, 6), [19]);
+test('pending: a level with one wrong question is failed even if the others were right', () => {
+  const after = applyResults({ pending: [23], records: {} }, [23], [23], '2026-12-15T10:00:00.000Z');
+  assert.deepEqual(after.pending, [23]);
 });
 
-test('missed levels: nothing missed from here on, or no diagnostic, means the level the child is on', () => {
-  assert.deepEqual(missedLevels(30, { passedLevels: [], failedLevels: [19] }, 6), [30]);
-  assert.deepEqual(missedLevels(30, undefined, 6), [30]);
+test('pending: attempts are counted per level', () => {
+  const first = applyResults(empty, [22], [23], '2026-12-15T10:00:00.000Z');
+  const second = applyResults(first, [23], [], '2026-12-16T10:00:00.000Z');
+  assert.deepEqual(second.records['23'], { attempts: 2, passes: 1, fails: 1, lastResult: 'passed', lastAt: '2026-12-16T10:00:00.000Z' });
+  assert.equal(second.records['22'].attempts, 1);
 });
 
-test('missed levels: at most the asked number, repeated levels counted once', () => {
-  assert.deepEqual(missedLevels(19, { passedLevels: [], failedLevels: [19, 19, 20, 21, 22, 23] }, 3), [19, 20, 21]);
+test('paper levels: pending levels are mandatory, extra levels are added, everything lowest first', () => {
+  assert.deepEqual(paperLevels([23, 25], [28, 26, 27], 21), { mandatory: [23, 25], extra: [26, 27, 28], levels: [23, 25, 26, 27, 28] });
+});
+
+test('paper levels: an extra level that is already pending is not counted twice', () => {
+  assert.deepEqual(paperLevels([23, 25], [25, 30], 21).levels, [23, 25, 30]);
+});
+
+test('paper levels: nothing pending and nothing added is the level the child is on', () => {
+  assert.deepEqual(paperLevels([], [], 30).levels, [30]);
 });
 
 // ---------------------------------------------------------------- the class and its levels
@@ -204,14 +227,64 @@ test('the whole loop: 5-question diagnostic, the wrong answers name the missed l
   const stored = (await dbStore.getStudentById(id))!;
   assert.deepEqual(stored.assignedDiagnosticQuestions!.map(q => q.source_level), [22, 22, 22, 33, 33, 33]);
 
-  // Passing it moves the child on to the next level that needs work, and nothing is mistaken for a repeat.
+  assert.deepEqual((await dbStore.getStudentById(id))!.pendingLevels, [22, 33], 'the missed levels are on the pending list');
+
+  // Passing it clears both levels, and nothing is mistaken for a repeat.
   const second = await api('POST', `/api/students/${id}/diagnostic/results`, TEACHER, allCorrect(6));
   assert.equal(second.status, 200, JSON.stringify(second.json).slice(0, 300));
   assert.equal(second.json.alreadySubmitted, undefined);
   assert.equal(second.json.report.score, 6);
+  assert.deepEqual((await dbStore.getStudentById(id))!.pendingLevels, [], 'cleared');
 });
 
-// ---- the next paper
+test('Lakshya\'s example: pending levels stay mandatory, the teacher adds more, a level clears only when passed', async () => {
+  const id = await child({ level: null, classGroup: 'Balvatika' });
+  await api('POST', `/api/students/${id}/class-diagnostic`, TEACHER, {}); // 19, 22, 23, 33, 46
+  // 22 and 33 wrong.
+  await api('POST', `/api/students/${id}/diagnostic/results`, TEACHER, { results: { Q1: 'correct', Q2: 'wrong', Q3: 'correct', Q4: 'wrong', Q5: 'correct' } });
+
+  // Next paper: pending 22 and 33, teacher adds 46. The teacher cannot drop a pending level.
+  const next = await api('POST', `/api/students/${id}/next-paper`, TEACHER, { questionsPerLevel: 1, extraLevels: [46] });
+  assert.equal(next.status, 200, JSON.stringify(next.json).slice(0, 300));
+  assert.deepEqual(next.json.levels.map((l: any) => l.levelNumber), [22, 33, 46]);
+
+  // 22 right, 33 wrong again, 46 right: 22 clears, 33 stays, 46 was never pending.
+  const graded = await api('POST', `/api/students/${id}/diagnostic/results`, TEACHER, { results: { Q1: 'correct', Q2: 'wrong', Q3: 'correct' } });
+  assert.equal(graded.status, 200, JSON.stringify(graded.json).slice(0, 300));
+  const stored = (await dbStore.getStudentById(id))!;
+  assert.deepEqual(stored.pendingLevels, [33]);
+  assert.equal(stored.levelRecords!['33'].attempts, 2);
+  assert.equal(stored.levelRecords!['33'].fails, 2);
+  assert.equal(stored.levelRecords!['22'].passes, 1);
+
+  // The pending level is still in the next paper even if the teacher asks for something else.
+  const again = await api('POST', `/api/students/${id}/next-paper`, TEACHER, { questionsPerLevel: 1, extraLevels: [19] });
+  assert.deepEqual(again.json.levels.map((l: any) => l.levelNumber), [19, 33]);
+});
+
+test('assessment state: pending, cleared and the levels a teacher may add', async () => {
+  const id = await child({ level: 22, prior: { passed: [20, 21], failed: [22, 23] } });
+  const res = await api('GET', `/api/students/${id}/assessment-state`, TEACHER);
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json.pending.map((l: any) => l.levelNumber), [22, 23], 'seeded from the latest diagnostic for a child graded before the list was stored');
+  assert.equal(res.json.pending[0].levelName, 'Seriation (Up to 5 Objects, by Size/Length/Weight)');
+  assert.equal(res.json.addableLevels.some((l: any) => l.levelNumber === 22), false, 'a pending level is not offered as an extra');
+  assert.equal(res.json.addableLevels.some((l: any) => l.levelNumber === 24), true);
+  assert.equal(JSON.stringify(res.json).includes('"answer"'), false);
+
+  assert.equal((await api('GET', `/api/students/${id}/assessment-state`, null)).status, 401);
+  assert.equal((await api('GET', `/api/students/${id}/assessment-state`, otherSchoolTeacher)).status, 403);
+  assert.equal((await api('GET', `/api/students/nope/assessment-state`, TEACHER)).status, 404);
+});
+
+test('next paper: more pending levels than a paper can hold is refused with a clear message', async () => {
+  const failed = Array.from({ length: 21 }, (_, i) => 19 + i);
+  const id = await child({ level: 19, prior: { passed: [], failed } });
+  const res = await api('POST', `/api/students/${id}/next-paper`, TEACHER, {});
+  assert.equal(res.status, 400);
+  assert.match(res.json.error, /at most 20 levels/);
+});
 
 test('next paper: new questions from the missed levels only, assigned to the child, paper and key returned as PDFs', async () => {
   const id = await child({ level: 19, prior: { passed: [20, 21, 23], failed: [19, 22] } });
@@ -291,10 +364,15 @@ test('who may build a paper: needs a login and access to the child', async () =>
 
 test('next paper: bad options are refused with a clear message', async () => {
   const id = await child({ level: 19 });
-  for (const body of [{ questionsPerLevel: 0 }, { questionsPerLevel: 99 }, { maxLevels: 0 }, { maxLevels: 99 }, { questionsPerLevel: 'two' }]) {
+  for (const body of [{ questionsPerLevel: 0 }, { questionsPerLevel: 99 }, { questionsPerLevel: 'two' }]) {
     const res = await api('POST', `/api/students/${id}/next-paper`, TEACHER, body);
     assert.equal(res.status, 400, JSON.stringify(body));
     assert.match(res.json.error, /whole number/);
+  }
+  for (const extraLevels of ['22', [10], [61], [22.5], ['22'], [null]]) {
+    const res = await api('POST', `/api/students/${id}/next-paper`, TEACHER, { extraLevels });
+    assert.equal(res.status, 400, JSON.stringify(extraLevels));
+    assert.match(res.json.error, /^Extra levels must be level numbers from 19 to 60/);
   }
 });
 
@@ -308,7 +386,7 @@ test('next paper: a child with no level, or a level the Template Builder does no
   assert.match(low.json.error, /levels 19 to 60/);
 });
 
-test('next paper: when no missed level has an approved template the teacher is told what to do', async () => {
+test('next paper: when no pending level has an approved template the teacher is told what to do', async () => {
   const res = await api('POST', `/api/students/${await child({ level: 40 })}/next-paper`, TEACHER, {});
   assert.equal(res.status, 400);
   assert.match(res.json.error, /superadmin needs to approve templates/);

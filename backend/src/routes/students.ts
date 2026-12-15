@@ -13,6 +13,7 @@ import { CURRICULUM_MAPPING } from '../config/curriculumMap';
 import { computeStudentDisplayId } from '../displayId';
 import { generateStudentId } from '../idGenerator';
 import { levelAfterPass } from '../services/levelProgression';
+import { recordLevelResults } from '../services/pendingLevels';
 // #402 follow-up: extracted into ../rootCauseAnalysis.ts as
 // computeRootCauseAnalysis so routes/evaluation.ts can use the exact same
 // logic — see that module for the full history (FLN #458, #459). Re-exported
@@ -1338,6 +1339,10 @@ export function registerStudentRoutes(app: express.Express) {
       skillGaps,
       ...(reasoning ? { reasoning } : {}),
     };
+
+    // Count this paper against the child's levels before it is saved: what they missed becomes pending
+    // (or stays pending), what they now have fully right is cleared.
+    await recordLevelResults(student, passedLevels, failedLevels, report.timestamp);
 
     await dbStore.addEvaluationReport(report);
     invalidateFingerprintCache();

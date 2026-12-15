@@ -4,7 +4,10 @@ import { canAccessStudent, getAuthUser } from '../auth';
 import { renderAnswerKey, renderDiagnosticPaper } from '../diagnosticPaperPdf';
 import type { Student } from '../student.types';
 import { buildClassDiagnostic } from '../services/classDiagnostic';
+import { CURRICULUM_MAPPING } from '../config/curriculumMap';
+import { levelTakesLayouts } from '../services/layoutTemplateGeneration';
 import { NextPaperError, buildNextPaper, type NextPaper } from '../services/nextPaper';
+import { pendingLevelsOf } from '../services/pendingLevels';
 
 type AuthUser = NonNullable<ReturnType<typeof getAuthUser>>;
 
@@ -40,7 +43,32 @@ async function deliver(res: express.Response, user: AuthUser, student: Student, 
   });
 }
 
+const levelInfo = (levelNumber: number) => ({ levelNumber, levelName: CURRICULUM_MAPPING[levelNumber]?.levelTitle ?? `Level ${levelNumber}` });
+
 export function registerNextPaperRoutes(app: express.Express) {
+  // Where the child stands: the levels they must still clear (mandatory in the next paper), the levels
+  // they have cleared, and the levels a teacher may add. No answers, no answer keys.
+  app.get('/api/students/:id/assessment-state', async (req, res) => {
+    const user = getAuthUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+    const student = await dbStore.getStudentById(req.params.id);
+    if (!student) return res.status(404).json({ error: 'Student not found.' });
+    if (!(await canAccessStudent(user, student))) return res.status(403).json({ error: 'Forbidden.' });
+
+    const records = student.levelRecords ?? {};
+    const record = (level: number) => records[String(level)];
+    const pending = await pendingLevelsOf(student);
+    const cleared = Object.keys(records).map(Number).filter(level => !pending.includes(level)).sort((a, b) => a - b);
+    res.json({
+      studentId: student.id,
+      name: student.name,
+      currentLevel: student.currentLevel ?? null,
+      pending: pending.map(level => ({ ...levelInfo(level), attempts: record(level)?.attempts ?? 0, fails: record(level)?.fails ?? 0, covered: levelTakesLayouts(level) })),
+      cleared: cleared.map(level => ({ ...levelInfo(level), attempts: record(level)!.attempts, lastAt: record(level)!.lastAt })),
+      addableLevels: Object.keys(CURRICULUM_MAPPING).map(Number).filter(levelTakesLayouts).filter(level => !pending.includes(level)).sort((a, b) => a - b).map(levelInfo),
+    });
+  });
+
   const route = (what: string, build: (student: Student, body: any) => Promise<NextPaper>) =>
     async (req: express.Request, res: express.Response) => {
       const user = getAuthUser(req);
@@ -60,7 +88,7 @@ export function registerNextPaperRoutes(app: express.Express) {
   // A short diagnostic for the child's class: a few questions, each from a different level of the class.
   app.post('/api/students/:id/class-diagnostic', route('class diagnostic', (student, body) => buildClassDiagnostic(student, body.questions)));
 
-  // The next paper, made from the levels the child missed in their diagnostic.
+  // The next paper: every pending level (mandatory) plus any extra levels the teacher adds.
   app.post('/api/students/:id/next-paper', route('next paper', (student, body) =>
-    buildNextPaper(student, { questionsPerLevel: body.questionsPerLevel, maxLevels: body.maxLevels })));
+    buildNextPaper(student, { questionsPerLevel: body.questionsPerLevel, extraLevels: body.extraLevels })));
 }
