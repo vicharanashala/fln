@@ -1,7 +1,7 @@
 // Run: npm run test:vision-model
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { callVisionModel, visionProvider, visionModelName, visionLabel, visionEnvKey } from './visionModel';
+import { callVisionModel, visionProvider, visionModelName, visionModelCandidates, visionLabel, visionEnvKey } from './visionModel';
 
 const realFetch = globalThis.fetch;
 const saved = { ...process.env };
@@ -185,4 +185,59 @@ test('Google: retries stop when the time budget is used up', async () => {
 
   assert.equal(n, 1, 'no second attempt when the wait would exceed the budget');
   assert.equal(r.error, 'high demand');
+});
+
+test('Google: retries alternate between the two Gemma 4 models', async () => {
+  process.env.VISION_PROVIDER = 'google';
+  process.env.VISION_RETRY_DELAY_MS = '1';
+  delete process.env.GEMMA_MODEL;
+  delete process.env.GEMMA_FALLBACK_MODEL;
+  const urls: string[] = [];
+  globalThis.fetch = (async (url: any) => {
+    urls.push(String(url));
+    return urls.length < 3
+      ? ({ ok: false, status: 503, json: async () => ({ error: { message: 'high demand' } }) } as any)
+      : ({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }) } as any);
+  }) as any;
+
+  const r = await callVisionModel({ prompt: 'p', imagesBase64: ['A'], apiKey: 'k' });
+
+  assert.equal(r.ok, true);
+  assert.deepEqual(urls.map(u => u.match(/models\/([^:]+):/)![1]), ['gemma-4-31b-it', 'gemma-4-26b-a4b-it', 'gemma-4-31b-it']);
+});
+
+test('model candidates: default pair, custom primary and fallback, and no duplicate', () => {
+  process.env.VISION_PROVIDER = 'google';
+  delete process.env.GEMMA_MODEL;
+  delete process.env.GEMMA_FALLBACK_MODEL;
+  assert.deepEqual(visionModelCandidates(), ['gemma-4-31b-it', 'gemma-4-26b-a4b-it']);
+
+  process.env.GEMMA_MODEL = 'gemma-4-26b-a4b-it';
+  assert.deepEqual(visionModelCandidates(), ['gemma-4-26b-a4b-it', 'gemma-4-31b-it']);
+
+  process.env.GEMMA_FALLBACK_MODEL = 'gemma-4-26b-a4b-it'; // same as primary: no second model
+  assert.deepEqual(visionModelCandidates(), ['gemma-4-26b-a4b-it']);
+
+  process.env.VISION_PROVIDER = 'ollama';
+  assert.deepEqual(visionModelCandidates(), [visionModelName()]);
+});
+
+test('a scan test can pick Google while the server default is Ollama: Gemma 4 names are used, alternating', async () => {
+  process.env.VISION_PROVIDER = 'ollama';
+  process.env.VISION_RETRY_DELAY_MS = '1';
+  delete process.env.GEMMA_MODEL;
+  delete process.env.GEMMA_FALLBACK_MODEL;
+  assert.deepEqual(visionModelCandidates('google'), ['gemma-4-31b-it', 'gemma-4-26b-a4b-it']);
+  const urls: string[] = [];
+  globalThis.fetch = (async (url: any) => {
+    urls.push(String(url));
+    return urls.length < 2
+      ? ({ ok: false, status: 503, json: async () => ({ error: { message: 'high demand' } }) } as any)
+      : ({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }) } as any);
+  }) as any;
+
+  const r = await callVisionModel({ prompt: 'p', imagesBase64: ['A'], apiKey: 'k', provider: 'google' });
+
+  assert.equal(r.ok, true);
+  assert.deepEqual(urls.map(u => u.match(/models\/([^:]+):/)![1]), ['gemma-4-31b-it', 'gemma-4-26b-a4b-it']);
 });
