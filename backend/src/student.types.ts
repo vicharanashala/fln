@@ -13,9 +13,6 @@ export interface Student {
   currentLevel: number | null;
   currentSubLevel?: number | null;
   targetLevel: number | null;
-  aadharMasked: string; // Masked identifier only; the plaintext Aadhaar is never stored in MongoDB.
-  aadhaarTokenId?: string; // Opaque token returned by Aadhaar Vault.
-  aadhaarIdentityId?: string; // Deterministic identity id used for duplicate detection.
   // Clean numeric ID for teacher-facing display (roster, profile, printed
   // worksheets) — see backend/src/displayId.ts. Derived from the same
   // non-sensitive state/district/block/school/class/sequence hierarchy
@@ -26,7 +23,7 @@ export interface Student {
   assignedDiagnosticQuestions?: Question[];
   // Extended profile — optional, filled in by the student's own school/teacher.
   // guardianContact and address are PII and are redacted for roles beyond
-  // superadmin/school/teacher (same treatment as aadharMasked, §13.2 R-6).
+  // superadmin/school/teacher (§13.2 R-6).
   gender?: 'Male' | 'Female' | 'Other';
   dob?: string;
   guardianName?: string;

@@ -68,30 +68,7 @@ export interface LogEntry {
     | 'conduct'
     | 'scan'
     | 'verify'
-    | 'ticket'
-    // Vault audit actions (the vault is the only writer of these
-    // — see backend/src/modules/vault/audit/logbook-entry.ts). The
-    // `logbook` collection is the single audit sink; there is no
-    // separate `vault_audit_log` table. The Aadhaar vault command
-    // and the surrounding route layer use the existing
-    // `dbStore.addLog` / `dbStore.addLogInSession` path, so these
-    // values are visible in the same `logbook` queries the rest
-    // of the FLN backend already runs.
-    | 'tokenize'
-    | 'detokenize'
-    | 'step_up_request'
-    | 'step_up_approve'
-    | 'mfa_enroll'
-    | 'mfa_verify'
-    // NEW (Wave 2A): account-level MFA enrollment lifecycle
-    // events. The vault command and the FLN route layer both
-    // write rows that carry these activityType values. The
-    // mapping lives in
-    // `backend/src/modules/vault/audit/logbook-entry.ts`.
-    | 'mfa_enrollment_initiated'
-    | 'mfa_enrollment_verified'
-    | 'mfa_enrollment_failed'
-    | 'mfa_enrollment_revoked';
+    | 'ticket';
   status: 'Success' | 'Failed' | 'Delayed';
   details: string;
 }

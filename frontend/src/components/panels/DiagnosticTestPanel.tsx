@@ -207,7 +207,7 @@ export const DiagnosticTestPanel: React.FC<DiagnosticTestPanelProps> = ({ studen
         {showCsvImport && (
           <div className="border-t border-slate-100 dark:border-slate-800 pt-4 space-y-3">
             <p className="text-[10px] text-slate-400 dark:text-slate-500">
-              Required columns: <code className="bg-slate-100 dark:bg-slate-800 px-1 rounded">name, section, age, classGroup, aadharNumber, address</code>
+              Required columns: <code className="bg-slate-100 dark:bg-slate-800 px-1 rounded">name, section, age, classGroup, address</code>
             </p>
             {csvError && (
               <div className="p-3 text-xs bg-red-50 dark:bg-red-950 text-red-700 dark:text-red-300 rounded-lg border border-red-100 dark:border-red-800 font-medium">⚠️ {csvError}</div>

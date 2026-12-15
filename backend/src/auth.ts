@@ -55,7 +55,7 @@ export function adminAreaIncludesSchool(user: User, school: SchoolArea): boolean
 }
 
 // Authorization check for by-ID student endpoints (PATCH/diagnostic/diagnostic-submit,
-// certification, observations, Aadhaar reveal). Mirrors the scoping applied to
+// certification, observations). Mirrors the scoping applied to
 // GET /api/students' list filtering, so nobody can act on a student outside their own
 // school(s) or area by guessing/enumerating IDs (IDOR). A state, district or block
 // admin reaches only the students of schools inside their area (FLN #737).

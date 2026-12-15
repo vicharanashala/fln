@@ -3,7 +3,7 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import bcrypt from 'bcrypt';
-import { MongoClient, Db, ClientSession } from 'mongodb';
+import { MongoClient, Db } from 'mongodb';
 import { CURRICULUM_MAPPING } from './config/curriculumMap';
 import type { StudentCycleLock } from './paperLock';
 import type { ScanQualityResult } from './scanQuality';
@@ -273,27 +273,6 @@ extractedResponses: 'extracted_responses',
 };
 
 /**
- * Aadhaar-sensitive fields that may ONLY be written by the tokenized creation
- * path (routes/students.ts → createStudentFromData via addStudent). Every key
- * that could carry a raw number, a vault reference, or the mask is listed so
- * updateStudent()'s generic $set can never reintroduce plaintext or clobber
- * vault references through a future, less careful caller.
- *
- * Deliberately broader than the Student interface: includes legacy/spelling
- * variants (`aadhar`, `aadhaarNumber`) that a well-meaning future contributor
- * might reach for.
- */
-const AADHAAR_PROTECTED_UPDATE_FIELDS: readonly string[] = [
-  'aadhaar',
-  'aadhar',
-  'aadharNumber',
-  'aadhaarNumber',
-  'aadhaarTokenId',
-  'aadhaarIdentityId',
-  'aadharMasked',
-];
-
-/**
  * Collapse multiple `Question` rows that share the same `question_id` into a
  * single row, comma-joining their `answer` values so no information is lost.
  *
@@ -397,16 +376,7 @@ export class DBStore {
           await studentsColl.createIndex({ id: 1 }, { unique: true });
           await studentsColl.createIndex({ schoolId: 1 });
           await studentsColl.createIndex({ teacherId: 1 });
-          await studentsColl.createIndex({ aadharMasked: 1 });
-          // Phase 2 hardening: layer-2 duplicate detection queries this field
-          // on every registration (routes/students.ts → getExistingAadhaar-
-          // IdentityIds). Deliberately NON-unique for now: legacy records may
-          // predate aadhaarIdentityId or contain duplicate values, and a
-          // unique constraint introduced blind would turn reads/writes of
-          // those rows into errors. Revisit uniqueness only after
-          // scripts/audit-aadhaar-at-rest.ts reports the data is clean.
-          await studentsColl.createIndex({ aadhaarIdentityId: 1 });
-          // Case-insensitive search indexes for the Aadhaar Reveal / admin
+          // Case-insensitive search indexes for the admin
           // student search. The route's $or uses BSON range ({$gte: $lt})
           // on these six fields; the index collation lets the range scan
           // be case-insensitive, and the index OR uses one IXSCAN per
@@ -422,7 +392,7 @@ export class DBStore {
           // indistinguishable, which is wrong for names. Strength:2 is
           // the standard for "case-insensitive prefix search".
           const searchCollation = { locale: 'en', strength: 2 };
-          for (const f of ['name', 'displayId', 'aadharMasked', 'schoolId', 'classGroup', 'section']) {
+          for (const f of ['name', 'displayId', 'schoolId', 'classGroup', 'section']) {
             await studentsColl.createIndex({ [f]: 1 }, { collation: searchCollation, name: f + '_ci' });
           }
           console.log('Successfully ensured indexes on "students" collection');
@@ -690,7 +660,6 @@ export class DBStore {
         filter.$or = [
           { name:        { $gte: prefix, $lt: upper } },
           { displayId:   { $gte: prefix, $lt: upper } },
-          { aadharMasked:{ $gte: prefix, $lt: upper } },
           { schoolId:    { $gte: prefix, $lt: upper } },
           { classGroup:  { $gte: prefix, $lt: upper } },
           { section:     { $gte: prefix, $lt: upper } },
@@ -734,7 +703,7 @@ export class DBStore {
       // results but a prod deploy would not, and vice versa.
       result = result.filter(s => {
         const fields = [
-          s.name, s.displayId, s.aadharMasked, s.schoolId, s.classGroup, s.section,
+          s.name, s.displayId, s.schoolId, s.classGroup, s.section,
         ];
         for (const v of fields) {
           if (v != null && String(v).toLowerCase().startsWith(search)) return true;
@@ -787,7 +756,6 @@ export class DBStore {
         filter.$or = [
           { name:        { $gte: prefix, $lt: upper } },
           { displayId:   { $gte: prefix, $lt: upper } },
-          { aadharMasked:{ $gte: prefix, $lt: upper } },
           { schoolId:    { $gte: prefix, $lt: upper } },
           { classGroup:  { $gte: prefix, $lt: upper } },
           { section:     { $gte: prefix, $lt: upper } },
@@ -808,7 +776,7 @@ export class DBStore {
       // Same prefix-only semantics as getStudents' in-memory path.
       result = result.filter(s => {
         const fields = [
-          s.name, s.displayId, s.aadharMasked, s.schoolId, s.classGroup, s.section,
+          s.name, s.displayId, s.schoolId, s.classGroup, s.section,
         ];
         for (const v of fields) {
           if (v != null && String(v).toLowerCase().startsWith(search)) return true;
@@ -1524,63 +1492,6 @@ export class DBStore {
     await this.mongoDb!.collection('users').updateOne({ id: userId }, { $set: { passwordHash } });
   }
 
-  async getExistingAadhars(aadhars: string[]): Promise<Set<string>> {
-    if (this.mongoDb) {
-      const docs = await this.mongoDb.collection('students')
-        .find({ aadharMasked: { $in: aadhars } }, { projection: { aadharMasked: 1 } })
-        .toArray();
-      return new Set(docs.map(d => d.aadharMasked));
-    }
-    const set = new Set<string>();
-    (this.data?.students || []).forEach(s => {
-      if (aadhars.includes(s.aadharMasked)) set.add(s.aadharMasked);
-    });
-    return set;
-  }
-
-  /**
-   * School-scoped variant of `getExistingAadhars`. Used by the student
-   * registration dup-check so a volunteer's submission is rejected only
-   * when the same Aadhaar already exists at the *same* school — not when
-   * it happens to share a 4-digit suffix with a student in some other
-   * school (which is the common case against the 86,400-student seed,
-   * since 1,440 schools × 60 students covers the 10,000 4-digit suffixes
-   * ~8.6×). The cross-school "is this the same person?" question is
-   * delegated to the vault `getExistingAadhaarIdentityIds` check, which
-   * is deterministic on the input digits and only fires for students
-   * that were actually tokenized through the vault (seed students carry
-   * `aadhaarIdentityId: null`, so the check is a no-op for them).
-   */
-  async getExistingAadharsInSchool(schoolId: string, aadhars: string[]): Promise<Set<string>> {
-    if (this.mongoDb) {
-      const docs = await this.mongoDb.collection('students')
-        .find({ schoolId, aadharMasked: { $in: aadhars } }, { projection: { aadharMasked: 1 } })
-        .toArray();
-      return new Set(docs.map(d => d.aadharMasked));
-    }
-    const set = new Set<string>();
-    (this.data?.students || []).forEach(s => {
-      if (s.schoolId === schoolId && aadhars.includes(s.aadharMasked)) set.add(s.aadharMasked);
-    });
-    return set;
-  }
-
-  async getExistingAadhaarIdentityIds(identityIds: string[]): Promise<Set<string>> {
-    const cleanIds = identityIds.filter(Boolean);
-    if (cleanIds.length === 0) return new Set<string>();
-    if (this.mongoDb) {
-      const docs = await this.mongoDb.collection('students')
-        .find({ aadhaarIdentityId: { $in: cleanIds } }, { projection: { aadhaarIdentityId: 1 } })
-        .toArray();
-      return new Set(docs.map(d => d.aadhaarIdentityId).filter(Boolean));
-    }
-    const set = new Set<string>();
-    (this.data?.students || []).forEach(s => {
-      if (s.aadhaarIdentityId && cleanIds.includes(s.aadhaarIdentityId)) set.add(s.aadhaarIdentityId);
-    });
-    return set;
-  }
-
   async addStudent(student: Student) {
     if (this.mongoDb) {
       await this.mongoDb.collection('students').insertOne(student);
@@ -1660,19 +1571,6 @@ export class DBStore {
   }
 
   async updateStudent(studentId: string, updates: Partial<Student>) {
-    // Defense-in-depth (Phase 2 hardening): routes whitelist their fields
-    // today, but this mutator accepts any Partial<Student>. Aadhaar identity
-    // fields are owned exclusively by the tokenized creation path; refuse
-    // them here so no future caller can overwrite vault references or
-    // reintroduce plaintext through $set. addStudent() is intentionally NOT
-    // restricted — it needs these fields at creation time.
-    const blocked = Object.keys(updates).filter(k => AADHAAR_PROTECTED_UPDATE_FIELDS.includes(k));
-    if (blocked.length > 0) {
-      throw new Error(
-        `updateStudent: refusing to write Aadhaar-sensitive field(s): ${blocked.join(', ')}. `
-        + 'These are owned by the Aadhaar Vault tokenization path (createStudentFromData).',
-      );
-    }
     // Phase 2 hardening fix: support the local file-fallback store the same
     // way addStudent() does. The previous unconditional `this.mongoDb!`
     // crashed every level/profile PATCH when MongoDB was absent.
@@ -2136,91 +2034,6 @@ export class DBStore {
       if (!this.mongoDb) await this.save();
     }
     return log;
-  }
-
-  /**
-   * Transactional sibling of {@link addLog}. Writes the entry to
-   * the `logbook` collection **inside the supplied MongoDB
-   * session**, so the audit row commits or rolls back atomically
-   * with the caller's other writes (e.g. the `vault_identities`
-   * and `vault_tokens` inserts in the tokenize command).
-   *
-   * **Why this exists.** Issue #406's review asked that the
-   * vault's audit sink be the existing `logbook` collection, not
-   * a separate `vault_audit_log` table. The naive refactor
-   * ("call `addLog()` after the transaction commits") breaks the
-   * identity+token+audit atomicity invariant — a tokenize that
-   * fails after the identity insert would still leave an audit
-   * row, and vice versa. This method carries the session so the
-   * Mongo driver ties the logbook insert to the same
-   * `withTransaction` block as the rest of the unit-of-work.
-   *
-   * **File-fallback path.** The `data.logbook` array is also
-   * updated best-effort. There is no real transaction in the
-   * file mode, so the audit row is NOT atomic with the rest of
-   * the vault write — a crash between the two would leave a
-   * token row without a paired audit row. This matches the
-   * wider pre-existing posture (the file mode has no
-   * cross-collection atomicity at all). Operators running the
-   * vault in production are expected to use a real Mongo
-   * replica set; the JSON file is a dev convenience, not a
-   * secure store.
-   */
-  async addLogInSession(session: ClientSession, log: LogEntry): Promise<LogEntry> {
-    if (this.mongoDb) {
-      await this.mongoDb.collection('logbook').insertOne(log, { session });
-    }
-    if (this.data) {
-      this.data.logbook.unshift(log);
-      if (!this.mongoDb) await this.save();
-    }
-    return log;
-  }
-
-  /**
-   * Read-side counterpart of {@link addLog}. Returns logbook rows
-   * whose `details` field starts with the given prefix, sorted
-   * newest-first, capped at `opts.limit` (default 100, max 1000).
-   *
-   * Used by the vault's read-audit-history command to filter
-   * the `logbook` collection down to vault audit rows (the
-   * `details` prefix is `vault:`, set by the mapping helper at
-   * `backend/src/modules/vault/audit/logbook-entry.ts`).
-   *
-   * The query is a prefix match, not an exact match: the
-   * `details` string is `vault:<action> identity=<id> ...`, so
-   * the same `vault:` prefix covers every vault row regardless
-   * of action. Callers that need to filter further (e.g. by
-   * identityId) do so in application code, parsing the `details`
-   * field — see `parseVaultLogbookEntry` in the audit-log
-   * helper.
-   *
-   * Regex special characters in the prefix are escaped so a
-   * caller passing arbitrary text cannot inject a regex
-   * pattern. The file-fallback path does a plain
-   * `String.prototype.startsWith` check.
-   */
-  async listLogsByDetailsPrefix(
-    prefix: string,
-    opts: { limit?: number } = {},
-  ): Promise<LogEntry[]> {
-    const limit = Math.max(1, Math.min(opts.limit ?? 100, 1000));
-    if (this.mongoDb) {
-      const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      return await this.mongoDb
-        .collection<LogEntry>('logbook')
-        .find({ details: { $regex: '^' + escaped } })
-        .sort({ timestamp: -1 })
-        .limit(limit)
-        .toArray();
-    }
-    const rows = (this.data?.logbook ?? []).filter((l) =>
-      typeof l.details === 'string' && l.details.startsWith(prefix),
-    );
-    rows.sort((a, b) =>
-      a.timestamp < b.timestamp ? 1 : a.timestamp > b.timestamp ? -1 : 0,
-    );
-    return rows.slice(0, limit);
   }
 
   async addAnnouncement(ann: Announcement) {
@@ -3340,7 +3153,6 @@ export class DBStore {
         teacherId: 'u6',
         currentLevel: 2,
         targetLevel: 3,
-        aadharMasked: 'XXXX-XXXX-4521',
         levelHistory: [{ level: 1, date: '2026-04-10', reason: 'Baseline' }],
       },
       {
@@ -3353,7 +3165,6 @@ export class DBStore {
         teacherId: 'u6',
         currentLevel: 3,
         targetLevel: 4,
-        aadharMasked: 'XXXX-XXXX-9874',
         levelHistory: [{ level: 2, date: '2026-04-10', reason: 'Baseline' }],
       },
       {
@@ -3366,7 +3177,6 @@ export class DBStore {
         teacherId: 'u6',
         currentLevel: 4,
         targetLevel: 5,
-        aadharMasked: 'XXXX-XXXX-1122',
         levelHistory: [{ level: 3, date: '2026-04-10', reason: 'Baseline' }],
       },
       {
@@ -3378,7 +3188,6 @@ export class DBStore {
         schoolId: 'gps-vl-002',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-5566',
         levelHistory: [{ level: 1, date: '2026-05-15', reason: 'Baseline' }],
       },
       {
@@ -3390,7 +3199,6 @@ export class DBStore {
         schoolId: 'gps-vl-002',
         currentLevel: 2,
         targetLevel: 3,
-        aadharMasked: 'XXXX-XXXX-8811',
         levelHistory: [{ level: 1, date: '2026-05-20', reason: 'Baseline' }],
       },
       {
@@ -3403,7 +3211,6 @@ export class DBStore {
         teacherId: 'u6_amb',
         currentLevel: 3,
         targetLevel: 4,
-        aadharMasked: 'XXXX-XXXX-7231',
         levelHistory: [{ level: 2, date: '2026-06-01', reason: 'Baseline' }],
       },
       {
@@ -3416,7 +3223,6 @@ export class DBStore {
         teacherId: 'u6_amb',
         currentLevel: 5,
         targetLevel: 6,
-        aadharMasked: 'XXXX-XXXX-1002',
         levelHistory: [{ level: 3, date: '2026-06-01', reason: 'Baseline' }],
       },
       {
@@ -3429,7 +3235,6 @@ export class DBStore {
         teacherId: 'u6_amb',
         currentLevel: 2,
         targetLevel: 3,
-        aadharMasked: 'XXXX-XXXX-3490',
         levelHistory: [{ level: 2, date: '2026-06-01', reason: 'Baseline' }],
       },
       {
@@ -3442,7 +3247,6 @@ export class DBStore {
         teacherId: 'u6_jai',
         currentLevel: 4,
         targetLevel: 5,
-        aadharMasked: 'XXXX-XXXX-1992',
         levelHistory: [{ level: 3, date: '2026-06-15', reason: 'Baseline' }],
       },
       {
@@ -3455,7 +3259,6 @@ export class DBStore {
         teacherId: 'u6_jai',
         currentLevel: 5,
         targetLevel: 6,
-        aadharMasked: 'XXXX-XXXX-8822',
         levelHistory: [{ level: 4, date: '2026-06-15', reason: 'Baseline' }],
       },
       {
@@ -3468,7 +3271,6 @@ export class DBStore {
         teacherId: 'u6_jai',
         currentLevel: 3,
         targetLevel: 4,
-        aadharMasked: 'XXXX-XXXX-3344',
         levelHistory: [{ level: 2, date: '2026-06-15', reason: 'Baseline' }],
       },
       {
@@ -3480,7 +3282,6 @@ export class DBStore {
         schoolId: 'gps-vl-002',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-4545',
         levelHistory: [{ level: 1, date: '2026-06-05', reason: 'Baseline' }],
       },
       {
@@ -3492,7 +3293,6 @@ export class DBStore {
         schoolId: 'gps-vl-002',
         currentLevel: 2,
         targetLevel: 3,
-        aadharMasked: 'XXXX-XXXX-2121',
         levelHistory: [{ level: 1, date: '2026-06-05', reason: 'Baseline' }],
       },
       {
@@ -3505,7 +3305,6 @@ export class DBStore {
         teacherId: 'u6_lko',
         currentLevel: 3,
         targetLevel: 4,
-        aadharMasked: 'XXXX-XXXX-1155',
         levelHistory: [{ level: 2, date: '2026-06-20', reason: 'Baseline' }],
       },
       {
@@ -3518,7 +3317,6 @@ export class DBStore {
         teacherId: 'u6_lko',
         currentLevel: 4,
         targetLevel: 5,
-        aadharMasked: 'XXXX-XXXX-2266',
         levelHistory: [{ level: 3, date: '2026-06-20', reason: 'Baseline' }],
       },
       {
@@ -3531,7 +3329,6 @@ export class DBStore {
         teacherId: 'u6_lko',
         currentLevel: 5,
         targetLevel: 6,
-        aadharMasked: 'XXXX-XXXX-3377',
         levelHistory: [{ level: 4, date: '2026-06-20', reason: 'Baseline' }],
       },
       // ── Unplaced students (empty levelHistory) for Pending Diagnostics ──
@@ -3544,7 +3341,6 @@ export class DBStore {
         schoolId: 'gps-vl-002',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-6677',
         levelHistory: [],
       },
       {
@@ -3556,7 +3352,6 @@ export class DBStore {
         schoolId: 'gps-vl-002',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-7788',
         levelHistory: [],
       },
       {
@@ -3569,7 +3364,6 @@ export class DBStore {
         teacherId: 'u6_amb',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-8899',
         levelHistory: [],
       },
       {
@@ -3582,7 +3376,6 @@ export class DBStore {
         teacherId: 'u6',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-9900',
         levelHistory: [],
       },
       {
@@ -3595,7 +3388,6 @@ export class DBStore {
         teacherId: 'u6_jai',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1100',
         levelHistory: [],
       },
       // ── Additional placed students at Level 8 ──
@@ -3610,7 +3402,6 @@ export class DBStore {
         currentLevel: 8,
         currentSubLevel: 0,
         targetLevel: 9,
-        aadharMasked: 'XXXX-XXXX-1201',
         levelHistory: [{ level: 4, date: '2026-04-15', reason: 'Baseline' }, { level: 6, date: '2026-05-20', reason: 'Mid-year' }, { level: 8, date: '2026-07-01', reason: 'End-of-year' }],
       },
       {
@@ -3624,7 +3415,6 @@ export class DBStore {
         currentLevel: 8,
         currentSubLevel: 1,
         targetLevel: 9,
-        aadharMasked: 'XXXX-XXXX-1202',
         levelHistory: [{ level: 3, date: '2026-05-01', reason: 'Baseline' }, { level: 5, date: '2026-06-10', reason: 'Baseline' }, { level: 8, date: '2026-07-03', reason: 'Mid-year' }],
       },
       {
@@ -3638,7 +3428,6 @@ export class DBStore {
         currentLevel: 8,
         currentSubLevel: 2,
         targetLevel: 9,
-        aadharMasked: 'XXXX-XXXX-1203',
         levelHistory: [{ level: 2, date: '2026-04-20', reason: 'Baseline' }, { level: 8, date: '2026-06-25', reason: 'Remedial intervention' }],
       },
       // ── Students at Level 10 ──
@@ -3653,7 +3442,6 @@ export class DBStore {
         currentLevel: 10,
         currentSubLevel: 0,
         targetLevel: 11,
-        aadharMasked: 'XXXX-XXXX-1204',
         levelHistory: [{ level: 5, date: '2026-04-10', reason: 'Baseline' }, { level: 7, date: '2026-05-15', reason: 'Baseline' }, { level: 10, date: '2026-06-30', reason: 'Mid-year' }],
       },
       {
@@ -3667,7 +3455,6 @@ export class DBStore {
         currentLevel: 10,
         currentSubLevel: 0,
         targetLevel: 11,
-        aadharMasked: 'XXXX-XXXX-1205',
         levelHistory: [{ level: 6, date: '2026-05-05', reason: 'Baseline' }, { level: 8, date: '2026-06-01', reason: 'Baseline' }, { level: 10, date: '2026-07-02', reason: 'Mid-year' }],
       },
       // ── Students at Level 12 ──
@@ -3682,7 +3469,6 @@ export class DBStore {
         currentLevel: 12,
         currentSubLevel: 0,
         targetLevel: 13,
-        aadharMasked: 'XXXX-XXXX-1206',
         levelHistory: [{ level: 7, date: '2026-04-25', reason: 'Baseline' }, { level: 10, date: '2026-06-05', reason: 'Baseline' }, { level: 12, date: '2026-07-04', reason: 'Mid-year' }],
       },
       {
@@ -3696,7 +3482,6 @@ export class DBStore {
         currentLevel: 12,
         currentSubLevel: 0,
         targetLevel: 13,
-        aadharMasked: 'XXXX-XXXX-1207',
         levelHistory: [{ level: 8, date: '2026-05-10', reason: 'Baseline' }, { level: 12, date: '2026-06-28', reason: 'Baseline' }],
       },
       // ── Students at Level 15 ──
@@ -3711,7 +3496,6 @@ export class DBStore {
         currentLevel: 15,
         currentSubLevel: 0,
         targetLevel: 16,
-        aadharMasked: 'XXXX-XXXX-1208',
         levelHistory: [{ level: 8, date: '2026-04-10', reason: 'Baseline' }, { level: 11, date: '2026-05-20', reason: 'Baseline' }, { level: 15, date: '2026-07-01', reason: 'Mid-year' }],
       },
       {
@@ -3725,7 +3509,6 @@ export class DBStore {
         currentLevel: 15,
         currentSubLevel: 1,
         targetLevel: 16,
-        aadharMasked: 'XXXX-XXXX-1209',
         levelHistory: [{ level: 10, date: '2026-05-15', reason: 'Baseline' }, { level: 15, date: '2026-07-02', reason: 'Baseline' }],
       },
       // ── Students at various other levels ──
@@ -3740,7 +3523,6 @@ export class DBStore {
         currentLevel: 5,
         currentSubLevel: 0,
         targetLevel: 6,
-        aadharMasked: 'XXXX-XXXX-1210',
         levelHistory: [{ level: 2, date: '2026-04-10', reason: 'Baseline' }, { level: 5, date: '2026-06-20', reason: 'Baseline' }],
       },
       {
@@ -3753,7 +3535,6 @@ export class DBStore {
         currentLevel: 3,
         currentSubLevel: 0,
         targetLevel: 4,
-        aadharMasked: 'XXXX-XXXX-1211',
         levelHistory: [{ level: 1, date: '2026-05-15', reason: 'Baseline' }, { level: 3, date: '2026-06-25', reason: 'Baseline' }],
       },
       {
@@ -3767,7 +3548,6 @@ export class DBStore {
         currentLevel: 6,
         currentSubLevel: 0,
         targetLevel: 7,
-        aadharMasked: 'XXXX-XXXX-1212',
         levelHistory: [{ level: 2, date: '2026-05-01', reason: 'Baseline' }, { level: 4, date: '2026-06-05', reason: 'Baseline' }, { level: 6, date: '2026-07-01', reason: 'Mid-year' }],
       },
       {
@@ -3781,7 +3561,6 @@ export class DBStore {
         currentLevel: 4,
         currentSubLevel: 1,
         targetLevel: 5,
-        aadharMasked: 'XXXX-XXXX-1213',
         levelHistory: [{ level: 1, date: '2026-05-20', reason: 'Baseline' }, { level: 4, date: '2026-07-02', reason: 'Baseline' }],
       },
       {
@@ -3795,7 +3574,6 @@ export class DBStore {
         currentLevel: 7,
         currentSubLevel: 0,
         targetLevel: 8,
-        aadharMasked: 'XXXX-XXXX-1214',
         levelHistory: [{ level: 3, date: '2026-04-25', reason: 'Baseline' }, { level: 5, date: '2026-06-01', reason: 'Baseline' }, { level: 7, date: '2026-07-03', reason: 'Mid-year' }],
       },
       {
@@ -3809,7 +3587,6 @@ export class DBStore {
         currentLevel: 6,
         currentSubLevel: 2,
         targetLevel: 7,
-        aadharMasked: 'XXXX-XXXX-1215',
         levelHistory: [{ level: 2, date: '2026-04-20', reason: 'Baseline' }, { level: 6, date: '2026-06-18', reason: 'Baseline' }],
       },
       {
@@ -3823,7 +3600,6 @@ export class DBStore {
         currentLevel: 9,
         currentSubLevel: 0,
         targetLevel: 10,
-        aadharMasked: 'XXXX-XXXX-1216',
         levelHistory: [{ level: 5, date: '2026-05-05', reason: 'Baseline' }, { level: 7, date: '2026-06-10', reason: 'Baseline' }, { level: 9, date: '2026-07-02', reason: 'Mid-year' }],
       },
       {
@@ -3837,7 +3613,6 @@ export class DBStore {
         currentLevel: 11,
         currentSubLevel: 0,
         targetLevel: 12,
-        aadharMasked: 'XXXX-XXXX-1217',
         levelHistory: [{ level: 6, date: '2026-05-10', reason: 'Baseline' }, { level: 8, date: '2026-06-15', reason: 'Baseline' }, { level: 11, date: '2026-07-04', reason: 'Mid-year' }],
       },
       {
@@ -3851,7 +3626,6 @@ export class DBStore {
         currentLevel: 7,
         currentSubLevel: 0,
         targetLevel: 8,
-        aadharMasked: 'XXXX-XXXX-1218',
         levelHistory: [{ level: 3, date: '2026-05-20', reason: 'Baseline' }, { level: 7, date: '2026-07-01', reason: 'Baseline' }],
       },
       {
@@ -3865,7 +3639,6 @@ export class DBStore {
         currentLevel: 11,
         currentSubLevel: 1,
         targetLevel: 12,
-        aadharMasked: 'XXXX-XXXX-1219',
         levelHistory: [{ level: 6, date: '2026-05-15', reason: 'Baseline' }, { level: 9, date: '2026-06-20', reason: 'Baseline' }, { level: 11, date: '2026-07-03', reason: 'Mid-year' }],
       },
       {
@@ -3879,7 +3652,6 @@ export class DBStore {
         currentLevel: 13,
         currentSubLevel: 0,
         targetLevel: 14,
-        aadharMasked: 'XXXX-XXXX-1220',
         levelHistory: [{ level: 8, date: '2026-05-01', reason: 'Baseline' }, { level: 11, date: '2026-06-10', reason: 'Baseline' }, { level: 13, date: '2026-07-02', reason: 'Mid-year' }],
       },
       {
@@ -3893,7 +3665,6 @@ export class DBStore {
         currentLevel: 14,
         currentSubLevel: 0,
         targetLevel: 15,
-        aadharMasked: 'XXXX-XXXX-1221',
         levelHistory: [{ level: 9, date: '2026-05-10', reason: 'Baseline' }, { level: 12, date: '2026-06-20', reason: 'Baseline' }, { level: 14, date: '2026-07-04', reason: 'Mid-year' }],
       },
       {
@@ -3907,7 +3678,6 @@ export class DBStore {
         currentLevel: 9,
         currentSubLevel: 2,
         targetLevel: 10,
-        aadharMasked: 'XXXX-XXXX-1222',
         levelHistory: [{ level: 4, date: '2026-04-25', reason: 'Baseline' }, { level: 9, date: '2026-06-28', reason: 'Baseline' }],
       },
       {
@@ -3921,7 +3691,6 @@ export class DBStore {
         currentLevel: 6,
         currentSubLevel: 0,
         targetLevel: 7,
-        aadharMasked: 'XXXX-XXXX-1223',
         levelHistory: [{ level: 2, date: '2026-04-10', reason: 'Baseline' }, { level: 4, date: '2026-05-25', reason: 'Baseline' }, { level: 6, date: '2026-07-01', reason: 'Mid-year' }],
       },
       // ── Students in Bathinda (lagging district) ──
@@ -3936,7 +3705,6 @@ export class DBStore {
         currentLevel: 2,
         currentSubLevel: 2,
         targetLevel: 3,
-        aadharMasked: 'XXXX-XXXX-1224',
         levelHistory: [{ level: 1, date: '2026-05-01', reason: 'Baseline' }, { level: 2, date: '2026-06-20', reason: 'Baseline' }],
       },
       {
@@ -3950,7 +3718,6 @@ export class DBStore {
         currentLevel: 1,
         currentSubLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1225',
         levelHistory: [{ level: 1, date: '2026-06-01', reason: 'Baseline' }],
       },
       {
@@ -3964,7 +3731,6 @@ export class DBStore {
         currentLevel: 3,
         currentSubLevel: 0,
         targetLevel: 4,
-        aadharMasked: 'XXXX-XXXX-1226',
         levelHistory: [{ level: 1, date: '2026-05-10', reason: 'Baseline' }, { level: 3, date: '2026-06-25', reason: 'Baseline' }],
       },
       // ── Students in Amritsar (low-strength school) ──
@@ -3979,7 +3745,6 @@ export class DBStore {
         currentLevel: 1,
         currentSubLevel: 0,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1227',
         levelHistory: [{ level: 1, date: '2026-06-10', reason: 'Baseline' }],
       },
       {
@@ -3993,7 +3758,6 @@ export class DBStore {
         currentLevel: 2,
         currentSubLevel: 0,
         targetLevel: 3,
-        aadharMasked: 'XXXX-XXXX-1228',
         levelHistory: [{ level: 1, date: '2026-06-10', reason: 'Baseline' }, { level: 2, date: '2026-07-01', reason: 'Baseline' }],
       },
       // ── Students in Jaipur Rural North ──
@@ -4008,7 +3772,6 @@ export class DBStore {
         currentLevel: 5,
         currentSubLevel: 0,
         targetLevel: 6,
-        aadharMasked: 'XXXX-XXXX-1229',
         levelHistory: [{ level: 2, date: '2026-05-15', reason: 'Baseline' }, { level: 5, date: '2026-06-28', reason: 'Baseline' }],
       },
       {
@@ -4022,7 +3785,6 @@ export class DBStore {
         currentLevel: 3,
         currentSubLevel: 1,
         targetLevel: 4,
-        aadharMasked: 'XXXX-XXXX-1230',
         levelHistory: [{ level: 1, date: '2026-05-20', reason: 'Baseline' }, { level: 3, date: '2026-07-01', reason: 'Baseline' }],
       },
       // ── Unplaced students needing diagnostics ──
@@ -4036,7 +3798,6 @@ export class DBStore {
         teacherId: 'u6',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1231',
         levelHistory: [],
       },
       {
@@ -4049,7 +3810,6 @@ export class DBStore {
         teacherId: 'u6_pkl_a',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1232',
         levelHistory: [],
       },
       {
@@ -4062,7 +3822,6 @@ export class DBStore {
         teacherId: 'u6_lko2',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1233',
         levelHistory: [],
       },
       {
@@ -4075,7 +3834,6 @@ export class DBStore {
         teacherId: 'u6_uda_a',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1234',
         levelHistory: [],
       },
       {
@@ -4088,7 +3846,6 @@ export class DBStore {
         teacherId: 'u6_knp',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1235',
         levelHistory: [],
       },
       {
@@ -4101,7 +3858,6 @@ export class DBStore {
         teacherId: 'u6_ldh2',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1236',
         levelHistory: [],
       },
       {
@@ -4114,7 +3870,6 @@ export class DBStore {
         teacherId: 'u6_amb2',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1237',
         levelHistory: [],
       },
       {
@@ -4127,7 +3882,6 @@ export class DBStore {
         teacherId: 'u6_lko',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1238',
         levelHistory: [],
       },
       {
@@ -4140,7 +3894,6 @@ export class DBStore {
         teacherId: 'u6_amb',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1239',
         levelHistory: [],
       },
       {
@@ -4153,7 +3906,6 @@ export class DBStore {
         teacherId: 'u6_jai',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1240',
         levelHistory: [],
       }
     ];
@@ -4582,7 +4334,7 @@ export class DBStore {
         userRole: UserRole.TEACHER,
         activityType: 'verify',
         status: 'Success',
-        details: 'Onboarded and validated Aadhar details for student Sneha Sharma'
+        details: 'Onboarded student Sneha Sharma'
       },
       {
         id: 'log4',
@@ -4630,7 +4382,7 @@ export class DBStore {
         userRole: UserRole.VOLUNTEER,
         activityType: 'verify',
         status: 'Success',
-        details: 'Onboarded and validated Aadhar details for student Neha Agrawal'
+        details: 'Onboarded student Neha Agrawal'
       },
       {
         id: 'log8',

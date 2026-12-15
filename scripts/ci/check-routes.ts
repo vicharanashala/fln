@@ -164,7 +164,7 @@ async function main() {
     } else if (!publicRoutes.has(id) && anon !== '401' && anon !== '403' && anon !== '429') {
       findings.push({ key: `${id} anon`, why: `no login -> ${anon}. Expected 401/403. Either the route has no auth check, or it is public — add it to scripts/ci/public-routes.txt` });
     }
-    if (!r.path.startsWith('/api')) continue; // vault /v1 routes use scoped service tokens, not user logins
+    if (!r.path.startsWith('/api')) continue; // only /api routes are probed as logged-in users
     // 2 + 3. logged in
     for (const [who, tok] of [['teacher', TEACHER], ['superadmin', SUPER]] as const) {
       if (who === 'superadmin' && NEVER_AS_ADMIN.has(id)) continue;
