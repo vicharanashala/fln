@@ -81,7 +81,7 @@ export interface DrawOptions { teacherTasks?: boolean }
  * layouts first, then from its approved question-bank templates. `taken` holds
  * the keys of questions already in the paper, and is added to.
  */
-async function drawForLevel(levelNumber: number, count: number, taken: Set<string>, opts: DrawOptions): Promise<DiagnosticPaperItem[]> {
+async function drawForLevel(levelNumber: number, count: number, approved: LayoutTemplate[], taken: Set<string>, opts: DrawOptions): Promise<DiagnosticPaperItem[]> {
   const level = CURRICULUM_MAPPING[levelNumber];
   const base = { conceptId: level.conceptId, levelNumber, levelName: level.levelTitle };
   const items: DiagnosticPaperItem[] = [];
@@ -91,7 +91,6 @@ async function drawForLevel(levelNumber: number, count: number, taken: Set<strin
     return true;
   };
 
-  const approved = await dbStore.getApprovedLayoutTemplatesByConcept(level.conceptId);
   const drawFrom = (layouts: LayoutTemplate[], wanted: number) => {
     for (let i = 0; items.length < wanted && i < wanted * 40 * layouts.length; i++) {
       const template = layouts[i % layouts.length];
@@ -148,11 +147,15 @@ export async function drawItems(
   if (errors.length === 0 && total > MAX_PAPER_QUESTIONS + 1) errors.push(`A paper holds at most ${MAX_PAPER_QUESTIONS} questions.`);
   if (errors.length) throw new PaperError(errors);
 
+  // All levels at once: the database is far away, so one request after another takes a second per level.
+  const approved = new Map(await Promise.all(requests.map(async ({ levelNumber }) =>
+    [levelNumber, await dbStore.getApprovedLayoutTemplatesByConcept(CURRICULUM_MAPPING[levelNumber].conceptId)] as const)));
+
   const taken = new Set(excludeKeys);
   const items: SignedPaperItem[] = [];
   const shortfalls: PaperShortfall[] = [];
   for (const { levelNumber, count } of [...requests].sort((a, b) => a.levelNumber - b.levelNumber)) {
-    const drawn = await drawForLevel(levelNumber, count, taken, opts);
+    const drawn = await drawForLevel(levelNumber, count, approved.get(levelNumber) ?? [], taken, opts);
     items.push(...drawn.map(signItem));
     if (drawn.length < count) {
       shortfalls.push({ levelNumber, levelName: CURRICULUM_MAPPING[levelNumber].levelTitle, requested: count, added: drawn.length });

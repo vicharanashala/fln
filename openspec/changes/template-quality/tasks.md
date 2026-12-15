@@ -16,4 +16,5 @@
 - [x] 3.3 Teacher tasks on their own pages, drawn and marked
 - [x] 3.4 "New version" for ready-made templates that were already saved
 - [x] 3.5 Print and check every template
-- [ ] 3.6 Try the Template Builder in the browser, and approve the templates there
+- [x] 3.6 Try the Template Builder in the browser, and approve the new templates there
+- [ ] 3.7 After this is merged: replace or retire the 95 older templates
