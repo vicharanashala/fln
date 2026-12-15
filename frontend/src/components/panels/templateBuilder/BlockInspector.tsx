@@ -48,7 +48,7 @@ export function BlockInspector({
   }
   const p = block.props;
   const set = (patch: Record<string, any>) => onChange({ ...block, props: { ...p, ...patch } });
-  const placeholderHint = 'Type {{a}} to show a variable, or {{a + b}} for a sum.';
+  const placeholderHint = 'Type {{a}} to show a variable, or {{a + b}} for a sum. For a picture variable pic, {{pic_one}} and {{pic_many}} print its name: mango, mangoes.';
   const pictureVars = variables.filter(v => v.kind === 'svg');
 
   return (
@@ -94,6 +94,7 @@ export function BlockInspector({
         <>
           <Field label="Label (optional)" hint="Shown before the boxes, e.g. Answer:"><input className={input} value={p.label} onChange={e => set({ label: e.target.value })} /></Field>
           <Field label="Number of boxes"><input type="number" min={1} max={6} className={input} value={p.boxes} onChange={e => set({ boxes: Number(e.target.value) })} /></Field>
+          <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={!!p.drawing} onChange={e => set({ drawing: e.target.checked })} /> Large box, to draw in</label>
           <Field label="Correct answer" hint="Goes into the answer key only. Never printed."><input className={`${input} font-mono`} value={p.answer} onChange={e => set({ answer: e.target.value })} /></Field>
         </>
       )}
@@ -151,7 +152,13 @@ export function BlockInspector({
         <Field label="Height (mm)"><input type="number" min={2} max={80} className={input} value={p.height} onChange={e => set({ height: Number(e.target.value) })} /></Field>
       )}
 
-      {block.type === 'divider' && <p className="text-[11px] text-slate-500 dark:text-slate-400">A thin line across the block's width.</p>}
+      {block.type === 'divider' && (
+        <>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">A line across the block's width. Fill in both numbers to make it a number line.</p>
+          <Field label="First number"><input className={`${input} font-mono`} value={p.from ?? ''} onChange={e => set({ from: e.target.value })} /></Field>
+          <Field label="Last number" hint="At most 12 more than the first."><input className={`${input} font-mono`} value={p.to ?? ''} onChange={e => set({ to: e.target.value })} /></Field>
+        </>
+      )}
     </div>
   );
 }

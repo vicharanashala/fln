@@ -171,7 +171,7 @@ const layoutItem = (n: number, blocks: any[], answers: string[]) => ({
 }) as any;
 const textOf = (pages: Awaited<ReturnType<typeof readPdf>>) => pages.map(p => p.texts.map(t => t.text).join('\n')).join('\n');
 
-test('the paper has blank student lines and page numbers on every page, and no answers, levels or concept codes', async () => {
+test('the paper has blank student lines on page 1, page numbers on every page, and no answers, levels or concept codes', async () => {
   const items = [
     ...Array.from({ length: 5 }, (_, i) => bankItem(i, { question: `Write number ${i}.`, answer: 'SECRETANSWER' })),
     layoutItem(9, [{ type: 'text', span: 12, text: 'How many?', size: 'sm', bold: false, align: 'left' }, { type: 'answerBox', span: 12, label: '', boxes: 1 }], ['SECRETANSWER']),
@@ -179,8 +179,9 @@ test('the paper has blank student lines and page numbers on every page, and no a
   const pages = await readPdf(await renderDiagnosticPaper({ name: 'Baseline paper', items }));
   pages.forEach((p, i) => {
     const texts = p.texts.map(t => t.text);
-    for (const expected of ['Baseline paper', 'Name:', 'Class:', 'Section:', 'Date:', `Page ${i + 1} of ${pages.length}`]) assert.ok(texts.includes(expected), expected);
-    assert.ok(texts.filter(t => /^Q\d+\./.test(t)).length <= 4);
+    for (const expected of ['Baseline paper', ...(i === 0 ? ['Name:', 'Class:', 'Section:', 'Date:'] : []), `Page ${i + 1} of ${pages.length}`]) assert.ok(texts.includes(expected), expected);
+    if (i > 0) assert.ok(!texts.includes('Name:'), 'the name is asked for once');
+    assert.ok(texts.filter(t => /^Q\d+\./.test(t)).length <= 6);
   });
   const all = textOf(pages);
   for (let n = 1; n <= 6; n++) assert.match(all, new RegExp(`^Q${n}\\.`, 'm'));
@@ -189,14 +190,12 @@ test('the paper has blank student lines and page numbers on every page, and no a
 });
 
 test('a paper built for a child prints their name, class and section on every page; a blank paper stays blank', async () => {
-  const items = Array.from({ length: 6 }, (_, i) => bankItem(i, { question: `Write number ${i}.`, answer: 'X' }));
+  const items = Array.from({ length: 9 }, (_, i) => bankItem(i, { question: `Write number ${i}.`, answer: 'X' }));
   const child = { name: 'Asha Verma', classGroup: 'Balvatika', section: 'B' };
   const pages = await readPdf(await renderDiagnosticPaper({ name: 'Diagnostic: Asha Verma (Balvatika)', items, child }));
   assert.ok(pages.length >= 2, 'a paper long enough to need two pages');
-  for (const p of pages) {
-    const texts = p.texts.map(t => t.text);
-    for (const expected of ['Asha Verma', 'Balvatika', 'B']) assert.ok(texts.includes(expected), `${expected} printed on every page`);
-  }
+  for (const expected of ['Asha Verma', 'Balvatika', 'B']) assert.ok(pages[0].texts.some(t => t.text === expected), expected);
+  for (const p of pages.slice(1)) assert.ok(p.texts.some(t => t.text === 'Asha Verma, Balvatika, B'), 'small print on later pages');
 
   const blank = textOf(await readPdf(await renderDiagnosticPaper({ name: 'Baseline paper', items })));
   assert.doesNotMatch(blank, /Asha|Verma/);
@@ -208,10 +207,11 @@ test('a paper with no name is called "Diagnostic paper", not "Untitled paper"', 
   assert.doesNotMatch(textOf(await readPdf(await renderDiagnosticPaper({ name: '', items }))), /Untitled/);
 });
 
-test('a layout is enlarged so that its smallest text prints at 18 pt', async () => {
+test('the smallest text of a layout prints at 18 pt, beside its question number', async () => {
   const [page] = await readPdf(await renderDiagnosticPaper({ name: 'P', items: [layoutItem(1, [{ type: 'text', span: 12, text: 'Tiny', size: 'sm', bold: false, align: 'left' }], [])] }));
-  assert.match(page.ops, /\n2 0 0 2 50 [\d.]+ cm/);
-  assert.equal(page.texts.find(t => t.text === 'Tiny')!.size * 2, 18);
+  const at = (text: string) => page.texts.find(t => t.text === text)!;
+  assert.equal(at('Tiny').size, 18);
+  assert.equal(at('Tiny').y, at('Q1.').y);
 });
 
 test('the True and False boxes of a question-bank question are labelled at 18 pt', async () => {
@@ -229,14 +229,15 @@ test('a counting question prints one picture for each object', async () => {
   assert.ok(Math.abs((seven - one_) - 6 * (two - one_)) < (two - one_), 'content grows by one picture per object');
 });
 
-test('choices that would overlap on one line are stacked, and blocks too wide for a shared row get their own', async () => {
+test('choices that would overlap on one line move to two columns, and blocks too wide for a shared row get their own', async () => {
   const options = ['a long answer one', 'a long answer two', 'a long answer three', 'a long answer four'];
   const [page] = await readPdf(await renderDiagnosticPaper({ name: 'P', items: [layoutItem(1, [
     { type: 'mcq', span: 12, options, layout: 'inline' },
     [{ type: 'answerBox', span: 3, label: 'Left label', boxes: 3 }, { type: 'answerBox', span: 3, label: 'Right label', boxes: 3 }],
   ], ['A', '1', '2'])] }));
   const at = (text: string) => page.texts.find(t => t.text.includes(text))!;
-  assert.equal(new Set(options.map(o => at(o).y)).size, 4);
+  assert.equal(new Set(options.map(o => at(o).y)).size, 2);
+  assert.equal(new Set(options.map(o => `${at(o).x} ${at(o).y}`)).size, 4);
   assert.notEqual(at('Left label').y, at('Right label').y);
 });
 

@@ -40,13 +40,14 @@ export const QUESTION_GAP_PT = 30;
  */
 export function planQuestionPages(
   blockHeights: number[],
-  opts: { maxPerPage: number; availableHeight: number; gap: number },
+  opts: { maxPerPage: number; availableHeight: number; gap: number; /** When the first page has a taller heading. */ firstPageHeight?: number },
 ): number[][] {
   const pages: number[][] = [];
   let current: number[] = [];
   let used = 0;
   blockHeights.forEach((height, index) => {
-    const fits = used + height <= opts.availableHeight;
+    const available = pages.length === 0 ? opts.firstPageHeight ?? opts.availableHeight : opts.availableHeight;
+    const fits = used + height <= available;
     if (current.length > 0 && (current.length >= opts.maxPerPage || !fits)) {
       pages.push(current);
       current = [];

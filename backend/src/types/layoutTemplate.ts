@@ -57,7 +57,11 @@ export interface NumberBlockProps { value: string; boxed: boolean; size: 'md' | 
 /** Draws the picture held by an svg variable `count` times (count may be a placeholder). */
 export interface PictureBlockProps { svgVar: string; count: string; size: 'sm' | 'md' | 'lg'; perRow: number }
 /** Empty boxes the child writes into. `answer` goes into the answer key, never onto the sheet. */
-export interface AnswerBoxBlockProps { label: string; answer: string; boxes: number }
+export interface AnswerBoxBlockProps {
+  label: string; answer: string; boxes: number;
+  /** A large box for a drawing. The answer is the name of what is drawn. */
+  drawing?: boolean;
+}
 /** Options lettered A-D. `distractors` empty = generated near the answer. */
 export interface McqBlockProps { answer: string; distractors: string[]; optionCount: 3 | 4; layout: 'inline' | 'stacked' }
 /** `truth` is an expression; when it is non-zero the statement is true. */
@@ -67,7 +71,8 @@ export interface MatchBlockProps { pairs: { left: string; right: string }[] }
 export interface FillBlankBlockProps { text: string; answers: string[] }
 export interface ArrangeBlockProps { items: string[]; order: 'asc' | 'desc' }
 export interface SpacerBlockProps { height: number }
-export type DividerBlockProps = Record<string, never>;
+/** A line. With `from` and `to` it is a number line, with a mark at every whole number. */
+export interface DividerBlockProps { from?: string; to?: string }
 
 export interface BlockPropsByType {
   text: TextBlockProps;
@@ -138,14 +143,14 @@ export type ResolvedBlock =
       /** SVG markup, filled for the builder preview only and stripped before a question is stored. */
       svg: string | null;
     }
-  | { type: 'answerBox'; span: number; label: string; boxes: number }
+  | { type: 'answerBox'; span: number; label: string; boxes: number; drawing?: boolean }
   | { type: 'mcq'; span: number; options: string[]; layout: McqBlockProps['layout'] }
   | { type: 'trueFalse'; span: number; statement: string }
   | { type: 'match'; span: number; left: string[]; right: string[] }
   | { type: 'fillBlank'; span: number; parts: string[] }
   | { type: 'arrange'; span: number; items: string[]; order: ArrangeBlockProps['order'] }
   | { type: 'spacer'; span: number; height: number }
-  | { type: 'divider'; span: number };
+  | { type: 'divider'; span: number; marks?: number[] };
 
 export interface ResolvedRow { blocks: ResolvedBlock[] }
 

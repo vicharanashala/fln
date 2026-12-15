@@ -16,6 +16,7 @@ import {
 } from '../types/layoutTemplate';
 import { QUESTION_FAMILIES } from '../types/questionTemplateParams';
 import { expandPictureChoice, getDrawing, isKnownThemeId, listThemes, pickVariant, readVariantSvg } from '../svgAssetCatalog';
+import { drawingName } from '../data/drawingNames';
 
 /** The drawings an svg variable has unticked, as a set. */
 function excludedOf(v: Pick<SvgVariable, 'excludedDrawingIds'> | undefined): Set<string> {
@@ -333,6 +334,20 @@ export function resolveLayoutWithKey(
   const key: unknown[] = [];
   const rng = createRng(`${template.id}:${seed}`);
   const scope = drawValues(template, rng);
+  // The drawing is chosen before any text is filled in, so the words can name it:
+  // {{pic_one}} "mango", {{pic_many}} "mangoes", {{pic_a}} "a mango".
+  const variants = new Map<string, ReturnType<typeof pickVariant>>();
+  for (const v of template.variables ?? []) {
+    if (v.kind !== 'svg' || typeof scope[v.name] !== 'string') continue;
+    const variant = pickVariant(String(scope[v.name]), `${seed}:${v.name}`, excludedOf(v));
+    variants.set(v.name, variant);
+    if (variant) {
+      const name = drawingName(variant.variantId);
+      scope[`${v.name}_one`] = name.one;
+      scope[`${v.name}_many`] = name.many;
+      scope[`${v.name}_a`] = name.a;
+    }
+  }
   const answers: string[] = [];
   const text: string[] = [];
   let choices: string[] | undefined;
@@ -358,10 +373,10 @@ export function resolveLayoutWithKey(
         const themeId = typeof scope[p.svgVar] === 'string' ? String(scope[p.svgVar]) : null;
         const count = Math.max(0, Math.min(30, Math.round(Number(fill(p.count, scope)) || 0)));
         // One picture per variable, not per block: "{{a}} apples + {{b}} apples" must show the same apple twice.
-        const pictureVar = template.variables?.find(v => v.name === p.svgVar && v.kind === 'svg') as SvgVariable | undefined;
-        const variant = themeId ? pickVariant(themeId, `${seed}:${p.svgVar}`, excludedOf(pictureVar)) : undefined;
+        const variant = variants.get(p.svgVar);
         const svg = variant && loadSvg ? readVariantSvg(variant) : null;
-        text.push(`[${count} × ${themeId ?? 'picture'}]`);
+        const name = variant ? drawingName(variant.variantId) : { one: 'picture', many: 'pictures' };
+        if (count > 0) text.push(`[${count} ${count === 1 ? name.one : name.many}]`);
         key.push(['picture', themeId, count]);
         return { type: 'picture', span, svg, variant: variant ? { variantId: variant.variantId, file: variant.file } : null, themeId, count, size: p.size ?? 'md', perRow: Math.max(1, Math.min(10, Number(p.perRow) || 5)) };
       }
@@ -371,7 +386,7 @@ export function resolveLayoutWithKey(
         if (label) text.push(label);
         text.push('____');
         key.push(['answerBox', label]);
-        return { type: 'answerBox', span, label, boxes: Math.max(1, Math.min(6, Number(p.boxes) || 1)) };
+        return { type: 'answerBox', span, label, ...(p.drawing ? { drawing: true } : {}), boxes: Math.max(1, Math.min(6, Number(p.boxes) || 1)) };
       }
       case 'mcq': {
         mcqCount++;
@@ -401,7 +416,9 @@ export function resolveLayoutWithKey(
       }
       case 'match': {
         const pairs = (p.pairs ?? []).map((pr: any) => ({ left: fill(pr.left, scope), right: fill(pr.right, scope) }));
-        const order = rng.shuffle(pairs.map((_: unknown, i: number) => i));
+        const order = rng.shuffle<number>(pairs.map((_: unknown, i: number) => i));
+        // Partners already side by side would give the answer away.
+        if (order.length > 1 && order.every((v, i) => v === i)) order.push(order.shift()!);
         const right = order.map((i: number) => pairs[i].right);
         // Key: for left item i, the letter of its partner on the right.
         answers.push(pairs.map((_: unknown, i: number) => `${i + 1}-${String.fromCharCode(65 + order.indexOf(i))}`).join(', '));
@@ -433,8 +450,17 @@ export function resolveLayoutWithKey(
       }
       case 'spacer':
         return { type: 'spacer', span, height: Math.max(2, Math.min(80, Number(p.height) || 8)) };
-      case 'divider':
-        return { type: 'divider', span };
+      case 'divider': {
+        if (!p.from && !p.to) return { type: 'divider', span };
+        const from = Number(fill(p.from ?? '', scope));
+        const to = Number(fill(p.to ?? '', scope));
+        if (!Number.isInteger(from) || !Number.isInteger(to) || to <= from || to - from > 12) {
+          throw new ExpressionError('A number line needs whole numbers, from smaller to bigger, at most 12 steps apart');
+        }
+        text.push(`[number line ${from} to ${to}]`);
+        key.push(['line', from, to]);
+        return { type: 'divider', span, marks: Array.from({ length: to - from + 1 }, (_, i) => from + i) };
+      }
       default:
         throw new ExpressionError(`Unknown block type "${(block as any).type}"`);
     }

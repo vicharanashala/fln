@@ -36,7 +36,7 @@ function Block({ b }: { b: ResolvedBlock }) {
       return (
         <div className="flex items-center gap-1 text-sm">
           {b.label && <span className="mr-1">{b.label}</span>}
-          {Array.from({ length: b.boxes }, (_, i) => <span key={i} className={box} />)}
+          {Array.from({ length: b.boxes }, (_, i) => <span key={i} className={b.drawing ? 'inline-block h-24 w-32 border border-slate-500' : box} />)}
         </div>
       );
     case 'mcq':
@@ -56,10 +56,10 @@ function Block({ b }: { b: ResolvedBlock }) {
       );
     case 'match':
       return (
-        <div className="grid grid-cols-2 gap-x-10 gap-y-1 text-sm">
+        <div className="grid grid-cols-2 gap-x-32 gap-y-3 text-sm">
           {Array.from({ length: Math.max(b.left.length, b.right.length) }, (_, i) => (
             <React.Fragment key={i}>
-              <span>{b.left[i] != null ? `${i + 1}. ${b.left[i]}  •` : ''}</span>
+              <span className="flex justify-between">{b.left[i] != null && <><span>{i + 1}. {b.left[i]}</span><span>•</span></>}</span>
               <span>{b.right[i] != null ? `•  ${String.fromCharCode(65 + i)}. ${b.right[i]}` : ''}</span>
             </React.Fragment>
           ))}
@@ -84,7 +84,12 @@ function Block({ b }: { b: ResolvedBlock }) {
     case 'spacer':
       return <div style={{ height: `${b.height}mm` }} />;
     case 'divider':
-      return <hr className="border-slate-400" />;
+      if (!b.marks?.length) return <hr className="border-slate-600" />;
+      return (
+        <div className="flex border-t-2 border-slate-600 text-sm">
+          {b.marks.map((n: number) => <span key={n} className="flex-1 text-center"><span className="mx-auto block h-2 w-px bg-slate-600" />{n}</span>)}
+        </div>
+      );
   }
 }
 
