@@ -12,6 +12,7 @@ import { ShieldAlert, CheckCircle2, Upload, FileText } from 'lucide-react';
 import { apiFetch } from '../../services/apiClient';
 import { parseCSVText, FLNLevelReferenceModal } from '../RoleDashboards';
 import { BulkDiagnosticWorkflow } from '../BulkDiagnosticWorkflow';
+import { ResultsEntryCard } from './ResultsEntryCard';
 
 interface DiagnosticTestPanelProps {
   students: Student[];
@@ -240,6 +241,10 @@ export const DiagnosticTestPanel: React.FC<DiagnosticTestPanelProps> = ({ studen
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-6 shadow-sm">
         <BulkDiagnosticWorkflow user={currentUser} token={token} userRole={currentUser.role} />
       </div>
+
+      {/* Results without a scanner: mark the printed paper, get the level,
+          print the personalized worksheet. */}
+      <ResultsEntryCard students={students} token={token} refreshStudents={refreshStudents} />
 
       {/* One paper per selected student. Same generator as the bulk job, so the
           answer regions the scanner reads back are stored either way. Select

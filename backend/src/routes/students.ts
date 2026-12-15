@@ -707,6 +707,18 @@ export function registerStudentRoutes(app: express.Express) {
   // typed on the verification screen, or uploaded as a JSON answer map — and in
   // the response shape each screen reads. One handler, so the grading rules
   // cannot drift apart between them.
+  // The paper printed for a child is the one stored on the student when it was
+  // generated. Results are graded against exactly that. Going through
+  // getStudentAssignedQuestions alone would discard it whenever its questions
+  // carry no conceptId (the printed class paper) and quietly use a different,
+  // freshly generated paper.
+  const resolvePrintedPaper = async (student: Student, classNumber: number): Promise<Question[]> => {
+    const printed = student.assignedDiagnosticQuestions;
+    return Array.isArray(printed) && printed.length > 0
+      ? printed
+      : await dbStore.getStudentAssignedQuestions(student.id, classNumber);
+  };
+
   const submitDiagnostic = (mode: 'diagnostic' | 'baseline') => async (req: express.Request, res: express.Response) => {
     const user = getAuthUser(req);
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
@@ -715,6 +727,8 @@ export function registerStudentRoutes(app: express.Express) {
     // caller sends answers alone, and `answers` is re-keyed from positional
     // ids ("Q1".."Qn") to real question ids before grading.
     let { questions, answers } = req.body;
+    // Only set by POST /diagnostic/results (hand-marked sheet), never by a client scan.
+    const teacherMarks: Record<string, string> | undefined = (req as any).teacherMarks;
     const student = await dbStore.getStudentById(req.params.id);
     if (!student) return res.status(404).json({ error: 'Student not found.' });
     if (!(await canAccessStudent(user, student))) return res.status(403).json({ error: 'Forbidden.' });
@@ -730,7 +744,7 @@ export function registerStudentRoutes(app: express.Express) {
     // sending it back would let a client decide what "correct" means. Callers
     // that already pass `questions` (the diagnostic workflow) are unaffected.
     if (!Array.isArray(questions) || questions.length === 0) {
-      questions = await dbStore.getStudentAssignedQuestions(student.id, classNumber);
+      questions = await resolvePrintedPaper(student, classNumber);
     }
     if (!Array.isArray(questions) || questions.length === 0) {
       return res.status(400).json({ error: 'No diagnostic paper is on file for this student.' });
@@ -934,7 +948,12 @@ export function registerStudentRoutes(app: express.Express) {
         // handwriting, and "07" vs "7" is notation rather than a wrong
         // answer. Getting this wrong does not just lose a mark, it lowers
         // the child's placement. See backend/src/answerMatching.ts.
-        isCorrect: answersMatch(answers[q.question_id], q.answer) || matchesChoiceLetter(answers[q.question_id], q),
+        // A teacher's mark is final when results were entered by hand. Some
+        // printed question types (group-circle, fill-number) carry no stored
+        // answer, so comparing a typed answer to it could never score them.
+        isCorrect: teacherMarks
+          ? teacherMarks[q.question_id] === 'correct'
+          : answersMatch(answers[q.question_id], q.answer) || matchesChoiceLetter(answers[q.question_id], q),
         sourceLevel: Number.isFinite(srcLevel) ? srcLevel : NaN,
       };
     });
@@ -1463,4 +1482,62 @@ export function registerStudentRoutes(app: express.Express) {
 
   app.post('/api/students/:id/diagnostic/submit', submitDiagnostic('diagnostic'));
   app.post('/api/students/:id/baseline/submit', submitDiagnostic('baseline'));
+
+  // ─── Results entry without a scanner ────────────────────────────────────────
+  // A teacher marks each question of the printed paper right, wrong or blank.
+  // The browser never sees the answer key: it only receives the questions to
+  // show, and the server turns the marks into answers before grading with the
+  // same pipeline as a scanned sheet (submitDiagnostic).
+  app.get('/api/students/:id/diagnostic/paper', async (req, res) => {
+    const user = getAuthUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+    const student = await dbStore.getStudentById(req.params.id);
+    if (!student) return res.status(404).json({ error: 'Student not found.' });
+    if (!(await canAccessStudent(user, student))) return res.status(403).json({ error: 'Forbidden.' });
+
+    const printed = student.assignedDiagnosticQuestions;
+    if (!Array.isArray(printed) || printed.length === 0) {
+      return res.status(404).json({ error: 'No worksheet has been generated for this student yet.' });
+    }
+    res.json({
+      studentId: student.id,
+      name: student.name,
+      classGroup: student.classGroup,
+      currentLevel: student.currentLevel ?? null,
+      questions: printed.map((q, i) => ({
+        questionId: q.question_id,
+        number: i + 1,
+        prompt: String((q as any).question ?? (q as any).question_text ?? (q as any).text ?? ''),
+      })),
+    });
+  });
+
+  app.post('/api/students/:id/diagnostic/results', async (req, res) => {
+    const user = getAuthUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+    const student = await dbStore.getStudentById(req.params.id);
+    if (!student) return res.status(404).json({ error: 'Student not found.' });
+    if (!(await canAccessStudent(user, student))) return res.status(403).json({ error: 'Forbidden.' });
+
+    const printed = student.assignedDiagnosticQuestions;
+    if (!Array.isArray(printed) || printed.length === 0) {
+      return res.status(404).json({ error: 'No worksheet has been generated for this student yet.' });
+    }
+    const marks = req.body?.results;
+    if (!marks || typeof marks !== 'object') {
+      return res.status(400).json({ error: '`results` must map each question id to "correct", "wrong" or "blank".' });
+    }
+    const answers: Record<string, string> = {};
+    for (const q of printed) {
+      const mark = (marks as Record<string, unknown>)[q.question_id];
+      if (mark !== 'correct' && mark !== 'wrong' && mark !== 'blank') {
+        return res.status(400).json({ error: `Missing result for ${q.question_id}. Mark every question correct, wrong or blank.` });
+      }
+      // A wrong or blank mark is sent as an empty answer, which never matches.
+      answers[q.question_id] = mark === 'correct' ? String(q.answer ?? '') : '';
+    }
+    req.body = { answers };
+    (req as any).teacherMarks = marks;
+    return submitDiagnostic('diagnostic')(req, res);
+  });
 }
