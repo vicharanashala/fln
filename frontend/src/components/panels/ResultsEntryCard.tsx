@@ -27,6 +27,7 @@ interface Placement {
 interface NextPaperLevel { levelNumber: number; levelName: string; count: number }
 interface NextPaperShortfall { levelNumber: number; levelName: string; requested: number; added: number }
 interface NextPaperBuilt {
+  kind: 'diagnostic' | 'next';
   name: string;
   questionCount: number;
   levels: NextPaperLevel[];
@@ -46,6 +47,9 @@ interface ResultsEntryCardProps {
   token: string;
   refreshStudents: () => void;
 }
+
+/** Questions on the diagnostic for a child's class, one from each of five levels spread across the class. */
+const DIAGNOSTIC_QUESTIONS = 5;
 
 const MARKS: { value: Mark; label: string }[] = [
   { value: 'correct', label: 'Correct' },
@@ -158,21 +162,26 @@ export const ResultsEntryCard: React.FC<ResultsEntryCardProps> = ({ students, to
     }
   };
 
-  const buildNextPaper = async () => {
+  /** The 5-question diagnostic for the child's class, or the next paper from the levels they missed. */
+  const buildPaper = async (kind: 'diagnostic' | 'next') => {
     setNextLoading(true);
     setNextError('');
     try {
-      const res = await apiFetch(`/api/students/${encodeURIComponent(studentId)}/next-paper`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ questionsPerLevel: perLevel }),
-      });
+      const res = await apiFetch(
+        `/api/students/${encodeURIComponent(studentId)}/${kind === 'diagnostic' ? 'class-diagnostic' : 'next-paper'}`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(kind === 'diagnostic' ? { questions: DIAGNOSTIC_QUESTIONS } : { questionsPerLevel: perLevel }),
+        },
+      );
       const data = await res.json();
       if (!res.ok) {
-        setNextError(data.error || 'The next paper could not be built.');
+        setNextError(data.error || 'The paper could not be built.');
         return;
       }
       setNextPaper({
+        kind,
         name: data.name,
         questionCount: data.questionCount,
         levels: data.levels,
@@ -183,7 +192,7 @@ export const ResultsEntryCard: React.FC<ResultsEntryCardProps> = ({ students, to
       // The new paper is now the child's paper: load it so its results can be entered below.
       await pickStudent(studentId, true);
     } catch {
-      setNextError('Network error building the next paper.');
+      setNextError('Network error building the paper.');
     } finally {
       setNextLoading(false);
     }
@@ -261,35 +270,46 @@ export const ResultsEntryCard: React.FC<ResultsEntryCardProps> = ({ students, to
         </div>
       )}
 
-      {canBuildNext && (
+      {studentId && (
         <div className="space-y-3 border border-indigo-200 dark:border-indigo-800 rounded-lg p-4">
           <p className="text-sm text-slate-800 dark:text-slate-100">
-            <strong>Next paper</strong>: built from the child's level{paperLevel !== null ? ` (Level ${paperLevel})` : ''} onward, leaving out levels they already know.
+            <strong>Build a paper</strong>. First a short diagnostic ({DIAGNOSTIC_QUESTIONS} questions, each from a different level of the child's class). Once it is marked, the wrong answers name the levels the child missed, and the next paper is made of new questions from exactly those levels.
           </p>
           <div className="flex flex-wrap items-center gap-3">
-            <label className="text-xs font-mono text-slate-500 dark:text-slate-400">
-              Questions per level{' '}
-              <select
-                value={perLevel}
-                onChange={(e) => setPerLevel(Number(e.target.value))}
-                className="ml-1 text-sm border border-slate-300 dark:border-slate-700 rounded-md p-1 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
-              >
-                {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>{n}</option>)}
-              </select>
-            </label>
             <button
-              onClick={buildNextPaper}
+              onClick={() => buildPaper('diagnostic')}
               disabled={nextLoading}
               className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-sm px-4 py-2.5 rounded-lg cursor-pointer"
             >
-              {nextLoading ? 'Building…' : 'Build next paper from weak levels'}
+              {nextLoading ? 'Building…' : `Build ${DIAGNOSTIC_QUESTIONS}-question diagnostic`}
             </button>
+            {canBuildNext && (
+              <>
+                <label className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                  Questions per missed level{' '}
+                  <select
+                    value={perLevel}
+                    onChange={(e) => setPerLevel(Number(e.target.value))}
+                    className="ml-1 text-sm border border-slate-300 dark:border-slate-700 rounded-md p-1 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                  >
+                    {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </label>
+                <button
+                  onClick={() => buildPaper('next')}
+                  disabled={nextLoading}
+                  className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-sm px-4 py-2.5 rounded-lg cursor-pointer"
+                >
+                  {nextLoading ? 'Building…' : 'Build next paper from missed levels'}
+                </button>
+              </>
+            )}
           </div>
           {nextError && <p className="text-sm text-amber-600 dark:text-amber-400">{nextError}</p>}
           {nextPaper && (
             <div className="space-y-2 text-sm text-slate-800 dark:text-slate-100">
               <p>
-                {nextPaper.questionCount} questions from {nextPaper.levels.map(l => `L${l.levelNumber} ${l.levelName} (${l.count})`).join(', ')}.
+                {nextPaper.kind === 'diagnostic' ? 'Diagnostic' : 'Next paper'}: {nextPaper.questionCount} questions from {nextPaper.levels.map(l => `L${l.levelNumber} ${l.levelName}${l.count > 1 ? ` (${l.count})` : ''}`).join(', ')}.
               </p>
               {nextPaper.shortfalls.length > 0 && (
                 <p className="text-amber-600 dark:text-amber-400">

@@ -1,10 +1,10 @@
-// The next paper for one child, built from the levels they still need work on.
+// The next paper for one child, built from the levels they missed.
 //
-// A diagnostic records which levels a child passed and failed, and the child is
-// placed at the lowest failed level. This builds their next paper from that level
-// onward, leaving out levels the diagnostic checked and the child passed. The
-// questions come from the Template Builder's approved templates, through the same
-// code the diagnostic papers use.
+// A diagnostic marks every question with its level, so the questions answered
+// wrongly say which levels the child missed. The next paper is made of new
+// questions from exactly those levels, lowest first, so the mistakes decide what
+// the child practises. The questions come from the Template Builder's approved
+// templates, through the same code the diagnostic papers use.
 
 import { randomUUID } from 'crypto';
 import { CURRICULUM_MAPPING } from '../config/curriculumMap';
@@ -15,7 +15,7 @@ import { PaperError, drawItems, questionText } from './diagnosticPaper';
 import { levelTakesLayouts } from './layoutTemplateGeneration';
 import { latestDiagnosticLevels, type DiagnosticLevels } from './levelProgression';
 
-export const DEFAULT_QUESTIONS_PER_LEVEL = 2;
+export const DEFAULT_QUESTIONS_PER_LEVEL = 3;
 export const MAX_QUESTIONS_PER_LEVEL = 5;
 export const DEFAULT_MAX_LEVELS = 6;
 export const MAX_LEVELS = 12;
@@ -24,22 +24,15 @@ export const MAX_LEVELS = 12;
 export class NextPaperError extends Error {}
 
 /**
- * The levels for the next paper: the child's current level, then the levels after
- * it, leaving out any level the diagnostic checked and the child passed. Only levels
- * the Template Builder covers are used. A level the diagnostic never checked is kept.
+ * The levels for the next paper: the levels the diagnostic marked as missed, from the child's
+ * current level upward (lower ones were passed again on the way), lowest first. A child with
+ * nothing missed from here on gets the level they are on.
  */
-export function weakLevels(currentLevel: number, diagnostic: DiagnosticLevels | undefined, maxLevels: number): number[] {
-  const passed = new Set(diagnostic?.passedLevels ?? []);
-  const failed = new Set(diagnostic?.failedLevels ?? []);
-  const known = (level: number) => passed.has(level) && !failed.has(level);
-  const levels: number[] = [];
-  const last = Math.max(...Object.keys(CURRICULUM_MAPPING).map(Number));
-  for (let level = currentLevel; level <= last && levels.length < maxLevels; level++) {
-    if (!levelTakesLayouts(level)) continue;
-    // The level the child is on is always included: that is the one they are working on.
-    if (level === currentLevel || !known(level)) levels.push(level);
-  }
-  return levels;
+export function missedLevels(currentLevel: number, diagnostic: DiagnosticLevels | undefined, maxLevels: number): number[] {
+  const missed = [...new Set(diagnostic?.failedLevels ?? [])]
+    .filter(level => level >= currentLevel && levelTakesLayouts(level))
+    .sort((a, b) => a - b);
+  return (missed.length > 0 ? missed : [currentLevel]).slice(0, maxLevels);
 }
 
 /** The answer as one string, for grading a scanned paper. Teachers who mark by hand never use it. */
@@ -93,7 +86,7 @@ export async function buildNextPaper(
     );
   }
 
-  const levels = weakLevels(student.currentLevel, await latestDiagnosticLevels(student.id), maxLevels);
+  const levels = missedLevels(student.currentLevel, await latestDiagnosticLevels(student.id), maxLevels);
   let drawn;
   try {
     drawn = await drawItems(levels.map(levelNumber => ({ levelNumber, count: perLevel })));
