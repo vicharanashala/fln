@@ -23,7 +23,8 @@
     "check:pr": "bash scripts/ci/pr-checks.sh",
     "lint:eslint": "eslint .",
     "check:levels": "tsx scripts/ci/check-levels.ts",
-    "check:routes": "tsx scripts/ci/check-routes.ts"
+    "check:routes": "tsx scripts/ci/check-routes.ts",
+    "build:svg-catalog": "tsx scripts/build-svg-catalog.ts"
   },
   "dependencies": {
     "jose": "^5.9.6",

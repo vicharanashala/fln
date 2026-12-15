@@ -38,6 +38,10 @@ import { registerEvaluationRoutes } from './routes/evaluation';
 import { registerAnalyticsRoutes } from './routes/analytics';
 import { registerQuestionLogicRoutes } from './routes/questionLogics';
 import { registerQuestionTemplateRoutes } from './routes/questionTemplates';
+import { registerLayoutTemplateRoutes } from './routes/layoutTemplates';
+import { registerDiagnosticPaperRoutes } from './routes/diagnosticPapers';
+import { registerScanTestRoutes } from './routes/scanTests';
+import { registerSvgLibraryRoutes } from './routes/svgLibrary';
 import { registerQuestionOptionRoutes } from './routes/questionOptions';
 import { registerDiagnosticBulkRoutes } from './routes/diagnosticBulk';
 import { registerScanSubmissionRoutes } from './routes/scanSubmissions';
@@ -208,6 +212,10 @@ registerStatsRoutes(app);
   registerAnalyticsRoutes(app);
   registerQuestionLogicRoutes(app);
   registerQuestionTemplateRoutes(app);
+  registerLayoutTemplateRoutes(app);
+  registerDiagnosticPaperRoutes(app);
+  registerScanTestRoutes(app);
+  registerSvgLibraryRoutes(app);
   registerQuestionOptionRoutes(app);
   registerDiagnosticBulkRoutes(app);
   registerScanSubmissionRoutes(app);
@@ -245,7 +253,14 @@ registerStatsRoutes(app);
       const vite = await createViteServer({
         root: path.resolve(ROOT_DIR, '..', 'frontend'),
         server: { middlewareMode: true, hmr: false },
-        appType: "spa"
+        appType: "spa",
+        // frontend/vite.config.ts proxies /api, /output and /worksheets to this
+        // server. Embedded here, that would forward requests back to ourselves
+        // in an endless loop, so drop the proxy and serve public/ directly.
+        plugins: [{
+          name: 'no-self-proxy',
+          config(config) { if (config.server) delete config.server.proxy; },
+        }],
       });
       app.use(vite.middlewares);
       console.log("[AI Studio] Vite development middleware mounted successfully");

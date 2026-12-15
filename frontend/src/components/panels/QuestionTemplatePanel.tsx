@@ -751,7 +751,7 @@ export const QuestionTemplatePanel: React.FC = () => {
               <div>
                 <div className={labelCls}>Visual themes this question may be drawn with</div>
                 <div className="mt-1 flex flex-wrap gap-2">
-                  {(catalog?.svgThemes ?? []).map(t => (
+                  {(catalog?.svgThemes ?? []).filter(t => !t.legacy || svgThemeIds.includes(t.id)).map(t => (
                     <button key={t.id} type="button"
                       onClick={() => {
                         setFormError(null);
@@ -769,7 +769,7 @@ export const QuestionTemplatePanel: React.FC = () => {
                 )}
                 <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
                   Pick more than one and each paper is drawn with a different theme, without changing the
-                  question. The number in brackets is how many variants that theme has.
+                  question. The number in brackets is how many pictures that theme has.
                 </p>
               </div>
             </Group>

@@ -29,6 +29,7 @@
 #                              unprotected or crashing routes fail (see check-routes.ts)
 #   Also: ESLint (bug-class rules, existing errors baselined) and the level-count
 #   check (109 levels agree everywhere; stale 59/93 numbers fail — check-levels.ts)
+#   and the picture library check (every drawing printable, manifest current — build-svg-catalog.ts)
 set -u
 SELECTED=" $* "
 for g in "$@"; do
@@ -75,6 +76,7 @@ if want consistency; then
   run "conflict markers" check_conflict_markers
   run "skill/level snapshot drift" npx tsx scripts/generate-skill-level-map.ts --check
   run "level count consistency" npx tsx scripts/ci/check-levels.ts
+  run "svg library manifest up to date" npx tsx scripts/build-svg-catalog.ts --check
 fi
 
 # ----------------------------------------------------------- 2. type checks
