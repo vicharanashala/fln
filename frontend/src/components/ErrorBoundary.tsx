@@ -1,6 +1,6 @@
 // React error boundary — turns a thrown render exception into a visible
 // error card instead of the previous "silent white/dark-blue screen" the
-// user used to see when, for example, the Aadhaar Reveal panel hit a
+// user used to see when, for example, a panel hit a
 // student record missing a required field. The rest of the app (sidebar,
 // other panels) keeps working because only the wrapped subtree unmounts.
 //
@@ -13,7 +13,7 @@ import { AlertTriangle } from 'lucide-react';
 interface Props {
   children: React.ReactNode;
   /** Optional label shown in the error card so the user can tell which
-   *  panel broke (e.g. "Aadhaar Reveal"). Defaults to "this view". */
+   *  panel broke (e.g. "Analytics"). Defaults to "this view". */
   label?: string;
 }
 

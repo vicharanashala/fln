@@ -159,7 +159,6 @@ test('Class gating: Class 4 student is skipped without creating a certification 
     currentLevel: 95,
     currentSubLevel: 0,
     targetLevel: 96,
-    aadharMasked: 'XXXX-XXXX-4444',
     levelHistory: [],
   });
 
@@ -195,7 +194,6 @@ test('Class gating: Student with invalid classGroup is skipped silently', async 
     currentLevel: 50,
     currentSubLevel: 0,
     targetLevel: 51,
-    aadharMasked: 'XXXX-XXXX-9999',
     levelHistory: [],
   });
 
@@ -406,7 +404,6 @@ test('Engine behavior on missing seed requirements: gracefully skips without err
     currentLevel: 30,
     currentSubLevel: 0,
     targetLevel: 31,
-    aadharMasked: 'XXXX-XXXX-0001',
     levelHistory: [],
   });
 
@@ -452,7 +449,6 @@ test('Integration: Class 2 student with Strong mastery receives cert at level 77
     currentLevel: 70,
     currentSubLevel: 0,
     targetLevel: 71,
-    aadharMasked: 'XXXX-XXXX-7701',
     levelHistory: [],
   });
 
@@ -504,7 +500,6 @@ test('Integration: Class 3 student with sufficient mastery receives cert at leve
     currentLevel: 85,
     currentSubLevel: 0,
     targetLevel: 86,
-    aadharMasked: 'XXXX-XXXX-9101',
     levelHistory: [],
   });
 

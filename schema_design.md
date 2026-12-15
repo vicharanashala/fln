@@ -85,7 +85,6 @@ interface Student {
   currentLevel: number;     // Active mathematical FLN Level (1 to 59)
   currentSubLevel?: number; // Fine-grained sub-progression index
   targetLevel: number;      // Scheduled mathematical milestone
-  aadharMasked: string;     // Compliant masked identity code (e.g. "XXXX-XXXX-1234")
   streak: number;           // Active performance/attendance streak
   levelHistory: Array<{
     level: number;
