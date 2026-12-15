@@ -48,11 +48,18 @@ const scenarios = [
   'own-block-admin',
   'superadmin',
   'existing-lock',
+  // A class diagnostic lock must NOT block the personalized level worksheet
+  // that follows it (that route has its own lock key).
+  'diagnostic-lock-only',
 ] as const;
 
 for (const route of routes) {
   for (const scenario of scenarios) {
     test(`${route}: ${scenario}`, async t => {
+      if (scenario === 'diagnostic-lock-only' && route !== '/api/worksheets/generate-level-pdf') {
+        t.skip('only applies to the personalized level worksheet route');
+        return;
+      }
       const user =
         scenario === 'other-block-admin'
           ? { id: 'ba-2', email: 'ba2@example.test', role: UserRole.BLOCK_ADMIN, stateCode: 'ST1', districtCode: 'DT1', blockCode: 'BL2' }
@@ -102,7 +109,9 @@ for (const route of routes) {
 
       const existing = recordStudentCycleLock([], {
         studentId: student.id,
-        paperType: 'diagnostic',
+        // The level worksheet route locks under its own key ('baseline'); the
+        // class diagnostic routes lock under 'diagnostic'.
+        paperType: scenario === 'existing-lock' && route === '/api/worksheets/generate-level-pdf' ? 'baseline' : 'diagnostic',
         cycle: 'Baseline',
         generatedByEmail: user.email,
         generatedByRole: user.role,
@@ -112,7 +121,7 @@ for (const route of routes) {
       const getLocks = t.mock.method(
         dbStore,
         'getStudentCycleLocks',
-        async () => (scenario === 'existing-lock' ? [existing.lock] : []),
+        async () => (scenario === 'existing-lock' || scenario === 'diagnostic-lock-only' ? [existing.lock] : []),
       );
       const addLock = t.mock.method(
         dbStore,
