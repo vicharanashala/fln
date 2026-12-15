@@ -228,7 +228,7 @@ const PaperEditor: React.FC<{ paper: PaperDraft; levels: Catalog['levels']; onCl
           <h3 className={heading}>Add from levels</h3>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             1 from each:
-            {([[3, 'Balvatika'], [4, 'Class 1']] as const).map(([stage, label]) => (
+            {([[1, 'Ages 3–4'], [2, 'Ages 4–5'], [3, 'Balvatika'], [4, 'Class 1'], [5, 'Class 2'], [6, 'Class 3'], [7, 'Class 4']] as const).map(([stage, label]) => (
               <button
                 key={stage} type="button"
                 onClick={() => setCounts(Object.fromEntries(levels.filter(l => l.stage === stage).map(l => [l.levelNumber, 1])))}

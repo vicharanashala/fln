@@ -73,7 +73,7 @@ export async function buildNextPaper(
   }
   const extra = opts.extraLevels ?? [];
   if (!Array.isArray(extra) || extra.some(level => !Number.isInteger(level) || !levelTakesLayouts(level))) {
-    throw new NextPaperError('Extra levels must be level numbers from 19 to 60, the levels the Template Builder covers.');
+    throw new NextPaperError('Extra levels must be level numbers from 1 to 109.');
   }
   if (student.currentLevel == null && (student.pendingLevels?.length ?? 0) === 0) {
     throw new NextPaperError(`${student.name} has no level yet. Enter their diagnostic results first.`);
@@ -92,11 +92,11 @@ export async function buildNextPaper(
   if (drawable.length === 0) {
     if (plan.mandatory.length === 0) {
       throw new NextPaperError(
-        `${student.name} is on level ${student.currentLevel}. Next papers are built from the Template Builder, which covers levels 19 to 60.`,
+        `${student.name} is on level ${student.currentLevel}. Next papers are built from the Template Builder, which covers levels 1 to 109.`,
       );
     }
     throw new NextPaperError(
-      `${student.name}'s pending levels (${plan.levels.join(', ')}) are outside the levels the Template Builder covers (19 to 60). Add a level from 19 to 60 to build a paper.`,
+      `${student.name}'s pending levels (${plan.levels.join(', ')}) are not in the curriculum. Add a level from 1 to 109 to build a paper.`,
     );
   }
 

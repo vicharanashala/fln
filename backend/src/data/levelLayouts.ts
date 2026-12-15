@@ -1,7 +1,8 @@
 /**
- * Ready-made question layouts for levels 19 to 60 (Balvatika and Class 1). The
- * Template Builder offers them as examples; none is used until a Superadmin
- * opens it there and approves it.
+ * Ready-made question layouts for all 109 levels: levels 1 to 18 in
+ * earlyLayouts.ts, 19 to 60 (Balvatika and Class 1) here, 61 to 109 in
+ * olderLayouts.ts. The Template Builder offers them as examples; none is used
+ * until a Superadmin opens it there and approves it.
  *
  * House rules, checked by tests/level-layouts.test.ts:
  * - One short question that a child understands the first time it is read out.
@@ -11,82 +12,24 @@
  * - The question is the bold first line, with its answer box at the right end.
  * - Things to count come from COUNTABLE: drawings that show one whole thing.
  *
+ * - Children on levels 1 to 18 cannot read or write yet: the teacher reads the
+ *   question out and the child ticks a picture.
+ *
  * A level has several layouts when its questions cannot be varied with numbers
- * or pictures alone. Levels normally checked by talking to the child
- * (ORAL_LEVELS) get the nearest question that works on paper; it does not
- * replace the teacher's observation.
+ * or pictures alone. A level the curriculum checks by watching or listening to
+ * the child (config/assessmentMode.ts) has a task for the teacher, and where
+ * possible also the nearest question that works on paper.
  */
 
-import type { LayoutAnswerFormat, LayoutBlock, LayoutTemplate, LayoutVariable } from '../types/layoutTemplate';
-import type { QuestionFamily } from '../types/questionTemplateParams';
-import { COUNTABLE } from './drawingNames';
+import { getLevelForConcept } from '../config/curriculumMap';
+import { earlyLayouts } from './earlyLayouts';
+import { olderLayouts } from './olderLayouts';
+import {
+  P, Q, R, ask, blanks, box, text, calc, choice, int, layout, mcq, numbered, pattern, pics, pick, question, shape, shareable, svg, task, things, whichOne,
+  type LevelLayout,
+} from './layoutForms';
 
-export type LevelLayout = Pick<LayoutTemplate, 'name' | 'conceptId' | 'questionFamily' | 'answerFormat' | 'variables' | 'constraints' | 'rows'>;
-
-/** Levels the curriculum checks by observation; their layouts are written stand-ins. */
-export const ORAL_LEVELS = [28, 29, 33, 36, 37, 38, 40, 41, 42];
-
-// ---------------------------------------------------------------- short forms
-
-type Block = Omit<LayoutBlock, 'id'>;
-type Size = 'sm' | 'md' | 'lg';
-
-const text = (t: string, span: number): Block => ({ type: 'text', span, props: { text: t, size: 'md', bold: false, align: 'left' } });
-const question = (t: string, span = 12): Block => ({ type: 'text', span, props: { text: t, size: 'md', bold: true, align: 'left' } });
-const box = (answer: string, span = 2, label = ''): Block => ({ type: 'answerBox', span, props: { label, answer, boxes: 1 } });
-/** The question with its answer box at the right end of the line. */
-const ask = (t: string, answer: string): Block[] => [question(t, 10), box(answer)];
-const pics = (svgVar: string, count: number | string, span = 12, size: Size = 'md', perRow = 10): Block =>
-  ({ type: 'picture', span, props: { svgVar, count: String(count), size, perRow } });
-const mcq = (answer: string, ...wrong: string[]): Block =>
-  ({ type: 'mcq', span: 12, props: { answer, distractors: wrong, optionCount: wrong.length === 2 ? 3 : 4, layout: 'inline' } });
-const blanks = (t: string, ...answers: string[]): Block => ({ type: 'fillBlank', span: 12, props: { text: t, answers } });
-/** Pictures to choose from, each with its number: 1 [pic]  2 [pic]. */
-const numbered = (vars: string[], size: Size): Block[] => {
-  const span = 12 / vars.length;
-  return vars.flatMap((v, i) => [text(`${i + 1}.`, 1), pics(v, 1, span - 1, size, 1)]);
-};
-/** A row of pictures with a gap shown as a question mark. */
-const pattern = (vars: (string | '?')[]): Block[] =>
-  vars.map(v => (v === '?' ? { type: 'text', span: 2, props: { text: '?', size: 'lg', bold: true, align: 'left' } } : pics(v, 1, 2, 'sm', 1)));
-
-const int = (name: string, min: number, max: number): LayoutVariable => ({ name, kind: 'int', min, max });
-const calc = (name: string, expr: string): LayoutVariable => ({ name, kind: 'calc', expr });
-const pick = (name: string, ...values: string[]): LayoutVariable => ({ name, kind: 'pick', values });
-const svg = (name: string, ...drawings: string[]): LayoutVariable => ({ name, kind: 'svg', themeIds: drawings });
-const shape = (name: string, ...shapes: string[]) => svg(name, ...shapes.map(s => `shapes-colors/${s}`));
-/** Something to count. */
-const things = (name = 'pic') => svg(name, ...COUNTABLE);
-
-function layout(
-  conceptId: string, name: string, questionFamily: QuestionFamily, answerFormat: LayoutAnswerFormat,
-  variables: LayoutVariable[], rows: Block[][], constraints: string[] = [],
-): LevelLayout {
-  return {
-    name, conceptId, questionFamily, answerFormat, variables, constraints,
-    rows: rows.map((blocks, r) => ({ id: `r${r + 1}`, blocks: blocks.map((b, i) => ({ ...b, id: `r${r + 1}b${i + 1}` }) as LayoutBlock) })),
-  };
-}
-
-/** A question with fixed words and options, and a picture when one helps. */
-const choice = (conceptId: string, name: string, family: QuestionFamily, words: string, options: [string, ...string[]], picture?: { drawing: string; count: number }) =>
-  layout(conceptId, name, family, 'mcq-4', picture ? [svg('pic', picture.drawing)] : [], [
-    [question(words)],
-    ...(picture ? [[pics('pic', picture.count)]] : []),
-    [mcq(...options)],
-  ]);
-
-/** "Which one ..., the A or the B? Write 1 or 2." with the two pictures. */
-const whichOne = (conceptId: string, name: string, family: QuestionFamily, words: string, first: LayoutVariable, second: LayoutVariable, answer: 1 | 2) =>
-  layout(conceptId, name, family, 'single-number', [first, second], [
-    ask(`${words}, the {{${first.name}_one}} or the {{${second.name}_one}}? Write 1 or 2.`, String(answer)),
-    numbered([first.name, second.name], 'lg'),
-  ]);
-
-// Shapes in three groups, so that shapes in one question always differ.
-const P = () => shape('p', 'circle', 'triangle');
-const Q = () => shape('q', 'square', 'star');
-const R = () => shape('r', 'heart', 'diamond');
+export type { LevelLayout };
 
 // ---------------------------------------------------------------- Balvatika, levels 19-46
 
@@ -165,6 +108,8 @@ const balvatika: LevelLayout[] = [
       [{ type: 'match', span: 12, props: { pairs: pairs.map(([left, right]) => ({ left, right })) } }],
     ])),
 
+  task('S3.11', 'Say the numbers to 20', 'counting', 'Ask the child to count aloud from {{a}} to 20.', 'every number said once, in the right order.', [int('a', 1, 9)]),
+
   // L29 Counts in Any Order - oral level
   layout('S3.12', 'Count from both sides', 'counting', 'single-number',
     [int('n', 4, 10), things()],
@@ -174,10 +119,17 @@ const balvatika: LevelLayout[] = [
       [box('{{n}}', 6, 'First count'), box('{{n}}', 6, 'Second count')],
     ]),
 
+  task('S3.12', 'Count in any order', 'counting', 'Put {{n}} stones in a line. Ask the child to count from the left, the right and the middle.', 'the child says {{n}} every time, and knows the number does not change.', [int('n', 5, 10)]),
+
   // L30 Writes Numerals to 9
   layout('S3.13', 'Count and write the number (to 9)', 'counting', 'single-number',
     [int('n', 2, 9), things()],
     [ask('How many {{pic_many}} are there? Write the number.', '{{n}}'), [pics('pic', '{{n}}', 12, 'sm')]]),
+
+  layout('S3.13', 'Write the numbers in order', 'sequencing', 'fill-blanks', [int('a', 1, 4)],
+    [[question('Write the numbers from {{a}} to {{a + 5}} in order.')], [blanks('{{a}}, {{a + 1}}, __ , __ , __ , {{a + 5}}', '{{a + 2}}', '{{a + 3}}', '{{a + 4}}')]]),
+  layout('S3.13', 'Write the number three times', 'counting', 'single-number', [int('n', 1, 9)],
+    [[question('Write the number {{n}} in each box.')], [box('{{n}}'), box('{{n}}'), box('{{n}}')]]),
 
   // L31 Combines Groups to 9 (no symbol)
   layout('S3.14', 'How many altogether?', 'operation', 'single-number',
@@ -197,9 +149,11 @@ const balvatika: LevelLayout[] = [
     [int('g', 2, size === 2 ? 5 : 4), things()],
     [ask(`Draw a circle around every ${size} {{pic_many}}. How many groups did you make?`, '{{g}}'), [pics('pic', `{{g * ${size}}}`, 12, 'sm', 6)]])),
 
+  task('S3.16', 'Make groups with real things', 'operation', 'Give the child {{g * s}} stones. Ask the child to make groups of {{s}}.', '{{g}} equal groups, and the child can say how many groups there are.', [int('s', 2, 3), int('g', 2, 4)]),
+
   // L34 Shares Objects Equally (up to 20, among 4-5)
   layout('S3.17', 'Share equally', 'operation', 'single-number',
-    [int('p', 4, 5), int('s', 2, 4), things()],
+    [int('p', 4, 5), int('s', 2, 4), shareable()],
     [ask('Share {{p * s}} {{pic_many}} equally among {{p}} children. How many {{pic_many}} does each child get?', '{{s}}'), [pics('pic', '{{p * s}}', 12, 'sm')]]),
 
   // L35 Creates a New Pattern: completing one has an answer that can be checked
@@ -213,17 +167,23 @@ const balvatika: LevelLayout[] = [
     layout('S3.19', `How many shapes repeat? (${name})`, 'pattern', 'single-number', [P(), Q(), ...(answer === '3' ? [R()] : [])],
       [ask('How many different shapes repeat in the pattern?', answer), pattern([...row])])),
 
+  task('S3.19', 'Say the rule of a pattern', 'pattern', 'Show the pattern. Ask the child: "What repeats?"', 'the child names the part that repeats, for example "{{p_one}}, {{q_one}}".', [P(), Q()], [pattern(['p', 'q', 'p', 'q', 'p', 'q'])]),
+
   // L37 Describes 3D Solids in Own Words - oral level
   whichOne('S3.20', 'Which one can roll?', 'shape', 'Which one can roll',
     svg('flat', 'household/first-aid-box', 'school/pencil-box', 'household/refrigerator'), svg('ball', 'sports/football', 'toys/beach-ball', 'sports/basketball'), 2),
   whichOne('S3.20', 'Which one has corners?', 'shape', 'Which one has corners',
     shape('flat', 'cube', 'cuboid', 'pyramid'), shape('ball', 'sphere'), 1),
 
+  task('S3.20', 'Tell me about a solid', 'shape', 'Give the child a {{s_one}}. Ask: "What can you tell me about it?"', 'the child says in their own words if it rolls, slides, or has corners.', [svg('s', 'sports/football', 'numbers-counting/dice', 'school/pencil-box')], [[pics('s', 1)]]),
+
   // L38 Traces Faces of 3D Objects - oral level
   ...([['Circle', ['cylinder', 'cone'], ['Square', 'Triangle', 'Rectangle']], ['Square', ['cube'], ['Circle', 'Triangle', 'Star']], ['Rectangle', ['cuboid'], ['Circle', 'Triangle', 'Star']]] as const)
     .map(([answer, solids, wrong]) => layout('S3.21', `Trace the bottom: ${answer.toLowerCase()}`, 'shape', 'mcq-4', [shape('solid', ...solids)],
       [[question('You trace around the flat bottom of a {{solid_one}}. Which shape do you get?')], [pics('solid', 1)], [mcq(answer, ...wrong)]])),
   choice('S3.21', 'Trace a coin', 'shape', 'You trace around a coin. Which shape do you get?', ['Circle', 'Square', 'Triangle', 'Rectangle']),
+
+  task('S3.21', 'Trace a real object', 'shape', 'Give the child a {{s_one}} and paper. Ask the child to trace around the bottom.', 'the child holds it still, traces all the way round, and names the shape.', [svg('s', 'household/cup', 'school/pencil-box', 'numbers-counting/dice')], [[pics('s', 1)]]),
 
   // L39 Draws 2D Shapes Freehand
   layout('S3.22', 'Draw the shape', 'shape', 'single-number', [pick('s', 'circle', 'square', 'triangle', 'rectangle', 'star')],
@@ -235,6 +195,8 @@ const balvatika: LevelLayout[] = [
   whichOne('S3.23', 'Which one holds less water?', 'comparison', 'Which one holds less water',
     svg('small', 'household/cup', 'household/spoon'), svg('big', 'household/bucket', 'household/cooking-pot'), 1),
 
+  task('S3.23', 'Fill two pots', 'comparison', 'Give the child a {{a_one}} and a {{b_one}}. Ask which one holds more water.', 'the child pours from one to the other to find out, then says which holds more.', [svg('a', 'household/cup', 'household/jug'), svg('b', 'household/bucket', 'household/matka')], [[pics('a', 1, 6), pics('b', 1, 6)]]),
+
   // L41 Names Days of the Week & Months - oral level
   choice('S3.24', 'Day after Monday', 'calendar', 'Which day comes after Monday?', ['Tuesday', 'Friday', 'Sunday', 'Thursday']),
   choice('S3.24', 'Day before Friday', 'calendar', 'Which day comes before Friday?', ['Thursday', 'Monday', 'Saturday', 'Tuesday']),
@@ -243,9 +205,13 @@ const balvatika: LevelLayout[] = [
   choice('S3.24', 'Month after January', 'calendar', 'Which month comes after January?', ['February', 'June', 'December', 'August']),
   choice('S3.24', 'First month', 'calendar', 'Which is the first month of the year?', ['January', 'March', 'July', 'December']),
 
+  task('S3.24', 'Say the days and months', 'calendar', 'Ask the child to say the {{what}} in order.', 'every name said once, in the right order.', [pick('what', 'days of the week', 'months of the year')]),
+
   // L42 Solves Simple Number Riddles/Puzzles - oral level
   layout('S3.25', 'Number riddle', 'reasoning', 'single-number', [int('a', 1, 8)],
     [ask('I am a number. I am more than {{a}} and less than {{a + 2}}. Which number am I?', '{{a + 1}}')]),
+
+  task('S3.25', 'A riddle aloud', 'reasoning', 'Say: "I have {{a}} sweets. I get {{b}} more. How many do I have?"', 'the child says {{a + b}}, with fingers or in their head.', [int('a', 2, 5), int('b', 1, 4)]),
 
   // L43 Concept of Zero
   layout('S4.12', 'Cross out all: zero left', 'counting', 'single-number', [int('n', 2, 6), things()],
@@ -294,8 +260,10 @@ const class1: LevelLayout[] = [
     [ask('How many {{pic_many}} are there? Write the number.', '{{n}}'), [pics('pic', '{{n}}', 12, 'sm', 10)]]),
 
   // L50 Reading & Writing Numerals to 99
-  ...([['twenty-nine', 29], ['forty-seven', 47], ['fifty-six', 56], ['sixty-three', 63], ['seventy', 70], ['eighty-five', 85]] as const)
-    .map(([words, n]) => layout('S4.4', `Write ${words} in digits`, 'counting', 'single-number', [], [ask(`Write the number ${words} in digits.`, String(n))])),
+  layout('S4.4', 'Write the number in digits', 'counting', 'single-number', [int('n', 21, 99)],
+    [ask('Write the number {{words(n)}} in digits.', '{{n}}')]),
+  layout('S4.4', 'Choose the number name', 'counting', 'mcq-4', [int('t', 2, 9), int('o', 2, 9)],
+    [[question('How do you say the number {{t * 10 + o}}?')], [mcq('{{words(t * 10 + o)}}', '{{words(o * 10 + t)}}', '{{words(t * 10)}}', '{{words(o + 10)}}')]], ['t != o']),
 
   // L51 Tens and Ones
   layout('S4.5', 'How many tens and ones?', 'operation', 'single-number', [int('t', 1, 9), int('o', 0, 9)],
@@ -315,6 +283,8 @@ const class1: LevelLayout[] = [
   solid('cube', 'flat faces', 6), solid('cuboid', 'flat faces', 6), solid('cylinder', 'flat faces', 2), solid('cone', 'flat faces', 1),
   solid('cube', 'corners', 8), solid('sphere', 'corners', 0),
 
+  task('S4.8', 'Feel a solid', 'shape', 'Give the child a box. Ask: "How many flat faces can you touch? How many corners?"', 'the child turns the box, counts 6 faces and 8 corners, and counts none twice.'),
+
   // L55 2D Shape Identification & Properties (Named Shapes)
   sides('triangle', 3), sides('square', 4), sides('rectangle', 4), sides('pentagon', 5), sides('hexagon', 6),
   ...([['Circle', 'Square', 'Triangle', 'Oval'], ['Triangle', 'Circle', 'Square', 'Rectangle'], ['Rectangle', 'Circle', 'Triangle', 'Star']] as [string, ...string[]][])
@@ -328,6 +298,8 @@ const class1: LevelLayout[] = [
       [pics('unit', n, 12, 'sm', 10)],
     ])),
 
+  task('S4.9', 'Measure with hand spans', 'comparison', 'Ask the child to guess how many hand spans long the {{what}} is, then measure.', 'hand spans placed end to end, with no gaps, and a guess close to the count.', [pick('what', 'table', 'bench', 'mat', 'door')]),
+
   // L57 Non-Standard Capacity Estimation
   layout('S4.10', 'Which one fills more cups?', 'comparison', 'single-number',
     [int('a', 2, 9), int('b', 2, 9), svg('v1', 'household/jug', 'household/matka'), svg('v2', 'household/kettle', 'household/cooking-pot')],
@@ -335,6 +307,8 @@ const class1: LevelLayout[] = [
       ask('The {{v1_one}} fills {{a}} cups. The {{v2_one}} fills {{b}} cups. Which holds more? Write 1 or 2.', '{{1 + (b > a)}}'),
       numbered(['v1', 'v2'], 'md'),
     ], ['a != b']),
+
+  task('S4.10', 'Measure with cups', 'comparison', 'Ask the child to guess how many cups fill the {{v_one}}, then fill it.', 'full cups every time, counted one by one, and a guess close to the count.', [svg('v', 'household/jug', 'household/cooking-pot', 'household/bucket')], [[pics('v', 1)]]),
 
   // L58 3-Item Pattern Completion
   ...([['end', ['p', 'q', 'r', 'p', 'q', '?'], ['q', 'r', 'p'], '2'], ['middle', ['q', 'r', 'p', 'q', '?', 'p'], ['p', 'q', 'r'], '3']] as const)
@@ -356,4 +330,7 @@ const class1: LevelLayout[] = [
   choice('S4.15', 'Join 2 triangles', 'shape', 'You join 2 equal triangles along one side. Which shape do you get?', ['Diamond', 'Circle', 'Square', 'Hexagon'], { drawing: 'shapes-colors/triangle', count: 2 }),
 ];
 
-export const LEVEL_LAYOUTS: LevelLayout[] = [...balvatika, ...class1];
+export const LEVEL_LAYOUTS: LevelLayout[] = [...earlyLayouts, ...balvatika, ...class1, ...olderLayouts];
+
+/** Levels with a task for the teacher. */
+export const ORAL_LEVELS: number[] = [...new Set(LEVEL_LAYOUTS.filter(l => l.answerFormat === 'observed').map(l => getLevelForConcept(l.conceptId)!.levelNumber))];

@@ -32,6 +32,8 @@ const QUESTIONS_PER_PAPER_PAGE = 6;
 const QUESTION_GAP = 26;
 /** Space left over on a page is shared between its questions, up to this much each. */
 const EXTRA_GAP_MAX = 22;
+/** The heading above the teacher's tasks. */
+const TEACHER_HEADING = 56;
 
 const hasDevanagari = (text: string) => /[ऀ-ॿ]/.test(text);
 
@@ -135,11 +137,20 @@ export async function renderDiagnosticPaper(paper: PaperContent): Promise<Uint8A
   const availableHeight = laterTop - PAGE_BOTTOM_MARGIN_PT;
   const firstPageHeight = firstTop - PAGE_BOTTOM_MARGIN_PT;
 
-  const tooTall = blocks.flatMap((b, i) => (b.height > (i === 0 ? firstPageHeight : availableHeight)
+  const isTask = (i: number) => { const item = paper.items[i]; return item.source === 'layout' && !!item.content.teacherTask; };
+  const tooTall = blocks.flatMap((b, i) => (b.height > (i === 0 ? firstPageHeight : availableHeight) - TEACHER_HEADING * Number(isTask(i))
     ? [`Question ${i + 1} is too tall for one page. Swap it, or make it shorter in the template.`] : []));
   if (tooTall.length) throw new PaperError(tooTall);
 
-  const plan = planQuestionPages(blocks.map(b => b.height), { maxPerPage: QUESTIONS_PER_PAPER_PAGE, availableHeight, firstPageHeight, gap: QUESTION_GAP });
+  // Teacher tasks start on a page of their own, so the child's pages can be handed out without them.
+  const all = blocks.map((_, i) => i);
+  const childs = all.filter(i => !isTask(i));
+  const tasks = all.filter(isTask);
+  const planFor = (indexes: number[], first: number) => (indexes.length === 0 ? [] : planQuestionPages(
+    indexes.map(i => blocks[i].height), { maxPerPage: QUESTIONS_PER_PAPER_PAGE, availableHeight, firstPageHeight: first, gap: QUESTION_GAP },
+  ).map(page => page.map(k => indexes[k])));
+  const childPages = planFor(childs, firstPageHeight);
+  const plan = [...childPages, ...planFor(tasks, (childPages.length === 0 ? firstPageHeight : availableHeight) - TEACHER_HEADING)];
   plan.forEach((indexes, pageIndex) => {
     const page = mixedPage(doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]));
     const first = pageIndex === 0;
@@ -172,9 +183,15 @@ export async function renderDiagnosticPaper(paper: PaperContent): Promise<Uint8A
       page.drawText(label, { x: 150, y: 36, size: 9, font: fonts.fontFor(label), color: GREY });
     }
     const used = indexes.reduce((h, i) => h + blocks[i].height, 0) + QUESTION_GAP * (indexes.length - 1);
-    const spare = (first ? firstPageHeight : availableHeight) - used;
+    const heading = pageIndex === childPages.length ? TEACHER_HEADING : 0;
+    const spare = (first ? firstPageHeight : availableHeight) - heading - used;
     const gap = QUESTION_GAP + Math.min(EXTRA_GAP_MAX, Math.max(0, spare / indexes.length));
     let y = first ? firstTop : laterTop;
+    if (heading) {
+      page.drawText('For the teacher', { x: MARGIN, y: y - 16, size: MIN_FONT_SIZE_PT, font: fonts.fontFor('F', true), color: INK });
+      page.drawText('Do each task with the child, one child at a time. Then tick what you saw.', { x: MARGIN, y: y - 34, size: 12, font: fonts.fontFor(''), color: INK });
+      y -= heading;
+    }
     indexes.forEach((i, n) => {
       if (n > 0) drawSeparator(page, MARGIN, y + gap / 2, CONTENT_WIDTH);
       blocks[i].draw(page, MARGIN, y);

@@ -60,6 +60,7 @@ export function registerDiagnosticPaperRoutes(app: express.Express) {
     res.json(await drawItems(
       levels.map(l => ({ levelNumber: l?.levelNumber, count: l?.count })),
       keys.filter((k): k is string => typeof k === 'string'),
+      { teacherTasks: true },
     ));
   }));
 

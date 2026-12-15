@@ -119,10 +119,17 @@ test('a layout that runs out is topped up from the bank', async () => {
   assert.deepEqual(items.map(i => i.source), ['layout', 'bank', 'bank']);
 });
 
-test('observed, draft, pending and deleted content is never used, and the shortfall is reported', async () => {
-  const { items, shortfalls } = await drawItems([OBSERVED, DRAFT, EMPTY].map(levelNumber => ({ levelNumber, count: 2 })));
+test('draft, pending and deleted content is never used, and the shortfall is reported', async () => {
+  const { items, shortfalls } = await drawItems([DRAFT, EMPTY].map(levelNumber => ({ levelNumber, count: 2 })));
   assert.deepEqual(items, []);
-  assert.deepEqual(shortfalls.map(s => [s.levelNumber, s.requested, s.added]), [[OBSERVED, 2, 0], [DRAFT, 2, 0], [EMPTY, 2, 0]]);
+  assert.deepEqual(shortfalls.map(s => [s.levelNumber, s.requested, s.added]), [[DRAFT, 2, 0], [EMPTY, 2, 0]]);
+});
+
+test('a level with only observed content gets its teacher task, after every question for the child', async () => {
+  const { items } = await drawItems([{ levelNumber: OBSERVED, count: 1 }, { levelNumber: BANK, count: 1 }]);
+  assert.deepEqual(items.map(i => i.levelNumber), [BANK, OBSERVED]);
+  const [, task] = items;
+  assert.ok(task.source === 'layout' && task.content.teacherTask);
 });
 
 test('a question already in the paper is not drawn again', async () => {
@@ -132,9 +139,9 @@ test('a question already in the paper is not drawn again', async () => {
   assert.equal(swapped.source, 'bank');
 });
 
-test('levels outside 19-60, repeats, bad counts and too many questions are refused', async () => {
-  await assert.rejects(() => drawItems(one(61)), /Level 61 cannot be used/);
-  await assert.rejects(() => drawItems(one('constructor' as any)), /cannot be used/);
+test('levels outside 1-109, repeats, bad counts and too many questions are refused', async () => {
+  await assert.rejects(() => drawItems(one(110)), /Level 110 does not exist/);
+  await assert.rejects(() => drawItems(one('constructor' as any)), /does not exist/);
   await assert.rejects(() => drawItems([...one(19), ...one(19)]), /listed twice/);
   await assert.rejects(() => drawItems(one(19, 0)), /1 or more/);
   await assert.rejects(() => drawItems(one(19, 42)), /at most 40/);

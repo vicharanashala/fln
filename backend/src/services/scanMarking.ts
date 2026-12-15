@@ -96,6 +96,7 @@ function keyParts(item: DiagnosticPaperItem): Part[] {
     switch (block.type) {
       // In a layout the key is always the letter, even when an option is itself a letter.
       case 'mcq': return [{ kind: 'choice', letter: answer, options: block.options }];
+      case 'pictureChoice': return [{ kind: 'choice', letter: answer, options: block.options.map(o => o.name) }];
       case 'trueFalse': return [{ kind: 'true-false', answer }];
       case 'match': return [{
         kind: 'matching', left: block.left, right: block.right,
@@ -168,7 +169,7 @@ function markValue(part: Extract<Part, { kind: 'value' }>, reading: string): Sca
   const label = normalizeAnswer(part.label);
   if (label && text.startsWith(label)) text = text.slice(label.length).replace(/^[\s:=.-]+/, '');
   if (answersMatch(text, part.answer)) return 'correct';
-  if (!/^\d+$/.test(part.answer.trim())) return /^[a-z ]+$/.test(text) ? 'wrong' : 'check';
+  if (!/^\d+(\.\d+)?$/.test(part.answer.trim())) return /^[a-z ]+$/.test(text) ? 'wrong' : 'check';
   // A number is expected. "7 apples" holds one number and can be marked; "seven" or "2 or 3" cannot.
   const numbers = text.match(/\d+(\.\d+)?/g) ?? [];
   if (numbers.length !== 1) return 'check';

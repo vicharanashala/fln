@@ -24,6 +24,8 @@ export interface LayoutFonts {
 const INK = rgb(0.12, 0.12, 0.12);
 const LINE = rgb(0.45, 0.45, 0.45);
 const RULE = rgb(0.82, 0.82, 0.82);
+/** Shaded parts of a figure: dark enough to survive a photocopy. */
+const SHADE = rgb(0.72, 0.72, 0.72);
 
 /**
  * The one design for every question made in the Template Builder, on papers and
@@ -40,6 +42,7 @@ const ROW_GAP = 8;
 const COL_GAP = 8;
 const LINE_HEIGHT = 1.25;
 const BOX = { w: 60, h: MIN_ANSWER_BOX_HEIGHT_PT };
+const WIDE_BOX = { w: 96, h: BOX.h };
 /** A box to draw in. */
 const DRAWING_BOX = { w: 130, h: 100 };
 const OPTION_HEIGHT = 30;
@@ -69,11 +72,11 @@ function wrap(text: string, font: PDFFont, size: number, maxWidth: number): stri
 
 /** pdf-lib's standard fonts cannot encode some characters; swap the common ones so a draw never throws. */
 function safe(text: string): string {
-  return String(text ?? '').replace(/×/g, 'x').replace(/÷/g, '/').replace(/[–—−]/g, '-').replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+  return String(text ?? '').replace(/[–—−]/g, '-').replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
 }
 
 const svgCache = new Map<string, ParsedSvg | null>();
-function parsedPicture(block: Extract<ResolvedBlock, { type: 'picture' }>): ParsedSvg | null {
+function parsedPicture(block: Pick<Extract<ResolvedBlock, { type: 'picture' }>, 'variant' | 'svg'>): ParsedSvg | null {
   if (!block.variant) return null;
   const key = block.variant.file;
   if (!svgCache.has(key)) {
@@ -90,6 +93,8 @@ function parsedPicture(block: Extract<ResolvedBlock, { type: 'picture' }>): Pars
 }
 
 interface Geometry { height: number; draw: (page: PDFPage, x: number, yTop: number) => void }
+
+const boxSize = (b: { drawing?: boolean; wide?: boolean }) => (b.drawing ? DRAWING_BOX : b.wide ? WIDE_BOX : BOX);
 
 const optionText = (options: string[]) => options.map((o, i) => `${String.fromCharCode(65 + i)})  ${safe(o)}`);
 
@@ -169,7 +174,7 @@ function blockGeometry(block: ResolvedBlock, width: number, fonts: LayoutFonts):
       const label = safe(block.label);
       const font = fonts.fontFor(label);
       const lw = label ? font.widthOfTextAtSize(label, BODY) + 8 : 0;
-      const box = block.drawing ? DRAWING_BOX : BOX;
+      const box = boxSize(block);
       return {
         height: box.h,
         draw: (page, x, yTop) => {
@@ -193,6 +198,53 @@ function blockGeometry(block: ResolvedBlock, width: number, fonts: LayoutFonts):
         }),
       };
     }
+    case 'pictureChoice': {
+      const n = Math.max(1, block.options.length);
+      const colW = width / n;
+      const sizes = block.options.map(o => {
+        const step = PICTURE_SIZE[o.size] + PICTURE_GAP;
+        // Up to 5 in a row, as on a ten frame, so a group is easy to count.
+        const fit = Math.max(1, Math.min(5, o.count, Math.floor((colW - 12 + PICTURE_GAP) / step)));
+        const cols = o.count === 4 && fit === 3 ? 2 : fit;
+        return { step, cols, height: Math.ceil(o.count / cols) * step - PICTURE_GAP };
+      });
+      const tallest = Math.max(0, ...sizes.map(s => s.height));
+      return {
+        height: tallest + OPTION_HEIGHT + 4,
+        draw: (page, x, yTop) => block.options.forEach((o, i) => {
+          const { step, cols, height } = sizes[i];
+          const ox = x + i * colW;
+          const parsed = parsedPicture({ variant: o.variant, svg: o.svg });
+          for (let k = 0; k < o.count; k++) {
+            if (parsed) drawSimpleSvg(page, parsed, ox + (k % cols) * step, yTop - (tallest - height) - Math.floor(k / cols) * step, PICTURE_SIZE[o.size]);
+          }
+          const middle = yTop - tallest - 4 - OPTION_HEIGHT / 2;
+          const letter = `${String.fromCharCode(65 + i)})`;
+          page.drawCircle({ x: ox + 10, y: middle, size: 9, borderColor: INK, borderWidth: 1.2 });
+          page.drawText(letter, { x: ox + OPTION_INDENT + 2, y: middle - BODY * 0.35, size: BODY, font: fonts.fontFor(letter), color: INK });
+        }),
+      };
+    }
+    case 'figure':
+      return {
+        height: block.height + 6,
+        draw: (page, x, yTop) => {
+          const top = yTop - 3;
+          for (const m of block.marks) {
+            switch (m.k) {
+              case 'line': page.drawLine({ start: { x: x + m.x1, y: top - m.y1 }, end: { x: x + m.x2, y: top - m.y2 }, thickness: m.w, color: INK }); break;
+              case 'rect': page.drawRectangle({ x: x + m.x, y: top - m.y - m.height, width: m.width, height: m.height, borderColor: INK, borderWidth: 1.2, ...(m.fill ? { color: SHADE } : {}) }); break;
+              case 'circle': page.drawCircle({ x: x + m.x, y: top - m.y, size: m.r, ...(m.fill === 'ink' ? { color: INK } : { borderColor: INK, borderWidth: 1.4 }) }); break;
+              case 'area': page.drawSvgPath(m.d, { x, y: top, color: SHADE, borderColor: INK, borderWidth: 0.6 }); break;
+              case 'text': {
+                const t = safe(m.text);
+                const font = fonts.fontFor(t, m.bold);
+                page.drawText(t, { x: x + m.x - font.widthOfTextAtSize(t, m.size) / 2, y: top - m.y, size: m.size, font, color: INK });
+              }
+            }
+          }
+        },
+      };
     case 'trueFalse': {
       const text = safe(block.statement);
       const font = fonts.fontFor(text);
@@ -292,7 +344,7 @@ function rowGeometry(blocks: ResolvedBlock[], width: number, fonts: LayoutFonts)
   });
   const height = Math.max(0, ...placed.map(p => p.g.height));
   // A label such as "1." or "?" stands level with the middle of the picture beside it.
-  if (blocks.some(b => b.type === 'picture') && !blocks.some(b => b.type === 'text' && b.bold && b.size !== 'lg')) {
+  if (blocks.some(b => b.type === 'picture' || b.type === 'figure') && !blocks.some(b => b.type === 'text' && b.bold && b.size !== 'lg')) {
     for (const p of placed) p.dy = (height - p.g.height) / 2;
   }
   return { height, placed };
@@ -310,7 +362,7 @@ function minBlockWidth(block: ResolvedBlock, fonts: LayoutFonts): number {
     case 'text': return longestWord(block.text, TEXT_SIZE[block.size] ?? BODY, block.bold);
     case 'number': return widthOf(block.value, NUMBER_SIZE[block.size] ?? NUMBER_SIZE.lg, true) + 18;
     case 'picture': return block.count > 0 ? PICTURE_SIZE[block.size] ?? PICTURE_SIZE.md : 0;
-    case 'answerBox': return (block.label ? widthOf(block.label, BODY) + 8 : 0) + block.boxes * ((block.drawing ? DRAWING_BOX.w : BOX.w) + 4) - 4;
+    case 'answerBox': return (block.label ? widthOf(block.label, BODY) + 8 : 0) + block.boxes * (boxSize(block).w + 4) - 4;
     // Options move to two columns or one by themselves.
     case 'mcq': return Math.max(0, ...optionText(block.options).map(o => widthOf(o, BODY))) + OPTION_INDENT;
     case 'trueFalse': return Math.max(longestWord(block.statement, BODY), 120 + OPTION_INDENT + widthOf('False', BODY));
@@ -325,6 +377,8 @@ function minBlockWidth(block: ResolvedBlock, fonts: LayoutFonts): number {
       return cell > BOX.w ? Infinity : block.items.length * (cell + 4) - 4;
     }
     case 'divider': return (block.marks ?? []).length * (widthOf('00', BODY) + 8);
+    case 'pictureChoice': return Math.max(0, ...block.options.map(o => PICTURE_SIZE[o.size] + 12)) * block.options.length;
+    case 'figure': return block.width;
     case 'spacer': return 0;
   }
 }

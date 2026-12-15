@@ -60,7 +60,7 @@ test('every ready-made template: its own key is correct, another answer is not, 
       assert.equal(markReading(item, ''), 'blank', l.name);
       if (answerKind(item) === 'open') { open++; assert.equal(markReading(item, 'circle'), 'check', l.name); continue; }
       assert.equal(markReading(item, key), 'correct', `${l.name}: ${key}`);
-      const other = l.name === 'Draw the shape' ? (key === 'circle' ? 'star' : 'circle') : /^[A-D]$/.test(key) ? (key === 'A' ? 'B' : 'A') : key.includes('-') ? key.replace(/-([ABC])/g, (_, c) => `-${{ A: 'B', B: 'C', C: 'A' }[c as 'A']}`) : content.answers.map(() => '100').join(', ');
+      const other = l.name === 'Draw the shape' ? (key === 'circle' ? 'star' : 'circle') : /^[A-D]$/.test(key) ? (key === 'A' ? 'B' : 'A') : key.includes('-') ? key.replace(/-([ABC])/g, (_, c) => `-${{ A: 'B', B: 'C', C: 'A' }[c as 'A']}`) : key.split(', ').map(() => '99999').join(', ');
       assert.equal(markReading(item, other), 'wrong', `${l.name}: ${other} for ${key}`);
     }
   });

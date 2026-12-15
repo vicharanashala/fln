@@ -37,10 +37,11 @@ function ListEditor({ items, onChange, placeholder, addLabel }: { items: string[
 }
 
 export function BlockInspector({
-  block, variables, onChange,
+  block, variables, figures, onChange,
 }: {
   block: LayoutBlock | null;
   variables: LayoutVariable[];
+  figures: { id: string; needs: string }[];
   onChange: (b: LayoutBlock) => void;
 }) {
   if (!block) {
@@ -95,6 +96,7 @@ export function BlockInspector({
           <Field label="Label (optional)" hint="Shown before the boxes, e.g. Answer:"><input className={input} value={p.label} onChange={e => set({ label: e.target.value })} /></Field>
           <Field label="Number of boxes"><input type="number" min={1} max={6} className={input} value={p.boxes} onChange={e => set({ boxes: Number(e.target.value) })} /></Field>
           <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={!!p.drawing} onChange={e => set({ drawing: e.target.checked })} /> Large box, to draw in</label>
+          <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={!!p.wide} onChange={e => set({ wide: e.target.checked })} /> Wider box, for 3 digits or more</label>
           <Field label="Correct answer" hint="Goes into the answer key only. Never printed."><input className={`${input} font-mono`} value={p.answer} onChange={e => set({ answer: e.target.value })} /></Field>
         </>
       )}
@@ -109,6 +111,34 @@ export function BlockInspector({
           <Field label="Wrong answers" hint="Leave empty to make wrong answers close to the right one automatically.">
             <ListEditor items={p.distractors ?? []} onChange={v => set({ distractors: v })} placeholder="{{sum + 1}}" addLabel="Add wrong answer" />
           </Field>
+        </>
+      )}
+
+      {block.type === 'pictureChoice' && (
+        <>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">The first one is the right answer. They are shuffled on the paper.</p>
+          {(p.options ?? []).map((o: any, i: number) => {
+            const setOption = (patch: any) => set({ options: p.options.map((x: any, k: number) => (k === i ? { ...x, ...patch } : x)) });
+            return (
+              <div key={i} className="space-y-1 rounded border border-slate-200 p-2 dark:border-slate-700">
+                <div className="flex items-center justify-between text-xs font-semibold">
+                  {i === 0 ? 'Right answer' : `Wrong answer ${i}`}
+                  {i > 1 && <button type="button" onClick={() => set({ options: p.options.filter((_: any, k: number) => k !== i) })} className="font-normal text-red-600 dark:text-red-400">Remove</button>}
+                </div>
+                <Select value={o.svgVar} options={[['', 'Choose…'], ...pictureVars.map(v => [v.name, v.name] as [string, string])]} onChange={v => setOption({ svgVar: v })} />
+                <Field label="How many"><input className={`${input} font-mono`} value={o.count} onChange={e => setOption({ count: e.target.value })} /></Field>
+                <Select value={o.size} options={[['sm', 'Small'], ['md', 'Medium'], ['lg', 'Large']]} onChange={v => setOption({ size: v })} />
+              </div>
+            );
+          })}
+          {(p.options ?? []).length < 4 && <button type="button" onClick={() => set({ options: [...(p.options ?? []), { svgVar: '', count: '1', size: 'lg' }] })} className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">Add a picture</button>}
+        </>
+      )}
+
+      {block.type === 'figure' && (
+        <>
+          <Field label="Shows"><Select value={p.figure} options={figures.map(f => [f.id, f.id] as [string, string])} onChange={v => set({ figure: v, values: figures.find(f => f.id === v)?.needs.split(': ').pop() ?? '' })} /></Field>
+          <Field label="Made from" hint={figures.find(f => f.id === p.figure)?.needs}><input className={`${input} font-mono`} value={p.values} onChange={e => set({ values: e.target.value })} /></Field>
         </>
       )}
 
@@ -156,7 +186,8 @@ export function BlockInspector({
         <>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">A line across the block's width. Fill in both numbers to make it a number line.</p>
           <Field label="First number"><input className={`${input} font-mono`} value={p.from ?? ''} onChange={e => set({ from: e.target.value })} /></Field>
-          <Field label="Last number" hint="At most 12 more than the first."><input className={`${input} font-mono`} value={p.to ?? ''} onChange={e => set({ to: e.target.value })} /></Field>
+          <Field label="Count in steps of" hint="Leave empty for 1."><input className={`${input} font-mono`} value={p.step ?? ''} onChange={e => set({ step: e.target.value })} /></Field>
+          <Field label="Last number" hint="At most 12 steps after the first."><input className={`${input} font-mono`} value={p.to ?? ''} onChange={e => set({ to: e.target.value })} /></Field>
         </>
       )}
     </div>

@@ -10,6 +10,10 @@
 - [x] 2.3 Tests for wording, answers, marking and fit
 - [x] 2.4 Print every question and check it by eye
 
-## 3. After the format is approved
-- [ ] 3.1 Offer the new version of a ready-made template that was already saved and approved
-- [ ] 3.2 Try the Template Builder screens in the browser
+## 3. All 109 levels
+- [x] 3.1 Picture choices, figures, number words, wider boxes and stepped number lines
+- [x] 3.2 Templates for levels 1 to 18 and 61 to 109, and teacher tasks for observed levels
+- [x] 3.3 Teacher tasks on their own pages, drawn and marked
+- [x] 3.4 "New version" for ready-made templates that were already saved
+- [x] 3.5 Print and check every template
+- [ ] 3.6 Try the Template Builder in the browser, and approve the templates there

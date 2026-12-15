@@ -17,6 +17,7 @@ import {
 import { QUESTION_FAMILIES } from '../types/questionTemplateParams';
 import { expandPictureChoice, getDrawing, isKnownThemeId, listThemes, pickVariant, readVariantSvg } from '../svgAssetCatalog';
 import { drawingName } from '../data/drawingNames';
+import { FIGURE_KINDS, FigureError, buildFigure, numberInWords } from './layoutFigures';
 
 /** The drawings an svg variable has unticked, as a set. */
 function excludedOf(v: Pick<SvgVariable, 'excludedDrawingIds'> | undefined): Set<string> {
@@ -228,9 +229,17 @@ export function formatValue(v: Value): string {
 
 const PLACEHOLDER = /\{\{([^{}]+)\}\}/g;
 
-/** Replaces every `{{expr}}` in `text`. */
+/** Replaces every `{{expr}}` in `text`. `{{words(expr)}}` writes the number in words. */
 export function fill(text: string, scope: Scope): string {
-  return String(text ?? '').replace(PLACEHOLDER, (_, expr: string) => formatValue(evaluate(expr.trim(), scope)));
+  return String(text ?? '').replace(PLACEHOLDER, (_, expr: string) => {
+    const inWords = /^words\((.*)\)$/.exec(expr.trim());
+    if (!inWords) return formatValue(evaluate(expr.trim(), scope));
+    try {
+      return numberInWords(Number(evaluate(inWords[1], scope)));
+    } catch (err: any) {
+      throw new ExpressionError(err.message);
+    }
+  });
 }
 
 /** Names used inside `{{...}}` of a string, for validation. */
@@ -386,7 +395,7 @@ export function resolveLayoutWithKey(
         if (label) text.push(label);
         text.push('____');
         key.push(['answerBox', label]);
-        return { type: 'answerBox', span, label, ...(p.drawing ? { drawing: true } : {}), boxes: Math.max(1, Math.min(6, Number(p.boxes) || 1)) };
+        return { type: 'answerBox', span, label, ...(p.drawing ? { drawing: true } : {}), ...(p.wide ? { wide: true } : {}), boxes: Math.max(1, Math.min(6, Number(p.boxes) || 1)) };
       }
       case 'mcq': {
         mcqCount++;
@@ -399,12 +408,43 @@ export function resolveLayoutWithKey(
         }
         // Options the author wrote are part of the question; generated ones are not.
         key.push(['mcq', correct, [...new Set<string>(authored)].slice(0, want).sort()]);
-        const options = rng.shuffle([correct, ...wrong]);
+        const options = p.fixedOrder ? [correct, ...wrong] : rng.shuffle([correct, ...wrong]);
         const letter = String.fromCharCode(65 + options.indexOf(correct));
         answers.push(letter);
         choices = options;
         text.push(options.map((o, i) => `${String.fromCharCode(65 + i)}) ${o}`).join('  '));
         return { type: 'mcq', span, options, layout: p.layout === 'stacked' ? 'stacked' : 'inline' };
+      }
+      case 'pictureChoice': {
+        const options = (p.options ?? []).map((o: any) => {
+          const variant = variants.get(o.svgVar);
+          const count = Math.max(1, Math.min(12, Math.round(Number(fill(o.count ?? '1', scope)) || 1)));
+          const name = variant ? drawingName(variant.variantId) : { one: 'picture', many: 'pictures' };
+          const size = ['sm', 'md', 'lg'].includes(o.size) ? o.size : 'md';
+          return {
+            name: count === 1 ? name.one : `${count} ${name.many}`, count, size,
+            variant: variant ? { variantId: variant.variantId, file: variant.file } : null,
+            svg: variant && loadSvg ? readVariantSvg(variant) : null,
+          };
+        });
+        const order = rng.shuffle<number>(options.map((_: unknown, i: number) => i));
+        const shown = order.map(i => options[i]);
+        answers.push(String.fromCharCode(65 + order.indexOf(0)));
+        text.push(shown.map((o, i) => `${String.fromCharCode(65 + i)}) ${o.name}`).join('  '));
+        const id = (o: any) => `${o.variant?.variantId} ${o.count} ${o.size}`;
+        key.push(['pictureChoice', id(options[0]), options.slice(1).map(id).sort()]);
+        return { type: 'pictureChoice', span, options: shown };
+      }
+      case 'figure': {
+        const values = fill(p.values ?? '', scope).split(',');
+        try {
+          const figure = buildFigure(p.figure, values);
+          text.push(`[${p.figure}: ${values.map(v => v.trim()).join(', ')}]`);
+          key.push(['figure', p.figure, values.map(v => v.trim())]);
+          return { type: 'figure', span, figure: p.figure, ...figure };
+        } catch (err: any) {
+          throw err instanceof FigureError ? new ExpressionError(err.message) : err;
+        }
       }
       case 'trueFalse': {
         const statement = fill(p.statement, scope);
@@ -454,12 +494,14 @@ export function resolveLayoutWithKey(
         if (!p.from && !p.to) return { type: 'divider', span };
         const from = Number(fill(p.from ?? '', scope));
         const to = Number(fill(p.to ?? '', scope));
-        if (!Number.isInteger(from) || !Number.isInteger(to) || to <= from || to - from > 12) {
-          throw new ExpressionError('A number line needs whole numbers, from smaller to bigger, at most 12 steps apart');
+        const step = Number(fill(p.step || '1', scope));
+        const steps = Math.round((to - from) / step);
+        if (![from, to, step].every(Number.isFinite) || step <= 0 || steps < 1 || steps > 12) {
+          throw new ExpressionError('A number line needs a first and a last number, from smaller to bigger, at most 12 steps apart');
         }
         text.push(`[number line ${from} to ${to}]`);
-        key.push(['line', from, to]);
-        return { type: 'divider', span, marks: Array.from({ length: to - from + 1 }, (_, i) => from + i) };
+        key.push(['line', from, to, step]);
+        return { type: 'divider', span, marks: Array.from({ length: steps + 1 }, (_, i) => Number(formatValue(from + i * step))) };
       }
       default:
         throw new ExpressionError(`Unknown block type "${(block as any).type}"`);
@@ -472,6 +514,7 @@ export function resolveLayoutWithKey(
 
   const numeric = answers.length === 1 && Number.isFinite(Number(answers[0])) && mcqCount === 0;
   const layout: ResolvedLayout = {
+    ...(template.answerFormat === 'observed' ? { teacherTask: true as const } : {}),
     templateId: template.id,
     seed,
     rows,
@@ -581,6 +624,12 @@ export function validateLayoutTemplate(t: Partial<LayoutTemplate>): string[] {
         const sv = vars.find(v => v.name === (b.props as any)?.svgVar);
         if (!sv || sv.kind !== 'svg') errors.push(`Row ${ri + 1}: a picture block needs a picture variable.`);
       }
+      if (b?.type === 'pictureChoice') {
+        const options: any[] = Array.isArray((b.props as any)?.options) ? (b.props as any).options : [];
+        if (options.length < 2 || options.length > 4) errors.push(`Row ${ri + 1}: picture choices need 2 to 4 options.`);
+        if (options.some(o => vars.find(v => v.name === o?.svgVar)?.kind !== 'svg')) errors.push(`Row ${ri + 1}: every picture choice needs a picture variable.`);
+      }
+      if (b?.type === 'figure' && !(FIGURE_KINDS as readonly string[]).includes((b.props as any)?.figure)) errors.push(`Row ${ri + 1}: choose what the figure shows.`);
     }
   });
   if (rows.length > 0 && answerBlocks === 0 && t.answerFormat !== 'observed') {

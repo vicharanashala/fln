@@ -4,7 +4,7 @@
 // Every question carries its level, so once the paper is marked the wrong answers say
 // which levels the child missed, and the next paper (services/nextPaper.ts) is built
 // from exactly those levels. Questions come from the Template Builder's approved
-// templates, which cover levels 19 to 60 (Balvatika and Class 1).
+// templates, which cover every level.
 
 import { randomUUID } from 'crypto';
 import { CURRICULUM_MAPPING } from '../config/curriculumMap';
@@ -56,7 +56,7 @@ export async function buildClassDiagnostic(
   const range = classLevelRange(student.classGroup);
   if (!range || !levelTakesLayouts(range.first)) {
     throw new NextPaperError(
-      `Diagnostics from the Template Builder cover Balvatika and Class 1 (levels 19 to 60). ${student.classGroup} is not covered yet.`,
+      `There are no levels for ${student.classGroup}, so a diagnostic cannot be built.`,
     );
   }
 

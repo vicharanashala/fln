@@ -34,3 +34,24 @@ A matching question SHALL print nothing between the two columns of dots, and SHA
 #### Scenario: Shuffle
 - **WHEN** the shuffle would leave all partners in order
 - **THEN** the right column is moved by one place
+
+### Requirement: Every level has ready-made templates
+There SHALL be ready-made templates for all 109 levels, with enough different questions for a worksheet.
+
+#### Scenario: A child who cannot read
+- **WHEN** a question is for levels 1 to 18
+- **THEN** it can be read out, and the child answers by ticking a picture or the teacher ticks what they saw
+
+### Requirement: Teacher tasks
+A level the curriculum checks by observation SHALL have a task that says what to do, what to look for, and gives three ticks: Yes, With help, Not yet.
+
+#### Scenario: Printing
+- **WHEN** a paper has teacher tasks
+- **THEN** they start on a new page headed "For the teacher", after all the child's questions
+
+### Requirement: Figures match their numbers
+A figure SHALL be drawn from the question's values, and bad values SHALL be refused with a message that says what is needed.
+
+#### Scenario: Shaded fraction
+- **WHEN** a question uses 3 shaded parts of 8
+- **THEN** the bar has 8 equal parts and 3 are shaded, on paper and in the preview

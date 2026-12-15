@@ -21,7 +21,8 @@ export function stripPreviewMarkup(layout: ResolvedLayout): ResolvedLayout {
   return {
     ...layout,
     rows: layout.rows.map(r => ({
-      blocks: r.blocks.map(b => (b.type === 'picture' ? { ...b, svg: null } : b)),
+      blocks: r.blocks.map(b => (b.type === 'picture' ? { ...b, svg: null }
+        : b.type === 'pictureChoice' ? { ...b, options: b.options.map(o => ({ ...o, svg: null })) } : b)),
     })),
   };
 }
@@ -36,12 +37,11 @@ export function levelPrintsFromLayouts(levelNumber: number): boolean {
 }
 
 /**
- * Levels a layout can be authored for. Diagnostic papers print from layouts for
- * Balvatika and Class 1; worksheets do so for Balvatika only (see above).
+ * Levels a layout can be authored for and printed from on diagnostic papers:
+ * every level in the curriculum. Worksheets use layouts for Balvatika only (see above).
  */
 export function levelTakesLayouts(levelNumber: number): boolean {
-  const stage = CURRICULUM_MAPPING[levelNumber]?.stage;
-  return stage === 3 || stage === 4;
+  return CURRICULUM_MAPPING[levelNumber] !== undefined;
 }
 
 export async function generateQuestionsFromLayouts(

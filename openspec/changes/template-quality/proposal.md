@@ -3,13 +3,18 @@ The ready-made questions for levels 19 to 60 were hard to read on paper: vague w
 
 ## What Changes
 - Questions name the printed picture through variables: `{{pic_one}}`, `{{pic_many}}`, `{{pic_a}}`.
-- Every ready-made question for levels 19 to 60 is rewritten: short, specific, with an answer that can be marked.
+- Every ready-made question for levels 19 to 60 is rewritten, and the other levels are written the same way: short, specific, with an answer that can be marked.
 - One printed design for every Template Builder question, on papers and worksheets.
 - Papers are packed by height, up to 6 questions a page, with the name section on page 1 only.
 - New: a number line, and a large box to draw in.
 - Tests check the wording, the answers, the marking and the fit of every template.
 
-Not in this change: templates for levels 1 to 18 and 61 to 109, and replacing templates already approved in the database.
+- Templates for all 109 levels. Levels 1 to 18 are read out by the teacher and answered by ticking a picture.
+- Teacher tasks for levels checked by watching or listening, printed on their own pages at the end of a paper.
+- Figures drawn from numbers: clock, fraction, tally, blocks, column sum, calendar, bar graph, grid, rectangle, angle.
+- A saved ready-made template shows "New version" when its ready-made copy has changed.
+
+Not in this change: worksheets outside Balvatika, which do not print from templates.
 
 ## Capabilities
 ### New Capabilities
