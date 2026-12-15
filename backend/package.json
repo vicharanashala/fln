@@ -27,6 +27,7 @@
     "test": "tsx --test tests/panel-isolation.test.cjs && node tests/question-template-assessment-mode.test.cjs && esbuild tests/diagnostic-results-entry.test.ts --bundle --platform=node --format=esm --packages=external --outfile=tests/dist/diagnostic-results-entry.test.mjs --log-level=warning && node tests/dist/diagnostic-results-entry.test.mjs",
     "test:vision-model": "tsx --test src/services/visionModel.test.ts",
     "test:level-progression": "tsx --test tests/level-progression.test.ts",
+    "test:next-paper": "tsx --test tests/next-paper.test.ts",
     "test:search-index": "tsx --test tests/students-search-index.test.ts",
     "test:student-create": "tsx --test tests/create-student-from-data.test.ts",
     "test:school-geography": "tsx --test tests/school-geography.test.ts",

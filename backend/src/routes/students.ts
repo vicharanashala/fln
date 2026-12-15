@@ -725,6 +725,8 @@ export function registerStudentRoutes(app: express.Express) {
     const existingReports = await dbStore.getEvaluationReports();
     const existingReport = existingReports.find(r =>
       r.worksheetId === 'diagnostic' && r.studentId === student.id && r.timestamp.startsWith(dateStr)
+      // A "next paper" built today is a different paper from the earlier diagnostic, not a retry of it.
+      && (r.paperId ?? null) === (student.assignedPaperId ?? null)
     );
     if (existingReport) {
       if (mode === 'baseline') {
@@ -1318,6 +1320,7 @@ export function registerStudentRoutes(app: express.Express) {
       id: 'rep_diag_' + Date.now(),
       studentId: student.id,
       worksheetId: 'diagnostic',
+      ...(student.assignedPaperId ? { paperId: student.assignedPaperId } : {}),
       score,
       totalQuestions: questions.length,
       conceptMastery,
@@ -1395,7 +1398,8 @@ export function registerStudentRoutes(app: express.Express) {
 
     const printed = student.assignedDiagnosticQuestions;
     if (!Array.isArray(printed) || printed.length === 0) {
-      return res.status(404).json({ error: 'No worksheet has been generated for this student yet.' });
+      // The level is still useful: a child with a level can have a next paper built.
+      return res.status(404).json({ error: 'No worksheet has been generated for this student yet.', currentLevel: student.currentLevel ?? null });
     }
     res.json({
       studentId: student.id,

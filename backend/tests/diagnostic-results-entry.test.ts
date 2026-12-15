@@ -103,6 +103,7 @@ test('paper endpoint says so when no worksheet was generated', async () => {
   const res = await api('GET', `/api/students/${bare!.id}/diagnostic/paper`);
   assert.equal(res.status, 404);
   assert.match(String(res.json?.error || ''), /No worksheet has been generated/i);
+  assert.ok('currentLevel' in res.json, 'the level is returned so a next paper can still be built');
 });
 
 test('hand-marked results are scored as marked, including questions with no stored answer', async () => {

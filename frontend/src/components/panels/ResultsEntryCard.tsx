@@ -24,11 +24,32 @@ interface Placement {
   subLevel: number | null;
 }
 
+interface NextPaperLevel { levelNumber: number; levelName: string; count: number }
+interface NextPaperShortfall { levelNumber: number; levelName: string; requested: number; added: number }
+interface NextPaperBuilt {
+  kind: 'diagnostic' | 'next';
+  name: string;
+  questionCount: number;
+  levels: NextPaperLevel[];
+  shortfalls: NextPaperShortfall[];
+  paperUrl: string;
+  keyUrl: string;
+}
+
+/** A PDF sent as base64, turned into a link the browser can open. */
+function pdfUrlFrom(base64: string): string {
+  const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+  return URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+}
+
 interface ResultsEntryCardProps {
   students: Student[];
   token: string;
   refreshStudents: () => void;
 }
+
+/** Questions on the diagnostic for a child's class, one from each of five levels spread across the class. */
+const DIAGNOSTIC_QUESTIONS = 5;
 
 const MARKS: { value: Mark; label: string }[] = [
   { value: 'correct', label: 'Correct' },
@@ -45,16 +66,27 @@ export const ResultsEntryCard: React.FC<ResultsEntryCardProps> = ({ students, to
   const [placement, setPlacement] = useState<Placement | null>(null);
   const [worksheetLoading, setWorksheetLoading] = useState(false);
   const [worksheetError, setWorksheetError] = useState('');
+  // The child's level (from the saved paper, then from the placement) decides whether a next paper can be built.
+  const [paperLevel, setPaperLevel] = useState<number | null>(null);
+  const [perLevel, setPerLevel] = useState(2);
+  const [nextPaper, setNextPaper] = useState<NextPaperBuilt | null>(null);
+  const [nextLoading, setNextLoading] = useState(false);
+  const [nextError, setNextError] = useState('');
 
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
 
-  const pickStudent = async (id: string) => {
+  const pickStudent = async (id: string, keepNextPaper = false) => {
     setStudentId(id);
     setQuestions([]);
     setMarks({});
     setPlacement(null);
     setError('');
     setWorksheetError('');
+    if (!keepNextPaper) {
+      setNextPaper(null);
+      setNextError('');
+      setPaperLevel(null);
+    }
     if (!id) return;
     setLoading(true);
     try {
@@ -62,9 +94,12 @@ export const ResultsEntryCard: React.FC<ResultsEntryCardProps> = ({ students, to
       const data = await res.json();
       if (!res.ok) {
         setError(data.error || 'Could not load the paper.');
+        // No paper yet, but a child with a level can still have a next paper built.
+        setPaperLevel(typeof data.currentLevel === 'number' ? data.currentLevel : null);
         return;
       }
       setQuestions(data.questions);
+      setPaperLevel(typeof data.currentLevel === 'number' ? data.currentLevel : null);
       setMarks(Object.fromEntries(data.questions.map((q: PaperQuestion) => [q.questionId, 'blank'])));
     } catch {
       setError('Network error loading the paper.');
@@ -96,6 +131,7 @@ export const ResultsEntryCard: React.FC<ResultsEntryCardProps> = ({ students, to
         level: report.recommendedLevel,
         subLevel: report.recommendedSubLevel ?? null,
       });
+      setPaperLevel(typeof report.recommendedLevel === 'number' ? report.recommendedLevel : paperLevel);
       refreshStudents();
     } catch {
       setError('Network error saving the results.');
@@ -125,6 +161,44 @@ export const ResultsEntryCard: React.FC<ResultsEntryCardProps> = ({ students, to
       setWorksheetLoading(false);
     }
   };
+
+  /** The 5-question diagnostic for the child's class, or the next paper from the levels they missed. */
+  const buildPaper = async (kind: 'diagnostic' | 'next') => {
+    setNextLoading(true);
+    setNextError('');
+    try {
+      const res = await apiFetch(
+        `/api/students/${encodeURIComponent(studentId)}/${kind === 'diagnostic' ? 'class-diagnostic' : 'next-paper'}`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(kind === 'diagnostic' ? { questions: DIAGNOSTIC_QUESTIONS } : { questionsPerLevel: perLevel }),
+        },
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setNextError(data.error || 'The paper could not be built.');
+        return;
+      }
+      setNextPaper({
+        kind,
+        name: data.name,
+        questionCount: data.questionCount,
+        levels: data.levels,
+        shortfalls: data.shortfalls,
+        paperUrl: pdfUrlFrom(data.paperPdfBase64),
+        keyUrl: pdfUrlFrom(data.keyPdfBase64),
+      });
+      // The new paper is now the child's paper: load it so its results can be entered below.
+      await pickStudent(studentId, true);
+    } catch {
+      setNextError('Network error building the paper.');
+    } finally {
+      setNextLoading(false);
+    }
+  };
+
+  const canBuildNext = !!studentId && (paperLevel !== null || placement !== null);
 
   return (
     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-6 shadow-sm space-y-4">
@@ -193,6 +267,62 @@ export const ResultsEntryCard: React.FC<ResultsEntryCardProps> = ({ students, to
           >
             {loading ? 'Saving…' : 'Save results and get level'}
           </button>
+        </div>
+      )}
+
+      {studentId && (
+        <div className="space-y-3 border border-indigo-200 dark:border-indigo-800 rounded-lg p-4">
+          <p className="text-sm text-slate-800 dark:text-slate-100">
+            <strong>Build a paper</strong>. First a short diagnostic ({DIAGNOSTIC_QUESTIONS} questions, each from a different level of the child's class). Once it is marked, the wrong answers name the levels the child missed, and the next paper is made of new questions from exactly those levels.
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              onClick={() => buildPaper('diagnostic')}
+              disabled={nextLoading}
+              className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-sm px-4 py-2.5 rounded-lg cursor-pointer"
+            >
+              {nextLoading ? 'Building…' : `Build ${DIAGNOSTIC_QUESTIONS}-question diagnostic`}
+            </button>
+            {canBuildNext && (
+              <>
+                <label className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                  Questions per missed level{' '}
+                  <select
+                    value={perLevel}
+                    onChange={(e) => setPerLevel(Number(e.target.value))}
+                    className="ml-1 text-sm border border-slate-300 dark:border-slate-700 rounded-md p-1 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                  >
+                    {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </label>
+                <button
+                  onClick={() => buildPaper('next')}
+                  disabled={nextLoading}
+                  className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-sm px-4 py-2.5 rounded-lg cursor-pointer"
+                >
+                  {nextLoading ? 'Building…' : 'Build next paper from missed levels'}
+                </button>
+              </>
+            )}
+          </div>
+          {nextError && <p className="text-sm text-amber-600 dark:text-amber-400">{nextError}</p>}
+          {nextPaper && (
+            <div className="space-y-2 text-sm text-slate-800 dark:text-slate-100">
+              <p>
+                {nextPaper.kind === 'diagnostic' ? 'Diagnostic' : 'Next paper'}: {nextPaper.questionCount} questions from {nextPaper.levels.map(l => `L${l.levelNumber} ${l.levelName}${l.count > 1 ? ` (${l.count})` : ''}`).join(', ')}.
+              </p>
+              {nextPaper.shortfalls.length > 0 && (
+                <p className="text-amber-600 dark:text-amber-400">
+                  Not enough approved questions for {nextPaper.shortfalls.map(s => `L${s.levelNumber} ${s.levelName}`).join(', ')}. A superadmin can approve templates in the Template Builder.
+                </p>
+              )}
+              <div className="flex gap-3">
+                <a href={nextPaper.paperUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">Open the paper (PDF)</a>
+                <a href={nextPaper.keyUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">Open the answer key (PDF)</a>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">This paper is now the child's paper. Mark it above once it has been written.</p>
+            </div>
+          )}
         </div>
       )}
 

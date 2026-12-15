@@ -33,6 +33,7 @@ import { registerSchoolRoutes } from './routes/schools';
 import { registerInterventionRoutes } from './routes/interventions';
 import { registerBestPracticeRoutes } from './routes/bestPractices';
 import { registerStudentRoutes } from './routes/students';
+import { registerNextPaperRoutes } from './routes/nextPaper';
 import { registerWorksheetRoutes } from './routes/worksheets';
 import { registerEvaluationRoutes } from './routes/evaluation';
 import { registerAnalyticsRoutes } from './routes/analytics';
@@ -206,6 +207,7 @@ registerStatsRoutes(app);
   registerClassRoutes(app);
 
   registerStudentRoutes(app);
+  registerNextPaperRoutes(app);
 
   registerEvaluationRoutes(app);
   registerWorksheetRoutes(app);
