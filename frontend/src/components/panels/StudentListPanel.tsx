@@ -27,7 +27,7 @@ export function extractInvalidStudentRows(
 ): (string | number)[][] {
   return invalidRows.map(row => {
     const outcome = csvResults.results.find((r: any) => r.row === parsedRows.indexOf(row) + 1);
-    return [row.name, row.section, row.age, row.classGroup, row.aadharNumber, row.address, outcome ? outcome.reason : ''];
+    return [row.name, row.section, row.age, row.classGroup, row.address, outcome ? outcome.reason : ''];
   });
 }
 
@@ -85,7 +85,6 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({
   const [regAge, setRegAge] = useState('');
   const [regClassGroup, setRegClassGroup] = useState('Class 1');
   const [regSection, setRegSection] = useState('A');
-  const [regAadhar, setRegAadhar] = useState('');
   const [regAddress, setRegAddress] = useState('');
   const [regError, setRegError] = useState('');
   const [regSuccess, setRegSuccess] = useState('');
@@ -98,7 +97,7 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({
   const [parsedRows, setParsedRows] = useState<any[]>([]);
   // Inline correction for failed rows — draft edits keyed by row number
   // (matches csvResults.results[].row, 1-based) so a teacher can fix e.g. a
-  // duplicate Aadhar number and resubmit just that row, without downloading
+  // wrong class name and resubmit just that row, without downloading
   // a CSV and re-uploading the whole batch for a single bad row.
   const [rowDrafts, setRowDrafts] = useState<Record<number, Record<string, string>>>({});
   const [retryingRow, setRetryingRow] = useState<number | null>(null);
@@ -117,7 +116,6 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({
           age: regAge,
           classGroup: regClassGroup,
           section: regSection,
-          aadharNumber: regAadhar,
           address: regAddress,
         }),
       });
@@ -126,7 +124,6 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({
         setRegSuccess('Student registered successfully!');
         setRegName('');
         setRegAge('');
-        setRegAadhar('');
         setRegAddress('');
         refreshStudents();
         setTimeout(() => {
@@ -179,7 +176,7 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({
   // CSV template's own required + commonly-used columns (see #294's
   // downloadCsvTemplate in TeacherDashboard.tsx). Not every optional column
   // from the full schema, just the ones a single bad-row fix usually needs.
-  const CORRECTABLE_FIELDS = ['name', 'classGroup', 'section', 'aadharNumber', 'dob', 'address'];
+  const CORRECTABLE_FIELDS = ['name', 'classGroup', 'section', 'dob', 'address'];
 
   const getRowDraft = (rowNum: number, idx: number) => {
     if (rowDrafts[rowNum]) return rowDrafts[rowNum];
@@ -233,7 +230,7 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({
 
     if (invalidRows.length === 0) return;
 
-    const headers = ['name', 'section', 'age', 'classGroup', 'aadharNumber', 'address', 'reason'];
+    const headers = ['name', 'section', 'age', 'classGroup', 'address', 'reason'];
     downloadCsv('invalid_students.csv', buildCsv(headers, extractInvalidStudentRows(invalidRows, parsedRows, csvResults)));
   };
 
@@ -304,17 +301,6 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-[10px] font-mono font-bold uppercase text-slate-500 dark:text-slate-400 mb-1">Identity (Aadhar / BC No.)</label>
-                <input
-                  type="text"
-                  value={regAadhar}
-                  onChange={(e) => setRegAadhar(e.target.value)}
-                  placeholder="12 digit identity number"
-                  className="w-full text-sm border border-slate-300 dark:border-slate-700 rounded-lg p-2.5 outline-none focus:border-indigo-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
-                  required
-                />
-              </div>
-              <div>
                 <label className="block text-[10px] font-mono font-bold uppercase text-slate-500 dark:text-slate-400 mb-1">Class Group</label>
                 <select
                   value={regClassGroup}
@@ -379,11 +365,11 @@ export const StudentListPanel: React.FC<StudentListPanelProps> = ({
               <div>
                 <h4 className="text-xs font-mono font-bold text-slate-500 dark:text-slate-400 uppercase">Bulk Import Students from CSV</h4>
                 <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5">
-                  Required columns: <code className="bg-slate-100 dark:bg-slate-800 px-1 rounded">name, section, age, classGroup, aadharNumber, address</code>
+                  Required columns: <code className="bg-slate-100 dark:bg-slate-800 px-1 rounded">name, section, age, classGroup, address</code>
                 </p>
               </div>
               <a
-                href="data:text/csv;charset=utf-8,name,section,age,classGroup,aadharNumber,address\nAnanya Sharma,A,7,Class 2,111122223333,Model Town"
+                href="data:text/csv;charset=utf-8,name,section,age,classGroup,address\nAnanya Sharma,A,7,Class 2,Model Town"
                 download="fln_student_template.csv"
                 className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 hover:underline"
               >

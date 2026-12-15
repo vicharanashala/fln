@@ -85,7 +85,6 @@ export interface Student {
   currentLevel: number | null;
   currentSubLevel?: number | null;
   targetLevel: number | null;
-  aadharMasked: string;
   // Clean numeric ID for teacher-facing display — use this instead of `id`
   // anywhere a teacher/principal/admin sees a student ID (roster, profile,
   // printed worksheets). Falls back to `id` only for older records that

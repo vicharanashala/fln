@@ -295,7 +295,6 @@ function buildSyntheticDataset() {
         schoolId,
         currentLevel: 5 + i,
         targetLevel: 5,
-        aadharMasked: 'XXXX-XXXX-0000',
         levelHistory: [],
       });
     }
@@ -331,7 +330,7 @@ check('per-school filter → 42 active for s2', () => {
 
 check('student with two active certs is counted once', () => {
   const students: Student[] = [
-    { id: 's1', name: 'A', age: 9, classGroup: 'Class 4', section: 'A', schoolId: 'gps-mt-001', currentLevel: 8, targetLevel: 8, aadharMasked: 'XXXX', levelHistory: [], streak: 0 },
+    { id: 's1', name: 'A', age: 9, classGroup: 'Class 4', section: 'A', schoolId: 'gps-mt-001', currentLevel: 8, targetLevel: 8, levelHistory: [], streak: 0 },
   ];
   const certs: Certification[] = [
     { id: 'c1', studentId: 's1', classNumber: 3, level: 5, decisionSnapshot: { outcome: 'eligible', evaluatedAt: '2026-08-02T00:00:00.000Z', classNumber: 3, level: 5, metTopics: [], missingTopics: [], unassessedTopics: [] }, status: 'active', version: 1 },
@@ -414,8 +413,8 @@ check('state admin does not see certs of students from another state', () => {
     { id: 'sch_mh', name: 'MH School', stateCode: 'MH', districtCode: 'PUN', blockCode: 'PUN-01', strength: 'high', teachersCount: 5 },
   ];
   const students: Student[] = [
-    { id: 'st_pb', name: 'PB Kid', age: 8, classGroup: 'Class 3', section: 'A', schoolId: 'sch_pb', currentLevel: 5, targetLevel: 5, aadharMasked: 'XXXX', levelHistory: [] },
-    { id: 'st_mh', name: 'MH Kid', age: 8, classGroup: 'Class 3', section: 'A', schoolId: 'sch_mh', currentLevel: 5, targetLevel: 5, aadharMasked: 'XXXX', levelHistory: [] },
+    { id: 'st_pb', name: 'PB Kid', age: 8, classGroup: 'Class 3', section: 'A', schoolId: 'sch_pb', currentLevel: 5, targetLevel: 5, levelHistory: [] },
+    { id: 'st_mh', name: 'MH Kid', age: 8, classGroup: 'Class 3', section: 'A', schoolId: 'sch_mh', currentLevel: 5, targetLevel: 5, levelHistory: [] },
   ];
   const certs: Certification[] = ['st_pb', 'st_mh'].map((studentId, i) => ({
     ...makeReviewNeededCert(),

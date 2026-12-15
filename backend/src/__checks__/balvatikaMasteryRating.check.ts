@@ -18,7 +18,6 @@ async function runCheck() {
     currentLevel: 19,
     targetLevel: 20,
     levelHistory: [],
-    aadharMasked: 'XXXX-XXXX-1234'
   };
   (dbStore as any).data.students.push(balvatikaStudent);
 
@@ -34,7 +33,6 @@ async function runCheck() {
     currentLevel: 15,
     targetLevel: 16,
     levelHistory: [],
-    aadharMasked: 'XXXX-XXXX-5678'
   };
   (dbStore as any).data.students.push(nonBalvatikaStudent);
 

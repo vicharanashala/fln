@@ -9,12 +9,11 @@ Role-specific page bodies, mostly selected by `../PanelViews.tsx` from the `acti
 - Teacher: `StudentListPanel` (also `extractInvalidStudentRows`), `StudentProfilePanel`, `DiagnosticTestPanel`, `AdaptiveTestPanel` (a placeholder that renders a "not available yet" message), `TestHistoryPanel`, `WorksheetsPanel` (with `ObservationSheetCard`, which prints the observation sheet), `PerformancePanel`, `CertificatesPanel`.
 - Volunteer: `AssignedSchoolsPanel`, `StudentProgressPanel`, `AttendancePanel`.
 - Principal and regional admin: `TeachersPanel`, `SchoolsPanel`, `DistrictsPanel`, `BlocksPanel`, `AnalyticsPanel` (`getTotalSchoolsCount`).
-- Superadmin and content: `UsersPanel`, `ContentPanel`, `SecurityPanel`, `SystemSettingsPanel` (static empty-state text only), `AadhaarRevealPanel`, `AadhaarRevealDialog`, `CurriculumLevelsPanel`, `QuestionBankPanel`, `QuestionReviewPanel`, `QuestionTemplatePanel`, `QuestionInterventionPanel`, `WorksheetTemplatesPanel`.
+- Superadmin and content: `UsersPanel`, `ContentPanel`, `SystemSettingsPanel` (static empty-state text only), `CurriculumLevelsPanel`, `QuestionBankPanel`, `QuestionReviewPanel`, `QuestionTemplatePanel`, `QuestionInterventionPanel`, `WorksheetTemplatesPanel`.
 - Tests: `AnalyticsPanel.test.tsx`, `ObservationSheetCard.test.tsx`.
 
 ## Invariants
 - Panels never decide access; `PanelViews` gates by `UserRole` and the backend enforces scope.
-- Aadhaar values are shown only through the reveal dialog/panel flow, which requires explicit confirmation.
 - No fake data: empty or failed loads must show an empty/error state, not placeholder rows. Not fully met today: `usePanelData.ts:60-70` swallows fetch errors for coordinators, reports, worksheets and teachers with empty `.catch` handlers (no error state), and `AttendancePanel.tsx:21` and `PerformancePanel.tsx:15` divide by the roster length, giving `NaN` for an empty roster.
 
 ## Side Effects

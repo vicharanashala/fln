@@ -116,7 +116,6 @@ if (!student) {
     currentLevel: 5,
     currentSubLevel: 0,
     targetLevel: 6,
-    aadharMasked: 'XXXX-XXXX-9901',
     levelHistory: [],
   });
   student = await dbStore.getStudentById(studentId);
@@ -311,7 +310,6 @@ test('Revoked certificate handling: End-of-year logs audit event and does not ov
     currentLevel: 5,
     currentSubLevel: 0,
     targetLevel: 6,
-    aadharMasked: 'XXXX-XXXX-9902',
     levelHistory: [],
   });
 

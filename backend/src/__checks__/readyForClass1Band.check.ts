@@ -72,7 +72,6 @@ async function runCheck() {
     currentLevel: 19, // In Balvatika range
     targetLevel: 20,
     levelHistory: [],
-    aadharMasked: 'XXXX-XXXX-9999'
   };
 
   const students = await dbStore.getStudents();
@@ -207,7 +206,7 @@ async function runRuleChecks() {
     ids.push(id);
     students.push({
       id, name: id, schoolId: 'gps-mt-001', classGroup: 'Balvatika', section: 'A', gender: 'Female',
-      age: 5, currentLevel: level, targetLevel: level + 1, levelHistory: [], aadharMasked: 'XXXX-XXXX-9999'
+      age: 5, currentLevel: level, targetLevel: level + 1, levelHistory: []
     } as Student);
     return id;
   };
