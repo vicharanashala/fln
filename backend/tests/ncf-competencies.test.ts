@@ -7,8 +7,8 @@
  * 2. All competency values are valid C-8.x codes or explicit null.
  * 3. The six Balvatika "core concepts" (NIPUN Bharat ★ targets) are present
  *    and mapped to a non-null competency.
- * 4. getCompetencyForConcept() returns the correct value for known concepts,
- *    null for unmapped concepts, and undefined for concepts outside the map
+ * 4. getCompetencyForConcept() returns the configured certificate group for known
+ *    concepts and undefined for concepts outside the map
  *    (e.g. Stage 1/2 or Stage 7).
  *
  * @see https://github.com/vicharanashala/fln/issues/849
@@ -131,11 +131,9 @@ describe('NCF_COMPETENCY_BY_CONCEPT — competency values', () => {
     assert.ok(usedCompetencies.size > 0, 'At least one competency should be used');
   });
 
-  test('null values exist for data handling concepts (no NCF-FS C-8.x table)', () => {
-    assert.equal(NCF_COMPETENCY_BY_CONCEPT['S5.15'], null,
-      'S5.15 (Data Handling, Class 2) should be null — no NCF-FS table');
-    assert.equal(NCF_COMPETENCY_BY_CONCEPT['S6.14'], null,
-      'S6.14 (Data Handling, Class 3) should be null — no NCF-FS table');
+  test('data-handling concepts use C-8.13 as a broad certificate grouping', () => {
+    assert.equal(NCF_COMPETENCY_BY_CONCEPT['S5.15'], 'C-8.13');
+    assert.equal(NCF_COMPETENCY_BY_CONCEPT['S6.14'], 'C-8.13');
   });
 });
 
@@ -177,9 +175,9 @@ describe('getCompetencyForConcept()', () => {
     assert.equal(getCompetencyForConcept('S6.11'), 'C-8.11');
   });
 
-  test('returns null for a concept with no verified NCF mapping', () => {
-    assert.equal(getCompetencyForConcept('S5.15'), null);
-    assert.equal(getCompetencyForConcept('S6.14'), null);
+  test('returns the broad certificate grouping for data-handling concepts', () => {
+    assert.equal(getCompetencyForConcept('S5.15'), 'C-8.13');
+    assert.equal(getCompetencyForConcept('S6.14'), 'C-8.13');
   });
 
   test('returns undefined for a concept outside the mapped range (Stage 1)', () => {
@@ -264,15 +262,19 @@ describe('stage-level coverage', () => {
 });
 
 
-// Values given in issue #849 (NCF-FS 2022 Annexure 1). A concept marked null is
-// beyond the NCF tables (NIPUN Bharat only). Change these only with a source row.
+// Values grounded directly in issue #849 retain their sourced NCF-FS mappings.
+// The ten concepts called out in the PR review are grouped with a primary
+// C-8.x domain for certificate display. NIPUN extensions and data-handling
+// concepts are not asserted as verbatim NCF-FS age-column outcomes.
 describe('values fixed by issue #849', () => {
   const FIXED: Record<string, string | null> = {
     'S3.1': 'C-8.5', 'S3.2': 'C-8.3', 'S3.3': 'C-8.5', 'S3.4': 'C-8.4', 'S3.5': 'C-8.1', 'S3.7': 'C-8.9',
     'S4.3': 'C-8.3', 'S4.4': 'C-8.5', 'S4.6': 'C-8.6', 'S4.7': 'C-8.6', 'S4.8': 'C-8.8', 'S4.9': 'C-8.9', 'S4.10': 'C-8.9',
     'S5.4': 'C-8.6', 'S5.5': 'C-8.6', 'S5.6': 'C-8.7', 'S5.7': 'C-8.7', 'S5.11': 'C-8.9', 'S5.12': 'C-8.8',
     'S6.9': 'C-8.8', 'S6.10': 'C-8.10', 'S6.13': 'C-8.2',
-    'S5.1': null, 'S5.8': null, 'S6.4': null, 'S6.5': null, 'S6.6': null, 'S6.7': null, 'S6.8': null, 'S6.12': null,
+    'S5.1': 'C-8.5', 'S5.8': 'C-8.7', 'S6.4': 'C-8.5', 'S6.5': 'C-8.6',
+    'S6.6': 'C-8.7', 'S6.7': 'C-8.7', 'S6.8': 'C-8.9', 'S6.12': 'C-8.3',
+    'S5.15': 'C-8.13', 'S6.14': 'C-8.13',
   };
   for (const [conceptId, expected] of Object.entries(FIXED)) {
     test(`${conceptId} maps to ${expected}`, () => {

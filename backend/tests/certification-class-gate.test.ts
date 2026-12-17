@@ -44,6 +44,7 @@ const { dbStore } = await import('../src/db.js');
 const {
   parseClassNumber,
   runCertificationEligibilityForStudent,
+  getCertificationEligibilityForStudent,
 } = await import('../src/services/certificationRecords.js');
 const {
   CLASS_TOP_LEVEL,
@@ -94,6 +95,85 @@ test('parseClassNumber: returns null for invalid, empty, or missing labels', () 
   assert.equal(parseClassNumber('Class'), null);
   assert.equal(parseClassNumber('Standard 3'), null);
   assert.equal(parseClassNumber('Unknown'), null);
+});
+
+test('eligibility preview reports below-threshold topics without creating a certificate', async () => {
+  const studentId = 'stu_preview_not_eligible';
+  await dbStore.addStudent({
+    id: studentId,
+    name: 'Class 2 Preview Student',
+    age: 8,
+    classGroup: 'Class 2',
+    section: 'A',
+    schoolId: 'gps-mt-001',
+    currentLevel: 70,
+    currentSubLevel: 0,
+    targetLevel: 71,
+    aadharMasked: 'XXXX-XXXX-7702',
+    levelHistory: [],
+  });
+  await dbStore.addEvaluationReport({
+    id: 'rep_preview_not_eligible',
+    studentId,
+    worksheetId: 'ws_preview_not_eligible',
+    timestamp: new Date().toISOString(),
+    score: 8,
+    totalQuestions: 10,
+    conceptMastery: {
+      'Number Sense': 'Satisfactory',
+      'Number Operations': 'Strong',
+      Shapes: 'Satisfactory',
+      Patterns: 'Satisfactory',
+    },
+  } as any);
+
+  const student = await dbStore.getStudentById(studentId);
+  assert.ok(student);
+  const preview = await getCertificationEligibilityForStudent(student);
+
+  assert.ok(preview);
+  assert.equal(preview.decision.outcome, 'not_eligible');
+  assert.deepEqual(preview.decision.missingTopics, ['Number Sense']);
+  assert.deepEqual(preview.decision.unassessedTopics, []);
+  assert.equal(await dbStore.getCertificationByStudentClassLevel(studentId, 2, 77), null);
+});
+
+test('eligibility preview reports unassessed topics when evidence is missing', async () => {
+  const studentId = 'stu_preview_insufficient';
+  await dbStore.addStudent({
+    id: studentId,
+    name: 'Class 2 Incomplete Student',
+    age: 8,
+    classGroup: 'Class 2',
+    section: 'A',
+    schoolId: 'gps-mt-001',
+    currentLevel: 70,
+    currentSubLevel: 0,
+    targetLevel: 71,
+    aadharMasked: 'XXXX-XXXX-7703',
+    levelHistory: [],
+  });
+  await dbStore.addEvaluationReport({
+    id: 'rep_preview_insufficient',
+    studentId,
+    worksheetId: 'ws_preview_insufficient',
+    timestamp: new Date().toISOString(),
+    score: 8,
+    totalQuestions: 10,
+    conceptMastery: {
+      'Number Sense': 'Strong',
+      'Number Operations': 'Strong',
+      Shapes: 'Satisfactory',
+    },
+  } as any);
+
+  const student = await dbStore.getStudentById(studentId);
+  assert.ok(student);
+  const preview = await getCertificationEligibilityForStudent(student);
+
+  assert.ok(preview);
+  assert.equal(preview.decision.outcome, 'insufficient_evidence');
+  assert.deepEqual(preview.decision.unassessedTopics, ['Patterns']);
 });
 
 // ─── 2. CLASS_TOP_LEVEL Verification ────────────────────────────────────────
