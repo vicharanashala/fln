@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import { ApiError, api } from '../api';
 import { alternateFor, answer, byFileName, exportMap, placeOf, ruleFor, singleTrackSkills, startSim, type LadderModel, type SimState } from '../ladder';
 import { isPdf, pdfPages } from '../pdfPages';
+import { GraphTab } from './LadderGraph';
 import type { LadderSheet, LadderTrack } from '../types';
 
 const hue = (skill: string) => { let h = 0; for (const c of skill.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
@@ -23,7 +24,7 @@ async function thumbnail(file: File): Promise<string> {
   return canvas.toDataURL('image/jpeg', 0.65);
 }
 
-type Tab = 'sheets' | 'map' | 'try';
+type Tab = 'sheets' | 'map' | 'graph' | 'try';
 
 /** Worksheet ladder builder: add worksheet pictures to tracks, put them in order, tag the skill, and the adaptive map builds itself. */
 export function Ladder({ onUnauthorized }: { onUnauthorized: () => void }) {
@@ -71,10 +72,12 @@ export function Ladder({ onUnauthorized }: { onUnauthorized: () => void }) {
       <div className="tabs" role="tablist">
         <button type="button" className={tab === 'sheets' ? 'on' : ''} onClick={() => setTab('sheets')}>1 · Sheets and order</button>
         <button type="button" className={tab === 'map' ? 'on' : ''} onClick={() => setTab('map')}>2 · Adaptive map</button>
-        <button type="button" className={tab === 'try' ? 'on' : ''} onClick={() => setTab('try')}>3 · Try it as a child</button>
+        <button type="button" className={tab === 'graph' ? 'on' : ''} onClick={() => setTab('graph')}>3 · Graph</button>
+        <button type="button" className={tab === 'try' ? 'on' : ''} onClick={() => setTab('try')}>4 · Try it as a child</button>
       </div>
       {tab === 'sheets' && <SheetsTab tracks={tracks} sheets={sheets} selected={selected} setSelected={setSelected} setTracks={setTracks} setSheets={setSheets} setMessage={setMessage} fail={fail} reload={loadAll} />}
       {tab === 'map' && <MapTab model={model} skipRule={skipRule} setSkipRule={setSkipRule} byPosition={byPosition} setByPosition={setByPosition} images={sheets} />}
+      {tab === 'graph' && <GraphTab model={model} skipRule={skipRule} images={sheets} />}
       {tab === 'try' && <TryTab model={model} skipRule={skipRule} images={sheets} />}
     </div>
   );
