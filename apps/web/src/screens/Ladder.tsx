@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { ApiError, api } from '../api';
 import { alternateFor, answer, byFileName, exportMap, placeOf, ruleFor, singleTrackSkills, startSim, type LadderModel, type SimState } from '../ladder';
+import { isPdf, pdfPages } from '../pdfPages';
 import type { LadderSheet, LadderTrack } from '../types';
 
 const hue = (skill: string) => { let h = 0; for (const c of skill.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
@@ -113,19 +114,32 @@ function SheetsTab({ tracks, sheets, selected, setSelected, setTracks, setSheets
   };
   const upload = async (files: FileList | File[]) => {
     if (!track) { setMessage('Add a track first.'); return; }
-    const pictures = [...files].filter(f => f.type.startsWith('image/')).sort((a, b) => byFileName(a.name, b.name));
-    if (pictures.length === 0) { setMessage('No pictures found in that choice. Use JPG, PNG or WebP files.'); return; }
+    const chosen = [...files].filter(f => f.type.startsWith('image/') || isPdf(f)).sort((a, b) => byFileName(a.name, b.name));
+    if (chosen.length === 0) { setMessage('No pictures or PDFs found in that choice. Use JPG, PNG, WebP or PDF files.'); return; }
+    setMessage(null);
+    const trackId = track.id;
     let done = 0;
-    for (const file of pictures) {
-      setProgress(`Adding ${done + 1} of ${pictures.length}…`);
-      try {
-        const { sheet } = await api.ladderAddSheet(track.id, file.name, await thumbnail(file));
-        setSheets(s => ({ ...s, [sheet.id]: sheet }));
-        setTracks(list => list.map(t => (t.id === track.id ? { ...t, order: [...t.order, sheet.id] } : t)));
-        done++;
-      } catch (e) { fail(e); break; }
-    }
-    setProgress(`Added ${done} of ${pictures.length} sheets.`);
+    const save = async (name: string, image: string) => {
+      const { sheet } = await api.ladderAddSheet(trackId, name, image);
+      setSheets(s => ({ ...s, [sheet.id]: sheet }));
+      setTracks(list => list.map(t => (t.id === trackId ? { ...t, order: [...t.order, sheet.id] } : t)));
+      done++;
+    };
+    try {
+      for (const file of chosen) {
+        if (isPdf(file)) {
+          // Each page of the PDF becomes one sheet, in page order: "Name.pdf, page 3 of 12".
+          for await (const p of pdfPages(file)) {
+            setProgress(`${file.name}: page ${p.page} of ${p.total}…`);
+            await save(`${file.name} p${p.page}`, p.image);
+          }
+        } else {
+          setProgress(`Adding ${file.name}…`);
+          await save(file.name, await thumbnail(file));
+        }
+      }
+    } catch (e) { fail(e); }
+    setProgress(`Added ${done} sheets.`);
   };
   const reorder = async (id: string, to: number) => {
     if (!track) return;
@@ -170,9 +184,9 @@ function SheetsTab({ tracks, sheets, selected, setSelected, setTracks, setSheets
               <button type="button" className="small danger" onClick={deleteTrack}>{armed ? 'Confirm delete' : 'Delete track'}</button>
             </div>
             <div className={`dropzone ${over ? 'over' : ''}`} onDragOver={e => { if (!dragId) { e.preventDefault(); setOver(true); } }} onDragLeave={() => setOver(false)} onDrop={e => { e.preventDefault(); setOver(false); void upload(e.dataTransfer.files); }}>
-              Drop worksheet pictures here, or <button type="button" className="small" onClick={() => fileInput.current?.click()}>choose files</button>
-              <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={e => { if (e.target.files) void upload(e.target.files); e.target.value = ''; }} />
-              <div className="muted">New sheets go to the end, in file-name order (w2 before w10).{progress && <> {progress}</>}</div>
+              Drop worksheet pictures or PDFs here, or <button type="button" className="small" onClick={() => fileInput.current?.click()}>choose files</button>
+              <input ref={fileInput} type="file" accept="image/*,application/pdf,.pdf" multiple hidden onChange={e => { if (e.target.files) void upload(e.target.files); e.target.value = ''; }} />
+              <div className="muted">New sheets go to the end, in file-name order (w2 before w10). Each page of a PDF becomes one sheet.{progress && <> {progress}</>}</div>
             </div>
             <div className="bar">
               <strong>Tag a range:</strong>
