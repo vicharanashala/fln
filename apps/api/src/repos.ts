@@ -1,5 +1,5 @@
 import { levelRows } from './levels';
-import type { Attempt, ClassGroup, LevelCounts, LevelRow, PrintedSheet, Question, School, Student, User } from './types';
+import type { Attempt, ClassGroup, LadderSheet, LadderTrack, LevelCounts, LevelRow, PrintedSheet, Question, School, Student, User } from './types';
 
 /**
  * Data access, behind interfaces so the routes never know which store is used.
@@ -50,6 +50,19 @@ export interface Repos {
     byId(id: string): Promise<PrintedSheet | undefined>;
     byClass(classId: string): Promise<PrintedSheet[]>;
   };
+  /** The worksheet ladder builder: tracks of ordered worksheet pictures, each tagged with a skill. */
+  ladder: {
+    tracks(): Promise<LadderTrack[]>;
+    addTrack(name: string): Promise<LadderTrack>;
+    updateTrack(id: string, patch: Partial<Pick<LadderTrack, 'name' | 'order'>>): Promise<LadderTrack | undefined>;
+    /** Removes the track and every sheet in it. */
+    removeTrack(id: string): Promise<boolean>;
+    sheets(trackId: string): Promise<LadderSheet[]>;
+    /** Saves the sheet and puts it at the end of its track; undefined when the track does not exist. */
+    addSheet(sheet: Omit<LadderSheet, 'id'>): Promise<LadderSheet | undefined>;
+    updateSheet(id: string, patch: Partial<Pick<LadderSheet, 'skill'>>): Promise<LadderSheet | undefined>;
+    removeSheet(id: string): Promise<boolean>;
+  };
 }
 
 export interface SeedData {
@@ -76,6 +89,9 @@ export function memoryRepos(seed: SeedData = {}): Repos {
   const levels = levelRows();
   const questions = [...(seed.questions ?? [])];
   let nextQuestionId = questions.length + 1;
+  const ladderTracks: LadderTrack[] = [];
+  const ladderSheets: LadderSheet[] = [];
+  let nextLadderId = 1;
   let nextUserId = users.length + 1;
   let nextSchoolId = schools.length + 1;
   return {
@@ -169,6 +185,51 @@ export function memoryRepos(seed: SeedData = {}): Repos {
       async byId(id) { return printedSheets.find(s => s.id === id); },
       async byClass(classId) {
         return printedSheets.filter(s => s.classId === classId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      },
+    },
+    ladder: {
+      async tracks() { return ladderTracks.map(t => ({ ...t, order: [...t.order] })); },
+      async addTrack(name) {
+        const created: LadderTrack = { id: `lt_${nextLadderId++}`, name, order: [] };
+        ladderTracks.push(created);
+        return { ...created };
+      },
+      async updateTrack(id, patch) {
+        const t = ladderTracks.find(x => x.id === id);
+        if (!t) return undefined;
+        if (patch.name !== undefined) t.name = patch.name;
+        if (patch.order !== undefined) t.order = [...patch.order];
+        return { ...t, order: [...t.order] };
+      },
+      async removeTrack(id) {
+        const i = ladderTracks.findIndex(x => x.id === id);
+        if (i < 0) return false;
+        ladderTracks.splice(i, 1);
+        for (let k = ladderSheets.length - 1; k >= 0; k--) if (ladderSheets[k].trackId === id) ladderSheets.splice(k, 1);
+        return true;
+      },
+      async sheets(trackId) { return ladderSheets.filter(s => s.trackId === trackId).map(s => ({ ...s })); },
+      async addSheet(sheet) {
+        const t = ladderTracks.find(x => x.id === sheet.trackId);
+        if (!t) return undefined;
+        const created: LadderSheet = { ...sheet, id: `ls_${nextLadderId++}` };
+        ladderSheets.push(created);
+        t.order.push(created.id);
+        return { ...created };
+      },
+      async updateSheet(id, patch) {
+        const s = ladderSheets.find(x => x.id === id);
+        if (!s) return undefined;
+        if (patch.skill !== undefined) s.skill = patch.skill;
+        return { ...s };
+      },
+      async removeSheet(id) {
+        const i = ladderSheets.findIndex(x => x.id === id);
+        if (i < 0) return false;
+        const [gone] = ladderSheets.splice(i, 1);
+        const t = ladderTracks.find(x => x.id === gone.trackId);
+        if (t) t.order = t.order.filter(x => x !== id);
+        return true;
       },
     },
   };

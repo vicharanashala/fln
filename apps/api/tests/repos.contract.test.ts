@@ -89,6 +89,27 @@ function contract(name: string, make: () => Promise<Repos>) {
       assert.equal(await repos.printedSheets.byId('ps_nope'), undefined);
       assert.deepEqual(await repos.printedSheets.byClass('missing'), []);
     });
+    it('keeps ladder tracks and their sheets in order, and removes sheets with their track', async () => {
+      const t = await repos.ladder.addTrack('Dots first');
+      assert.deepEqual(t.order, []);
+      const a = await repos.ladder.addSheet({ trackId: t.id, name: 'a.jpg', skill: '', image: 'data:image/jpeg;base64,AA==' });
+      const b = await repos.ladder.addSheet({ trackId: t.id, name: 'b.jpg', skill: 'SK 1.1', image: 'data:image/jpeg;base64,AA==' });
+      assert.notEqual(a!.id, b!.id);
+      assert.equal(await repos.ladder.addSheet({ trackId: 'lt_missing', name: 'x.jpg', skill: '', image: 'data:image/jpeg;base64,AA==' }), undefined);
+      assert.deepEqual((await repos.ladder.tracks()).find(x => x.id === t.id)?.order, [a!.id, b!.id]);
+      await repos.ladder.updateTrack(t.id, { name: 'Dots', order: [b!.id, a!.id] });
+      assert.deepEqual((await repos.ladder.tracks()).find(x => x.id === t.id), { id: t.id, name: 'Dots', order: [b!.id, a!.id] });
+      assert.equal((await repos.ladder.updateSheet(a!.id, { skill: 'SK 2.2' }))?.skill, 'SK 2.2');
+      assert.equal(Object.hasOwn((await repos.ladder.sheets(t.id))[0], '_id'), false);
+      assert.equal(await repos.ladder.removeSheet(b!.id), true);
+      assert.equal(await repos.ladder.removeSheet(b!.id), false);
+      assert.deepEqual((await repos.ladder.tracks()).find(x => x.id === t.id)?.order, [a!.id]);
+      assert.equal(await repos.ladder.updateSheet('ls_nope', { skill: 'x' }), undefined);
+      assert.equal(await repos.ladder.updateTrack('lt_nope', { name: 'x' }), undefined);
+      assert.equal(await repos.ladder.removeTrack(t.id), true);
+      assert.deepEqual(await repos.ladder.sheets(t.id), []);
+      assert.equal(await repos.ladder.removeTrack(t.id), false);
+    });
   });
 }
 
