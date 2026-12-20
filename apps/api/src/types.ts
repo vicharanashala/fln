@@ -142,3 +142,22 @@ export interface Question {
 
 /** Questions per status for one level; `writtenApproved` is what decides whether a worksheet can be printed. */
 export interface LevelCounts { draft: number; approved: number; retired: number; writtenApproved: number }
+
+/** One set of worksheets with its own order: one idea of progression (Worksheet ladder builder). */
+export interface LadderTrack {
+  id: string;
+  name: string;
+  /** Sheet ids in the order the track teaches them. */
+  order: string[];
+}
+
+/** One worksheet picture in the ladder builder. `image` is a small JPEG data URI; the full file stays with its owner and is matched by `name`. */
+export interface LadderSheet {
+  id: string;
+  trackId: string;
+  /** The original file name, so the print builder can match the sheet to the real file. */
+  name: string;
+  /** Skill code such as "SK 1.1"; empty until someone tags it. */
+  skill: string;
+  image: string;
+}

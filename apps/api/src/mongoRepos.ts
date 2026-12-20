@@ -1,7 +1,7 @@
 import { MongoClient, type Db } from 'mongodb';
 import type { Repos, SeedData } from './repos';
 import { levelRows } from './levels';
-import type { Attempt, ClassGroup, LevelCounts, LevelRow, PrintedSheet, Question, School, Student, User } from './types';
+import type { Attempt, ClassGroup, LadderSheet, LadderTrack, LevelCounts, LevelRow, PrintedSheet, Question, School, Student, User } from './types';
 
 /** Mongo documents use our string id as `_id`, so ids stay stable and no ObjectId leaks into the API. */
 type Doc<T extends { id: string }> = Omit<T, 'id'> & { _id: string };
@@ -44,6 +44,8 @@ export function createMongoStore(db: Db, close: () => Promise<void> = async () =
   const printedSheets = db.collection<Doc<PrintedSheet>>('printedSheets');
   const levels = db.collection<Doc<LevelRow & { id: string }>>('levels');
   const questions = db.collection<Doc<Question>>('questions');
+  const ladderTracks = db.collection<Doc<LadderTrack>>('ladderTracks');
+  const ladderSheets = db.collection<Doc<LadderSheet>>('ladderSheets');
 
   const repos: Repos = {
     users: {
@@ -176,6 +178,52 @@ export function createMongoStore(db: Db, close: () => Promise<void> = async () =
         return (await printedSheets.find({ classId }).sort({ createdAt: -1 }).toArray()).map(d => fromDoc<PrintedSheet>(d));
       },
     },
+    ladder: {
+      async tracks() {
+        return (await ladderTracks.find().sort({ _id: 1 }).toArray()).map(d => fromDoc<LadderTrack>(d));
+      },
+      async addTrack(name) {
+        const created: LadderTrack = { id: `lt_${crypto.randomUUID()}`, name, order: [] };
+        await ladderTracks.insertOne(toDoc(created));
+        return created;
+      },
+      async updateTrack(id, patch) {
+        const set: Partial<LadderTrack> = {};
+        if (patch.name !== undefined) set.name = patch.name;
+        if (patch.order !== undefined) set.order = patch.order;
+        const doc = await ladderTracks.findOneAndUpdate({ _id: id }, { $set: set }, { returnDocument: 'after' });
+        return doc ? fromDoc<LadderTrack>(doc) : undefined;
+      },
+      async removeTrack(id) {
+        const gone = await ladderTracks.deleteOne({ _id: id });
+        if (gone.deletedCount === 0) return false;
+        await ladderSheets.deleteMany({ trackId: id });
+        return true;
+      },
+      async sheets(trackId) {
+        return (await ladderSheets.find({ trackId }).sort({ _id: 1 }).toArray()).map(d => fromDoc<LadderSheet>(d));
+      },
+      async addSheet(sheet) {
+        const created: LadderSheet = { ...sheet, id: `ls_${crypto.randomUUID()}` };
+        // Claim a place in the track first, so a missing track never leaves a stray sheet behind.
+        const claimed = await ladderTracks.updateOne({ _id: sheet.trackId }, { $push: { order: created.id } });
+        if (claimed.matchedCount === 0) return undefined;
+        await ladderSheets.insertOne(toDoc(created));
+        return created;
+      },
+      async updateSheet(id, patch) {
+        const set: Partial<LadderSheet> = {};
+        if (patch.skill !== undefined) set.skill = patch.skill;
+        const doc = await ladderSheets.findOneAndUpdate({ _id: id }, { $set: set }, { returnDocument: 'after' });
+        return doc ? fromDoc<LadderSheet>(doc) : undefined;
+      },
+      async removeSheet(id) {
+        const doc = await ladderSheets.findOneAndDelete({ _id: id });
+        if (!doc) return false;
+        await ladderTracks.updateOne({ _id: doc.trackId }, { $pull: { order: id } });
+        return true;
+      },
+    },
   };
 
   return {
@@ -204,6 +252,7 @@ export function createMongoStore(db: Db, close: () => Promise<void> = async () =
       await printedSheets.createIndex({ classId: 1, createdAt: -1 });
       await levels.createIndex({ levelNumber: 1 }, { unique: true });
       await questions.createIndex({ levelNumber: 1, status: 1 });
+      await ladderSheets.createIndex({ trackId: 1 });
     },
     async ping() { await db.command({ ping: 1 }); },
     close,

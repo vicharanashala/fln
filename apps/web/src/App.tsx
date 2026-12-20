@@ -6,6 +6,7 @@ import { parseHash } from './lib';
 import { ClassPage } from './screens/ClassPage';
 import { Classes } from './screens/Classes';
 import { Coverage } from './screens/Coverage';
+import { Ladder } from './screens/Ladder';
 import { LevelPage } from './screens/LevelPage';
 import { Levels } from './screens/Levels';
 import { Login } from './screens/Login';
@@ -45,6 +46,7 @@ function Shell({ hash, logout }: { hash: string; logout: () => void }) {
   if (isSuper) {
     if (parts[0] === 'level' && parts[1]) screen = <LevelPage key={parts[1]} levelNumber={Number(parts[1])} onUnauthorized={logout} />;
     else if (parts[0] === 'people') screen = <People onUnauthorized={logout} />;
+    else if (parts[0] === 'ladder') screen = <Ladder onUnauthorized={logout} />;
     else if (parts[0] === 'coverage') screen = <Coverage onUnauthorized={logout} />;
     else screen = <Levels onUnauthorized={logout} />;
   } else if (!me.data) screen = <p className="muted">Loading…</p>;
@@ -56,7 +58,7 @@ function Shell({ hash, logout }: { hash: string; logout: () => void }) {
     <>
       <header className="top no-print">
         <a className="brand" href="#/">FLN</a>
-        {isSuper && <nav className="topnav"><a href="#/levels">Levels</a><a href="#/coverage">Coverage</a><a href="#/people">People</a></nav>}
+        {isSuper && <nav className="topnav"><a href="#/levels">Levels</a><a href="#/coverage">Coverage</a><a href="#/ladder">Ladder</a><a href="#/people">People</a></nav>}
         <span className="textsize" role="group" aria-label="Text size">
           <button type="button" aria-label="Smaller text" onClick={() => applyFontSize(nextFontSize(readFontSize(), -10))}>A−</button>
           <button type="button" aria-label="Normal text size" onClick={() => applyFontSize(100)}>A</button>

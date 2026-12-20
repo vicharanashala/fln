@@ -7,6 +7,7 @@ import type { Repos } from './repos';
 import { authRoutes } from './routes/auth';
 import { classRoutes } from './routes/classes';
 import { contentRoutes } from './routes/content';
+import { ladderRoutes } from './routes/ladder';
 import { peopleRoutes } from './routes/people';
 import { rosterRoutes } from './routes/roster';
 import { worksheetRoutes } from './routes/worksheets';
@@ -53,6 +54,7 @@ export function createApp({ repos, auth, bank = loadQuestionBank(), reader, qrRe
     classRoutes(repos, bank),
     worksheetRoutes(repos, createSheetService(repos, bank), { scanPerHour: limits.scanPerHour }, reader, qrReader),
     contentRoutes(repos),
+    ladderRoutes(repos),
     peopleRoutes(repos, auth));
 
   app.use('/api', (_req, res) => { res.status(404).json({ error: 'Not found' }); });
