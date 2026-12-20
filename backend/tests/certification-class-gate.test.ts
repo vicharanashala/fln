@@ -109,7 +109,6 @@ test('eligibility preview reports below-threshold topics without creating a cert
     currentLevel: 70,
     currentSubLevel: 0,
     targetLevel: 71,
-    aadharMasked: 'XXXX-XXXX-7702',
     levelHistory: [],
   });
   await dbStore.addEvaluationReport({
@@ -150,7 +149,6 @@ test('eligibility preview reports unassessed topics when evidence is missing', a
     currentLevel: 70,
     currentSubLevel: 0,
     targetLevel: 71,
-    aadharMasked: 'XXXX-XXXX-7703',
     levelHistory: [],
   });
   await dbStore.addEvaluationReport({

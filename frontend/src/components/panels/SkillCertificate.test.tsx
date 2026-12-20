@@ -23,7 +23,6 @@ const baseStudent: Student = {
   schoolId: 'school-1',
   currentLevel: 72,
   targetLevel: 72,
-  aadharMasked: 'XXXX-XXXX-1234',
   displayId: '201',
   levelHistory: [],
   streak: 6,
