@@ -1,5 +1,5 @@
 import type { SheetRef } from './lib';
-import type { PrintedSheet, Attempt, ClassGroup, ClassLevel, CoverageSkill, LevelRow, LevelSkills, LevelWithCounts, Question, QuestionInput, QuestionStatus, School, Student, Topic, User, Worksheet } from './types';
+import type { LadderSheet, LadderTrack, PrintedSheet, Attempt, ClassGroup, ClassLevel, CoverageSkill, LevelRow, LevelSkills, LevelWithCounts, Question, QuestionInput, QuestionStatus, School, Student, Topic, User, Worksheet } from './types';
 
 const BASE = import.meta.env.VITE_API_BASE ?? '/api';
 
@@ -50,6 +50,15 @@ export const api = {
   saveResults: (id: string, ref: SheetRef, set: number, entries: ResultEntry[]) => call<{ attempts: Attempt[] }>(`/classes/${id}/results`, { method: 'POST', body: { ...ref, set, entries } }),
   scan: (id: string, ref: SheetRef, set: number, imageBase64: string, mimeType: string) =>
     call<{ answers: (string | null)[]; suggestedMarks: boolean[] }>(`/classes/${id}/scan`, { method: 'POST', body: { ...ref, set, imageBase64, mimeType } }),
+  // Worksheet ladder builder (superadmin)
+  ladderTracks: () => call<{ tracks: LadderTrack[] }>('/ladder/tracks'),
+  ladderAddTrack: (name: string) => call<{ track: LadderTrack }>('/ladder/tracks', { method: 'POST', body: { name } }),
+  ladderUpdateTrack: (id: string, body: { name?: string; order?: string[] }) => call<{ track: LadderTrack }>(`/ladder/tracks/${id}`, { method: 'PATCH', body }),
+  ladderRemoveTrack: (id: string) => call<null>(`/ladder/tracks/${id}`, { method: 'DELETE' }),
+  ladderSheets: (trackId: string) => call<{ sheets: LadderSheet[] }>(`/ladder/tracks/${trackId}/sheets`),
+  ladderAddSheet: (trackId: string, name: string, image: string) => call<{ sheet: LadderSheet }>(`/ladder/tracks/${trackId}/sheets`, { method: 'POST', body: { name, image } }),
+  ladderTagSheet: (id: string, skill: string) => call<{ sheet: LadderSheet }>(`/ladder/sheets/${id}`, { method: 'PATCH', body: { skill } }),
+  ladderRemoveSheet: (id: string) => call<null>(`/ladder/sheets/${id}`, { method: 'DELETE' }),
   // Superadmin
   importStudents: (rows: { name: string; className: string; section: string }[]) =>
     call<{ createdStudents: number; createdClasses: number; skipped: { row: number; reason: string }[] }>('/students/import', { method: 'POST', body: { rows } }),

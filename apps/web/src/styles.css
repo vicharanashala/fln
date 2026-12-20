@@ -69,3 +69,26 @@ details { margin: 8px 0; } summary { cursor: pointer; font-weight: 600; }
 
 /* The teacher sheet (printed apart from the children's papers) shows a note under an answer. */
 .paper.key .teacher-note { margin: 2px 0 8px; font-size: 0.9em; color: #111; }
+
+/* Worksheet ladder builder */
+main:has(.ladder) { max-width: 1240px; }
+.ladder .tabs { display: flex; gap: 8px; margin: 8px 0 14px; flex-wrap: wrap; } .ladder .tabs button { border: 2px solid var(--line); background: var(--cream-2); color: var(--brown); border-radius: 999px; padding: 8px 16px; font: inherit; font-weight: 700; cursor: pointer; }
+.ladder .tabs button.on { background: var(--red); border-color: var(--red); color: var(--cream-2); }
+.ladder .lay { display: flex; gap: 16px; align-items: flex-start; } .ladder .side { width: 230px; flex: none; } .ladder .main { flex: 1; min-width: 0; }
+.ladder .trk { display: flex; justify-content: space-between; gap: 6px; padding: 8px 10px; border-radius: 10px; cursor: pointer; border: 2px solid transparent; background: none; width: 100%; font: inherit; color: var(--brown); text-align: left; } .ladder .trk.on { background: var(--sand); border-color: var(--line); }
+.ladder .bar { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin: 8px 0; } .ladder .bar input { width: auto; display: inline-block; margin: 0; } .ladder .bar label { font-weight: 600; }
+.ladder .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.ladder .sh { position: relative; background: #fff; border: 2px solid var(--line); border-radius: 10px; padding: 6px; } .ladder .sh.over { outline: 3px solid var(--orange); } .ladder .sh.drag { opacity: .4; }
+.ladder .sh img { width: 100%; height: 110px; object-fit: contain; background: var(--cream-2); border-radius: 6px; display: block; cursor: zoom-in; }
+.ladder .sh .pos { position: absolute; left: 8px; top: 8px; background: var(--brown); color: var(--cream-2); border-radius: 6px; padding: 0 7px; font-size: .8rem; }
+.ladder .sh .nm { font-size: .75rem; color: var(--brown-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 4px 0; }
+.ladder .sh input { font-size: .85rem; padding: 4px 6px; margin: 2px 0; } .ladder .sh .mv { display: flex; gap: 4px; align-items: center; font-size: .75rem; } .ladder .sh .mv input { width: 56px; }
+.ladder button.small { border: 2px solid var(--line); background: #fff; border-radius: 8px; padding: 4px 10px; font: inherit; font-size: .85rem; cursor: pointer; color: var(--brown); } .ladder button.small.danger { color: #a02818; }
+.ladder .dropzone { border: 3px dashed var(--line); border-radius: 12px; padding: 14px; text-align: center; background: var(--cream-2); margin-bottom: 10px; } .ladder .dropzone.over { background: var(--sand); border-color: var(--orange); }
+.ladder .chip { display: inline-block; border-radius: 999px; padding: 0 9px; font-size: .8rem; color: #fff; }
+.ladder .strip { display: flex; gap: 6px; overflow-x: auto; padding: 6px 0 10px; align-items: center; } .ladder .st { flex: none; width: 96px; text-align: center; font-size: .75rem; } .ladder .st img { width: 96px; height: 70px; object-fit: contain; background: var(--cream-2); border-radius: 6px; border: 3px solid var(--line); }
+.ladder table { border-collapse: collapse; width: 100%; font-size: .9rem; } .ladder th, .ladder td { border-bottom: 1px solid var(--line); padding: 5px 6px; text-align: left; vertical-align: middle; } .ladder td img { width: 42px; height: 32px; object-fit: contain; vertical-align: middle; background: var(--cream-2); border-radius: 4px; }
+.ladder .warn { background: #fff3cf; border: 2px solid var(--gold); border-radius: 10px; padding: 8px 12px; margin: 8px 0; }
+.ladder .big { display: flex; gap: 16px; flex-wrap: wrap; } .ladder .big img { max-width: 420px; width: 100%; max-height: 520px; object-fit: contain; border: 2px solid var(--line); border-radius: 10px; background: #fff; }
+.ladder .zoom { position: fixed; inset: 0; background: rgba(20, 12, 8, .75); display: flex; align-items: center; justify-content: center; z-index: 20; padding: 16px; cursor: zoom-out; } .ladder .zoom img { max-width: 100%; max-height: 100%; background: #fff; }
+@media (max-width: 800px) { .ladder .lay { flex-direction: column; } .ladder .side { width: 100%; } }

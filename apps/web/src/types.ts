@@ -40,3 +40,6 @@ export interface Skill { id: string; name: string; domain: string; definition: s
 export interface LevelSkills { primarySkills: Skill[]; supportingSkills: Skill[]; subskills: { id: string; name: string; skillId: string }[] }
 export interface CoverageSkill { id: string; name: string; domain: string; approved: number; subskills: { id: string; name: string; approved: number }[] }
 export interface QuestionInput { mode: 'written' | 'observed'; prompt: string; answer: string; options: string[]; subskillIds: string[]; svg: string | null; teacherNote: string | null }
+
+export interface LadderTrack { id: string; name: string; order: string[] }
+export interface LadderSheet { id: string; trackId: string; name: string; skill: string; image: string }
