@@ -267,7 +267,6 @@ describe('StudentFeedbackTab & StudentProfilePanel integration (#846)', () => {
       currentSubLevel: 0,
       targetLevel: 50,
       levelHistory: [],
-      aadharMasked: 'XXXX-XXXX-1234',
       streak: 0,
     };
 

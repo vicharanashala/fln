@@ -70,7 +70,6 @@ async function seedTestStudent(
     currentSubLevel: 0,
     targetLevel: null,
     levelHistory: [],
-    aadharMasked: 'XXXX-XXXX-9999',
     guardianContact: '9999999999',
     address: 'Secret Private Address',
   } as any);
@@ -743,7 +742,6 @@ test('Adversarial: transitive prerequisite walk blocks skipped intermediate foun
     currentSubLevel: 0,
     targetLevel: null,
     levelHistory: [],
-    aadharMasked: 'XXXX-XXXX-8888',
   } as any);
 
   // Chain: S3.1 (written Beginner) -> S3.2 (unassessed) -> S3.6 (written Beginner)
