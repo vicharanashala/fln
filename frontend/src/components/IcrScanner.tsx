@@ -8,6 +8,7 @@ import { MAX_FLN_LEVEL } from '../data/skillProgressionMap';
 import { alignExtractedQuestions, questionsLikelyMatch } from '../utils/ocrQuestionMatching';
 import { normalizeBulkChunkResults } from '../utils/bulkChunkResults';
 import { summariseBulkSave } from '../utils/bulkSaveSummary';
+import { fetchAllMatchingRosterStudents } from '../utils/rosterExport';
 
 interface IcrScannerProps {
   token: string;
@@ -414,22 +415,20 @@ export const IcrScanner: React.FC<IcrScannerProps> = ({ token, user, onBack }) =
   };
 
   useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
     const fetchData = async () => {
       try {
-        const [clsRes, stdRes] = await Promise.all([
-          apiFetch('/api/classes', { headers: { 'Authorization': `Bearer ${token}` } }),
-          apiFetch('/api/students', { headers: { 'Authorization': `Bearer ${token}` } })
+        const [clsRes, loadedStudents] = await Promise.all([
+          apiFetch('/api/classes', { headers: { 'Authorization': `Bearer ${token}` }, signal: controller.signal }),
+          fetchAllMatchingRosterStudents({ token, sort: 'latest', signal: controller.signal }).catch(() => [] as Student[]),
         ]);
+        if (cancelled) return;
         let loadedClasses: ClassGroup[] = [];
-        let loadedStudents: Student[] = [];
 
         if (clsRes.ok) {
           const clsData = await clsRes.json();
           if (Array.isArray(clsData)) loadedClasses = clsData;
-        }
-        if (stdRes.ok) {
-          const stdData = await stdRes.json();
-          if (Array.isArray(stdData)) loadedStudents = stdData;
         }
 
         const standardClasses: ClassGroup[] = [
@@ -478,6 +477,10 @@ export const IcrScanner: React.FC<IcrScannerProps> = ({ token, user, onBack }) =
       }
     };
     fetchData();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [token]);
 
   // Issue #234: resolve the real question count for whatever class/student

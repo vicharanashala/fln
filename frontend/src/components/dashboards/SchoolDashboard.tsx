@@ -13,7 +13,9 @@ import { School as SchoolIcon } from 'lucide-react';
 // ==========================================
 export const SchoolDashboard: React.FC<DashboardProps> = ({ user, token }) => {
   const [classes, setClasses] = useState<ClassGroup[]>([]);
-  const [students, setStudents] = useState<Student[]>([]);
+  const [classStudentCounts, setClassStudentCounts] = useState<Record<string, number>>({});
+  const [activeClassStudents, setActiveClassStudents] = useState<Student[]>([]);
+  const [classStudentsLoading, setClassStudentsLoading] = useState(false);
   const [school, setSchool] = useState<School | null>(null);
   const [activeClass, setActiveClass] = useState<ClassGroup | null>(null);
   const [dashboardLoading, setDashboardLoading] = useState(true);
@@ -21,40 +23,107 @@ export const SchoolDashboard: React.FC<DashboardProps> = ({ user, token }) => {
   const fetchSchoolData = async () => {
     setDashboardLoading(true);
     try {
-      const clsRes = await apiFetch('/api/classes', { headers: { 'Authorization': `Bearer ${token}` } });
-      const clsData = await clsRes.json();
-      if (Array.isArray(clsData)) setClasses(clsData);
-
-      const stdRes = await apiFetch('/api/students', { headers: { 'Authorization': `Bearer ${token}` } });
-      const stdData = await stdRes.json();
-      if (Array.isArray(stdData)) setStudents(stdData);
-
-      // GET /api/schools is already scoped to user.schoolId for the 'school' role
-      // (see backend/src/routes/schools.ts), so the first result is this principal's school.
-      const schRes = await apiFetch('/api/schools', { headers: { 'Authorization': `Bearer ${token}` } });
-      const schData = await schRes.json();
-      if (Array.isArray(schData) && schData.length > 0) setSchool(schData[0]);
+      const headers = { Authorization: 'Bearer ' + token };
+      const [classResponse, schoolResponse] = await Promise.all([
+        apiFetch('/api/classes', { headers }),
+        apiFetch('/api/schools', { headers }),
+      ]);
+      if (!classResponse.ok || !schoolResponse.ok) {
+        throw new Error('Unable to load school dashboard data');
+      }
+      const [classData, schoolData] = await Promise.all([
+        classResponse.json(),
+        schoolResponse.json(),
+      ]);
+      if (Array.isArray(classData)) {
+        setClasses(classData);
+        // Class counts are computed on the server. The principal sees only
+        // their own school, and each request returns a count, not a roster.
+        const countEntries = await Promise.all(classData.map(async (item: ClassGroup) => {
+          const params = new URLSearchParams({
+            limit: '1',
+            offset: '0',
+            classGroup: item.className,
+            section: item.section,
+            schoolId: item.schoolId,
+          });
+          const response = await apiFetch('/api/students?' + params.toString(), { headers });
+          if (!response.ok) throw new Error('Unable to load class count');
+          const count = Number(response.headers.get('X-Total-Count') || 0);
+          return [item.id, Number.isFinite(count) ? count : 0] as const;
+        }));
+        setClassStudentCounts(Object.fromEntries(countEntries));
+      }
+      if (Array.isArray(schoolData) && schoolData.length > 0) setSchool(schoolData[0]);
     } catch (err) {
       console.error(err);
     } finally {
       setDashboardLoading(false);
     }
   };
-
   useEffect(() => {
     fetchSchoolData();
   }, [token]);
 
+  useEffect(() => {
+    if (!activeClass) {
+      setActiveClassStudents([]);
+      setClassStudentsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setActiveClassStudents([]);
+    setClassStudentsLoading(true);
+    const loadSelectedClass = async () => {
+      const collected: Student[] = [];
+      let offset = 0;
+      let total = Number.POSITIVE_INFINITY;
+      while (offset < total) {
+        const params = new URLSearchParams({
+          limit: '200',
+          offset: String(offset),
+          sort: 'latest',
+          classGroup: activeClass.className,
+          section: activeClass.section,
+          schoolId: activeClass.schoolId,
+        });
+        const response = await apiFetch('/api/students?' + params.toString(), {
+          headers: { Authorization: 'Bearer ' + token },
+        });
+        if (!response.ok) throw new Error('Unable to load selected classroom roster');
+        const pageRows = await response.json();
+        if (!Array.isArray(pageRows)) throw new Error('Unexpected classroom roster response');
+        collected.push(...pageRows as Student[]);
+        total = Number(response.headers.get('X-Total-Count') || collected.length);
+        offset += pageRows.length;
+        if (pageRows.length === 0) break;
+      }
+      if (!cancelled) setActiveClassStudents(collected);
+    };
+    loadSelectedClass().catch(error => {
+      if (!cancelled) {
+        console.error(error);
+        setActiveClassStudents([]);
+      }
+    }).finally(() => {
+      if (!cancelled) setClassStudentsLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [activeClass?.id, activeClass?.className, activeClass?.section, activeClass?.schoolId, token]);
+
   if (activeClass) {
-    const classStudents = students.filter(s => s.classGroup === activeClass.className && s.section === activeClass.section);
+    if (classStudentsLoading) {
+      return <div className="space-y-6 p-8"><DashboardSkeleton metricCount={2} /><RosterSkeleton columns={2} showToolbar={false} /></div>;
+    }
     return (
       <WorksheetWorkflow
         classGroup={activeClass}
-        students={classStudents}
+        students={activeClassStudents}
         token={token}
         userRole={user.role}
         onBack={() => {
           setActiveClass(null);
+          setActiveClassStudents([]);
           fetchSchoolData();
         }}
       />
@@ -102,7 +171,7 @@ export const SchoolDashboard: React.FC<DashboardProps> = ({ user, token }) => {
                 className="md:col-span-2"
               />
             ) : classes.map(c => {
-              const count = students.filter(s => s.classGroup === c.className && s.section === c.section).length;
+              const count = classStudentCounts[c.id] ?? 0;
               return (
                 <div key={c.id} className="bg-white dark:bg-slate-900 p-5 border border-zinc-200 dark:border-zinc-700 rounded-xl shadow-sm space-y-4 hover:border-zinc-400 dark:hover:border-zinc-500 transition-all flex flex-col justify-between">
                   <div>
@@ -111,6 +180,7 @@ export const SchoolDashboard: React.FC<DashboardProps> = ({ user, token }) => {
                   </div>
                   <button
                     onClick={() => setActiveClass(c)}
+                    disabled={count === 0}
                     className="w-full bg-zinc-900 hover:bg-zinc-800 text-white font-mono font-medium text-xs py-2 rounded transition-colors"
                   >
                     Manage Worksheets & locks

@@ -19,6 +19,10 @@ interface TableProps<T> {
   searchKey?: keyof T | ((row: T) => string);
   loading?: boolean;
   emptyMessage?: string;
+  /** Disable local controls when the caller already owns server-side search/paging/export. */
+  serverSide?: boolean;
+  /** Hide only the local toolbar; keep the table's own pagination. */
+  hideControls?: boolean;
 }
 
 export function extractTableRows<T extends Record<string, any>>(data: T[], columns: Column<T>[]): (string | number)[][] {
@@ -35,7 +39,9 @@ export function Table<T extends Record<string, any>>({
   searchPlaceholder = 'Search records...',
   searchKey,
   loading = false,
-  emptyMessage = 'No records found.'
+  emptyMessage = 'No records found.',
+  serverSide = false,
+  hideControls = false,
 }: TableProps<T>) {
   const [searchTerm, setSearchTerm] = useState('');
   const [sortConfig, setSortConfig] = useState<{ key: keyof T; direction: 'asc' | 'desc' } | null>(null);
@@ -104,7 +110,7 @@ export function Table<T extends Record<string, any>>({
   }, [data, searchTerm, searchKey, sortConfig, activeFilters]);
 
   // Pagination calculations
-  const totalPages = Math.ceil(processedData.length / rowsPerPage) || 1;
+  const totalPages = serverSide ? 1 : (Math.ceil(processedData.length / rowsPerPage) || 1);
   const safePage = currentPage > totalPages ? 1 : currentPage;
 
   useEffect(() => {
@@ -114,9 +120,10 @@ export function Table<T extends Record<string, any>>({
   }, [currentPage, totalPages]);
 
   const paginatedData = useMemo(() => {
+    if (serverSide) return processedData;
     const start = (safePage - 1) * rowsPerPage;
     return processedData.slice(start, start + rowsPerPage);
-  }, [processedData, safePage, rowsPerPage]);
+  }, [processedData, safePage, rowsPerPage, serverSide]);
 
   // Build a windowed page list (first, last, current +/- 1) with '...' gaps,
   // so wide datasets don't render one button per page (was 645 buttons at 6450 rows).
@@ -153,75 +160,79 @@ export function Table<T extends Record<string, any>>({
 
   return (
     <div className="space-y-4">
-      {/* Controls: Search, Filters button, Export */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="absolute left-3 top-3 h-4 w-4 text-slate-400 dark:text-slate-500" />
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
-            placeholder={searchPlaceholder}
-            className="w-full pl-10 pr-4 py-2 border border-slate-200 rounded-lg text-sm bg-white outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition dark:bg-slate-950 dark:text-white dark:border-slate-700 dark:placeholder-slate-500 dark:focus:border-indigo-500 dark:focus:ring-indigo-500"
-          />
-        </div>
-        <div className="flex items-center gap-2">
-          {filterableColumns.length > 0 && (
-            <button
-              onClick={() => setShowFilters(!showFilters)}
-              className={`flex items-center gap-1.5 px-3.5 py-2 border rounded-lg text-xs font-semibold font-mono transition cursor-pointer ${
-                showFilters || Object.values(activeFilters).some(v => v)
-                  ? 'bg-indigo-50 text-indigo-755 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800'
-                  : 'bg-white text-slate-750 border-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-700 dark:hover:bg-slate-800'
-              }`}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>Filters</span>
-            </button>
-          )}
-          <button
-            onClick={handleExportCSV}
-            disabled={processedData.length === 0}
-            className="flex items-center gap-1.5 px-3.5 py-2 border border-slate-200 rounded-lg text-xs font-semibold font-mono bg-white text-slate-750 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed transition cursor-pointer dark:bg-slate-900 dark:text-slate-300 dark:border-slate-700 dark:hover:bg-slate-800"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>Export CSV</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Expanded Filters bar */}
-      {showFilters && filterableColumns.length > 0 && (
-        <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 dark:bg-slate-900 dark:border-slate-700">
-          {filterableColumns.map(col => {
-            const key = String(col.filterKey);
-            return (
-              <div key={key} className="space-y-1">
-                <label className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">{col.header}</label>
-                <select
-                  value={activeFilters[key] || ''}
-                  onChange={(e) => handleFilterChange(key, e.target.value)}
-                  className="w-full p-2 border border-slate-200 rounded-lg text-xs bg-white outline-none focus:border-indigo-500 dark:bg-slate-950 dark:text-white dark:border-slate-700 dark:focus:border-indigo-500"
+      {!serverSide && !hideControls && (
+        <>
+          {/* Controls: Search, Filters button, Export */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search className="absolute left-3 top-3 h-4 w-4 text-slate-400 dark:text-slate-500" />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
+                placeholder={searchPlaceholder}
+                className="w-full pl-10 pr-4 py-2 border border-slate-200 rounded-lg text-sm bg-white outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition dark:bg-slate-950 dark:text-white dark:border-slate-700 dark:placeholder-slate-500 dark:focus:border-indigo-500 dark:focus:ring-indigo-500"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              {filterableColumns.length > 0 && (
+                <button
+                  onClick={() => setShowFilters(!showFilters)}
+                  className={`flex items-center gap-1.5 px-3.5 py-2 border rounded-lg text-xs font-semibold font-mono transition cursor-pointer ${
+                    showFilters || Object.values(activeFilters).some(v => v)
+                      ? 'bg-indigo-50 text-indigo-755 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800'
+                      : 'bg-white text-slate-750 border-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-700 dark:hover:bg-slate-800'
+                  }`}
                 >
-                  <option value="">All</option>
-                  {col.filterOptions?.map(opt => (
-                    <option key={opt} value={opt}>{opt}</option>
-                  ))}
-                </select>
-              </div>
-            );
-          })}
-          {Object.values(activeFilters).some(v => v) && (
-            <div className="flex items-end">
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>Filters</span>
+                </button>
+              )}
               <button
-                onClick={() => { setActiveFilters({}); setCurrentPage(1); }}
-                className="text-xs text-red-650 font-mono font-bold hover:underline mb-2 dark:text-red-400"
+                onClick={handleExportCSV}
+                disabled={processedData.length === 0}
+                className="flex items-center gap-1.5 px-3.5 py-2 border border-slate-200 rounded-lg text-xs font-semibold font-mono bg-white text-slate-750 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed transition cursor-pointer dark:bg-slate-900 dark:text-slate-300 dark:border-slate-700 dark:hover:bg-slate-800"
               >
-                Clear Filters
+                <Download className="h-3.5 w-3.5" />
+                <span>Export CSV</span>
               </button>
             </div>
+          </div>
+
+          {/* Expanded Filters bar */}
+          {showFilters && filterableColumns.length > 0 && (
+            <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 dark:bg-slate-900 dark:border-slate-700">
+              {filterableColumns.map(col => {
+                const key = String(col.filterKey);
+                return (
+                  <div key={key} className="space-y-1">
+                    <label className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">{col.header}</label>
+                    <select
+                      value={activeFilters[key] || ''}
+                      onChange={(e) => handleFilterChange(key, e.target.value)}
+                      className="w-full p-2 border border-slate-200 rounded-lg text-xs bg-white outline-none focus:border-indigo-500 dark:bg-slate-950 dark:text-white dark:border-slate-700 dark:focus:border-indigo-500"
+                    >
+                      <option value="">All</option>
+                      {col.filterOptions?.map(opt => (
+                        <option key={opt} value={opt}>{opt}</option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              })}
+              {Object.values(activeFilters).some(v => v) && (
+                <div className="flex items-end">
+                  <button
+                    onClick={() => { setActiveFilters({}); setCurrentPage(1); }}
+                    className="text-xs text-red-650 font-mono font-bold hover:underline mb-2 dark:text-red-400"
+                  >
+                    Clear Filters
+                  </button>
+                </div>
+              )}
+            </div>
           )}
-        </div>
+        </>
       )}
 
       {/* Table grid */}
@@ -230,7 +241,7 @@ export function Table<T extends Record<string, any>>({
           <thead>
             <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-mono text-[10px] uppercase font-bold tracking-wider dark:bg-slate-900/60 dark:border-slate-700 dark:text-slate-400">
               {columns.map((col, idx) => {
-                const isSortable = !!col.sortKey;
+                const isSortable = !serverSide && !!col.sortKey;
                 const isSorted = sortConfig?.key === col.sortKey;
                 return (
                   <th
@@ -288,14 +299,11 @@ export function Table<T extends Record<string, any>>({
         </table>
       </div>
 
-      {/* Pagination controls */}
-      {totalPages > 1 && (
+      {!serverSide && totalPages > 1 && (
         <div className="flex items-center justify-between pt-2">
           <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
             Showing <strong className="text-slate-800 dark:text-slate-200">{((safePage - 1) * rowsPerPage) + 1}</strong> to{' '}
-            <strong className="text-slate-800 dark:text-slate-200">
-              {Math.min(safePage * rowsPerPage, processedData.length)}
-            </strong>{' '}
+            <strong className="text-slate-800 dark:text-slate-200">{Math.min(safePage * rowsPerPage, processedData.length)}</strong>{' '}
             of <strong className="text-slate-800 dark:text-slate-200">{processedData.length}</strong> records
           </span>
           <div className="flex gap-1.5">
@@ -308,10 +316,7 @@ export function Table<T extends Record<string, any>>({
             </button>
             {pageItems.map((item, idx) =>
               item === 'ellipsis' ? (
-                <span
-                  key={`ellipsis-${idx}`}
-                  className="px-2 py-1.5 text-xs font-mono text-slate-400 dark:text-slate-600 select-none"
-                >
+                <span key={`ellipsis-${idx}`} className="px-2 py-1.5 text-xs font-mono text-slate-400 dark:text-slate-600 select-none">
                   &hellip;
                 </span>
               ) : (

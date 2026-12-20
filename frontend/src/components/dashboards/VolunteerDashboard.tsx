@@ -2,7 +2,7 @@
 // 5. VOLUNTEER DASHBOARD
 // ==========================================
 //this directory has been splitted from frontend/src/components/RoleDashboards.tsx for easy deployment
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { apiFetch, withBase } from '../../services/apiClient';
 import { User, Student, ClassGroup, DashboardProps } from '../../types';
 import { DiagnosticWorkflow } from '../DiagnosticWorkflow';
@@ -15,6 +15,9 @@ import { DashboardSkeleton } from '../ui/DashboardSkeleton';
 import { RosterSkeleton } from '../ui/RosterSkeleton';
 import { EmptyStateCard } from '../ui/EmptyStateCard';
 import { School } from 'lucide-react';
+import { exportMatchingStudentsCsv } from '../../utils/rosterExport';
+
+const ROSTER_PAGE_SIZE = 200;
 
 
 export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) => {
@@ -22,6 +25,15 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
   const [students, setStudents] = useState<Student[]>([]);
   const [activeClass, setActiveClass] = useState<ClassGroup | null>(null);
   const [dashboardLoading, setDashboardLoading] = useState(true);
+  const [studentsLoading, setStudentsLoading] = useState(false);
+  const [studentsError, setStudentsError] = useState('');
+  const [exportingRoster, setExportingRoster] = useState(false);
+  const [exportError, setExportError] = useState('');
+  const [totalStudents, setTotalStudents] = useState(0);
+  const [page, setPage] = useState(1);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [refreshVersion, setRefreshVersion] = useState(0);
 
   const [diagnosticStudent, setDiagnosticStudent] = useState<Student | null>(null);
   const [baselineStudent, setBaselineStudent] = useState<Student | null>(null);
@@ -59,29 +71,121 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
     }
   };
 
+  const refreshStudents = () => setRefreshVersion(value => value + 1);
+
   const fetchVolunteerData = async () => {
     setDashboardLoading(true);
     try {
-      const clsRes = await apiFetch('/api/classes', { headers: { 'Authorization': `Bearer ${token}` } });
+      const clsRes = await apiFetch('/api/classes', { headers: { Authorization: 'Bearer ' + token } });
+      if (!clsRes.ok) throw new Error('Unable to load assigned classes');
       const clsData = await clsRes.json();
       if (Array.isArray(clsData)) {
         setClasses(clsData);
-        if (clsData.length > 0) setActiveClass(clsData[0]);
+        setActiveClass(current => current && clsData.some((item: ClassGroup) => item.id === current.id) ? current : (clsData[0] || null));
       }
-
-      const stdRes = await apiFetch('/api/students', { headers: { 'Authorization': `Bearer ${token}` } });
-      const stdData = await stdRes.json();
-      if (Array.isArray(stdData)) setStudents(stdData);
     } catch (err) {
       console.error(err);
     } finally {
       setDashboardLoading(false);
     }
   };
-
   useEffect(() => {
     fetchVolunteerData();
   }, [token]);
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed === debouncedSearch) return;
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(trimmed);
+      setPage(1);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery, debouncedSearch]);
+
+  useEffect(() => {
+    if (!activeClass) {
+      setStudents([]);
+      setTotalStudents(0);
+      setStudentsLoading(false);
+      setStudentsError('');
+      return;
+    }
+    let cancelled = false;
+    const controller = new AbortController();
+    setStudentsLoading(true);
+    setStudentsError('');
+    const params = new URLSearchParams({
+      limit: String(ROSTER_PAGE_SIZE),
+      offset: String((page - 1) * ROSTER_PAGE_SIZE),
+      sort: 'latest',
+      classGroup: activeClass.className,
+      section: activeClass.section,
+    });
+    if (activeClass.schoolId) params.set('schoolId', activeClass.schoolId);
+    if (debouncedSearch) params.set('q', debouncedSearch);
+    apiFetch('/api/students?' + params.toString(), {
+      headers: { Authorization: 'Bearer ' + token },
+      signal: controller.signal,
+    }).then(async response => {
+        if (!response.ok) throw new Error('Unable to load classroom roster');
+        const data = await response.json();
+        if (cancelled) return;
+        if (!Array.isArray(data)) throw new Error('Unexpected student list response');
+        setStudents(data as Student[]);
+        const count = Number(response.headers.get('X-Total-Count') || data.length);
+        setTotalStudents(Number.isFinite(count) ? count : data.length);
+      }).catch(err => {
+        if (cancelled || err?.name === 'AbortError') return;
+        console.error(err);
+        setStudents([]);
+        setTotalStudents(0);
+        setStudentsError(err?.message || 'Unable to load classroom roster');
+      }).finally(() => {
+        if (!cancelled) setStudentsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [token, activeClass?.id, activeClass?.className, activeClass?.section, activeClass?.schoolId, page, debouncedSearch, refreshVersion]);
+
+  const exportAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    exportAbortRef.current?.abort();
+    return () => {
+      exportAbortRef.current?.abort();
+    };
+  }, [token, activeClass?.id, activeClass?.className, activeClass?.section, activeClass?.schoolId, searchQuery, debouncedSearch, refreshVersion]);
+
+  const handleExportRosterCsv = async () => {
+    if (!activeClass || exportingRoster || totalStudents === 0 || searchQuery.trim() !== debouncedSearch) return;
+    exportAbortRef.current?.abort();
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
+    setExportingRoster(true);
+    setExportError('');
+    try {
+      await exportMatchingStudentsCsv({
+        token,
+        q: debouncedSearch || undefined,
+        classGroup: activeClass.className,
+        section: activeClass.section,
+        schoolId: activeClass.schoolId || undefined,
+        sort: 'latest',
+        signal: controller.signal,
+      });
+    } catch (error: any) {
+      if (error?.name === 'AbortError' || controller.signal.aborted) return;
+      setExportError(error?.message || 'Unable to export the complete classroom roster.');
+    } finally {
+      if (exportAbortRef.current === controller) {
+        exportAbortRef.current = null;
+        setExportingRoster(false);
+      }
+    }
+  };
 
   if (diagnosticStudent) {
     return (
@@ -90,7 +194,7 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
         token={token}
         onComplete={() => {
           setDiagnosticStudent(null);
-          fetchVolunteerData();
+          refreshStudents();
         }}
         onCancel={() => {
           setDiagnosticStudent(null);
@@ -104,13 +208,13 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
       <BaselineUpload
         student={baselineStudent}
         token={token}
-        onPlaced={() => fetchVolunteerData()}
+        onPlaced={() => setRefreshVersion(value => value + 1)}
         onBack={() => setBaselineStudent(null)}
       />
     );
   }
 
-  const classStudents = activeClass ? students.filter(s => s.classGroup === activeClass.className && s.section === activeClass.section) : [];
+  const classStudents = students;
 
   if (dashboardLoading) {
     return (
@@ -166,7 +270,7 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
         {classes.map(c => (
           <button
             key={c.id}
-            onClick={() => setActiveClass(c)}
+            onClick={() => { setActiveClass(c); setPage(1); }}
             className={`px-4 py-2 text-sm font-display font-medium border-b-2 transition-all ${
               activeClass?.id === c.id ? 'border-zinc-900 dark:border-white text-zinc-900 dark:text-white font-semibold' : 'border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200'
             }`}
@@ -176,7 +280,37 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
         ))}
       </div>
 
-      {activeClass && (classStudents.length > 0 ? (
+      {activeClass && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={event => setSearchQuery(event.target.value)}
+            placeholder="Search classroom students by name or ID"
+            aria-label="Search classroom students"
+            className="w-full max-w-md px-3 py-2 text-sm border border-zinc-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-slate-900"
+          />
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-zinc-500 dark:text-zinc-400">
+              {studentsLoading ? 'Loading…' : totalStudents.toLocaleString() + ' students'}
+            </span>
+            <button
+              type="button"
+              onClick={handleExportRosterCsv}
+              disabled={studentsLoading || exportingRoster || totalStudents === 0 || searchQuery.trim() !== debouncedSearch}
+              className="px-3 py-2 text-xs font-semibold border border-zinc-200 dark:border-zinc-700 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed hover:bg-zinc-50 dark:hover:bg-zinc-800"
+            >
+              {exportingRoster ? 'Exporting…' : 'Export all matching CSV'}
+            </button>
+          </div>
+        </div>
+      )}
+      {(exportError || studentsError) && (
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          {exportError || studentsError}
+        </p>
+      )}
+      {activeClass && (classStudents.length > 0 || studentsLoading ? (
         <div className="space-y-6">
           {/* Issue #166: Diagnostic Paper Generator + Level-Wise Paper Generator
               + Exam Worksheets Engine cards removed from this dashboard. They
@@ -191,7 +325,7 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
 
           <div className="bg-white dark:bg-slate-900 border border-zinc-200 dark:border-slate-700 rounded-xl shadow-sm overflow-hidden">
             <div className="p-4 border-b border-zinc-150 dark:border-zinc-800 flex justify-between items-center bg-zinc-50/50 dark:bg-zinc-800/50">
-              <h3 className="font-display font-medium text-zinc-900 dark:text-white text-sm">Classroom Student Roster ({classStudents.length})</h3>
+              <h3 className="font-display font-medium text-zinc-900 dark:text-white text-sm">Classroom Student Roster ({totalStudents})</h3>
             </div>
             <div className="p-4">
               {(() => {
@@ -254,17 +388,37 @@ export const VolunteerDashboard: React.FC<DashboardProps> = ({ user, token }) =>
                   }
                 ];
                 return (
-                  <Table data={classStudents} columns={studentColumns} searchPlaceholder="Search roster by name..." searchKey="name" />
+                  <Table key={activeClass.id} data={classStudents} columns={studentColumns} loading={studentsLoading} hideControls />
                 );
               })()}
+              <div className="mt-4 flex items-center justify-between gap-3 text-xs text-zinc-500 dark:text-zinc-400">
+                <span>{totalStudents === 0 ? '0 records' : 'Showing ' + ((page - 1) * ROSTER_PAGE_SIZE + 1).toLocaleString() + '–' + Math.min(page * ROSTER_PAGE_SIZE, totalStudents).toLocaleString() + ' of ' + totalStudents.toLocaleString()}</span>
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => setPage(value => Math.max(1, value - 1))} disabled={page <= 1 || studentsLoading} className="px-3 py-1.5 rounded border border-zinc-200 dark:border-zinc-700 disabled:opacity-40">Previous</button>
+                  <span>Page {page} of {Math.max(1, Math.ceil(totalStudents / ROSTER_PAGE_SIZE))}</span>
+                  <button type="button" onClick={() => setPage(value => Math.min(Math.max(1, Math.ceil(totalStudents / ROSTER_PAGE_SIZE)), value + 1))} disabled={studentsLoading || page >= Math.max(1, Math.ceil(totalStudents / ROSTER_PAGE_SIZE))} className="px-3 py-1.5 rounded border border-zinc-200 dark:border-zinc-700 disabled:opacity-40">Next</button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
+      ) : studentsError ? (
+        <EmptyStateCard
+          illustration={<School className="h-6 w-6" />}
+          title="Unable to load classroom roster"
+          description={studentsError}
+          actions={[{ label: 'Retry', onClick: refreshStudents, variant: 'secondary' }]}
+        />
       ) : (
         <EmptyStateCard
           illustration={<School className="h-6 w-6" />}
-          title="No students in this classroom"
-          description="This classroom does not have any registered students yet. Choose another assigned classroom to continue."
+          title={debouncedSearch ? 'No students match your search' : 'No students in this classroom'}
+          description={debouncedSearch
+            ? 'Try another name or student ID, or clear the search to see the classroom roster.'
+            : 'This classroom does not have any registered students yet. Choose another assigned classroom to continue.'}
+          actions={debouncedSearch
+            ? [{ label: 'Clear search', onClick: () => { setSearchQuery(''); setDebouncedSearch(''); setPage(1); }, variant: 'secondary' }]
+            : []}
         />
       ))}
       </>

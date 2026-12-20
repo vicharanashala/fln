@@ -24,7 +24,7 @@
     "dry-run:balvatika": "tsx src/dryRunBalvatika.ts",
     "seed:geo": "tsx src/utils/seedGeo.ts",
     "reseed": "tsx src/reseed.ts",
-    "test": "tsx --test tests/panel-isolation.test.cjs && node tests/question-template-assessment-mode.test.cjs && esbuild tests/diagnostic-results-entry.test.ts --bundle --platform=node --format=esm --packages=external --outfile=tests/dist/diagnostic-results-entry.test.mjs --log-level=warning && node tests/dist/diagnostic-results-entry.test.mjs",
+    "test": "tsx --test tests/panel-isolation.test.cjs && node tests/question-template-assessment-mode.test.cjs && esbuild tests/diagnostic-results-entry.test.ts --bundle --platform=node --format=esm --packages=external --outfile=tests/dist/diagnostic-results-entry.test.mjs --log-level=warning && node tests/dist/diagnostic-results-entry.test.mjs && node tests/roster-pagination.test.cjs && tsx --test tests/http-compression.test.ts",
     "test:vision-model": "tsx --test src/services/visionModel.test.ts",
     "test:level-progression": "tsx --test tests/level-progression.test.ts",
     "test:next-paper": "tsx --test tests/next-paper.test.ts",
@@ -88,7 +88,11 @@
     "seed:balvatika-bank": "tsx src/seedBalvatikaBank.ts",
     "test:balvatika-bank": "tsx --test tests/seed-balvatika-bank.test.ts",
     "test:seed-balvatika": "tsx --test tests/seed-balvatika-assessment-mode.test.ts",
-    "test:ocr-response-review": "tsx --test src/services/scanExtraction.test.ts"
+    "test:ocr-response-review": "tsx --test src/services/scanExtraction.test.ts",
+    "test:compression": "tsx --test tests/http-compression.test.ts",
+    "test:roster-pagination": "node tests/roster-pagination.test.cjs",
+    "test:roster-search": "tsx --test tests/roster-search-and-api.test.ts",
+    "benchmark:roster": "node scripts/benchmark-student-roster.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -106,7 +110,8 @@
     "pdf-lib": "^1.17.1",
     "pngjs": "^5.0.0",
     "puppeteer": "^25.3.0",
-    "regenerator-runtime": "^0.14.1"
+    "regenerator-runtime": "^0.14.1",
+    "compression": "^1.8.2"
   },
   "devDependencies": {
     "@types/bcrypt": "^5.0.2",
@@ -117,6 +122,7 @@
     "@types/pngjs": "^6.0.5",
     "esbuild": "^0.25.0",
     "tsx": "^4.21.0",
-    "typescript": "~5.8.2"
+    "typescript": "~5.8.2",
+    "@types/compression": "^1.8.1"
   }
 }

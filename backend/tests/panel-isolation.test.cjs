@@ -1,14 +1,9 @@
 /**
- * REGRESSION: panels that never read the `students` variable must NOT trigger
- * /api/students?all=1
+ * Regression coverage for the explicit full-roster panel allowlist in Issue #754.
  *
- * `usePanelData` fires `/api/students?all=1` on panel mount for SUPERADMIN /
- * ADMIN / DISTRICT_ADMIN / BLOCK_ADMIN. Panels that show no student data skip
- * that fetch through STUDENTS_NOT_NEEDED_PANELS in
- * `frontend/src/components/panels/usePanelData.ts`. This test locks the set
- * and its gate in, so a refactor that drops either fails loud.
- *
- * This is a static source-level check, not a behavioral test.
+ * Only the student profile selector/comparison and diagnostic batch workflow
+ * receive the complete caller-scoped roster. Other panels use pages or
+ * targeted aggregate APIs.
  */
 'use strict';
 const test = require('node:test');
@@ -16,85 +11,42 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
-const SOURCE = path.join(
-  REPO_ROOT,
-  'frontend',
-  'src',
-  'components',
-  'panels',
-  'usePanelData.ts',
-);
+const ROOT = path.resolve(__dirname, '..', '..');
+const SOURCE = path.join(ROOT, 'frontend', 'src', 'components', 'panels', 'usePanelData.ts');
 
 function readSource() {
-  if (!fs.existsSync(SOURCE)) {
-    throw new Error(
-      `source not found: ${SOURCE}\n` +
-      `this test must be run from the monorepo root`,
-    );
-  }
+  assert.ok(fs.existsSync(SOURCE), 'usePanelData.ts must exist in the repository');
   return fs.readFileSync(SOURCE, 'utf8');
 }
 
-/** Extract the contents of the STUDENTS_NOT_NEEDED_PANELS set
- *  declaration so the test can assert on its members without having
- *  to compile TypeScript. The source uses a Set literal — we parse
- *  the array entries inside. */
-function extractSetMembers(src) {
-  // Match the set declaration, then capture the array literal that
-  // follows. The declaration looks like:
-  //   const STUDENTS_NOT_NEEDED_PANELS = new Set([
-  //     'users',
-  //     ...
-  //   ]);
-  const m = src.match(
-    /STUDENTS_NOT_NEEDED_PANELS\s*=\s*new\s+Set\(\s*\[([\s\S]*?)\]\s*\)/,
-  );
-  if (!m) return null;
-  const body = m[1];
-  // Pull single-quoted string literals. No template literals, no
-  // escapes — the actual source uses plain identifiers.
-  const items = [];
-  const re = /'([^']+)'/g;
-  let hit;
-  while ((hit = re.exec(body)) !== null) items.push(hit[1]);
-  return items;
+function fullRosterPanels(src) {
+  const match = src.match(/const FULL_ROSTER_PANELS = new Set\(\[([^\]]*)\]\);/);
+  if (!match) return null;
+  return [...match[1].matchAll(/'([^']+)'/g)].map(item => item[1]);
 }
 
-test('REGRESSION: usePanelData.ts source declares STUDENTS_NOT_NEEDED_PANELS as a Set', () => {
+test('FULL_ROSTER_PANELS explicitly names only the profile and diagnostic workflows', () => {
   const src = readSource();
-  assert.match(
-    src,
-    /const\s+STUDENTS_NOT_NEEDED_PANELS\s*=\s*new\s+Set\(/,
-    'expected `const STUDENTS_NOT_NEEDED_PANELS = new Set([...])` declaration',
-  );
+  const panels = fullRosterPanels(src);
+  assert.deepEqual(panels, ['student_profile', 'diagnostic_test']);
 });
 
-test('REGRESSION: STUDENTS_NOT_NEEDED_PANELS retains the original 4 entries (no regression)', () => {
-  // The pre-fix set was:
-  //   new Set(['users', 'worksheet_templates', 'content', 'system_settings'])
-  // Locking these in too means a future "we don't need this anymore"
-  // removal of any of them fails loud.
+test('the shared ?all=1 request is gated by the explicit full-roster allowlist', () => {
   const src = readSource();
-  const members = extractSetMembers(src);
-  assert.ok(members, 'could not parse STUDENTS_NOT_NEEDED_PANELS set literal');
-  for (const expect of ['users', 'worksheet_templates', 'content', 'system_settings']) {
-    assert.ok(
-      members.includes(expect),
-      `STUDENTS_NOT_NEEDED_PANELS must still include '${expect}'. ` +
-      `Found: [${members.join(', ')}]`,
-    );
+  assert.ok(src.includes("const studentsUrl = '/api/students?all=1';"));
+  assert.match(src, /if \(!FULL_ROSTER_PANELS\.has\(activePanel\)\)/);
+});
+
+test('paged, summary and self-fetch panels do not opt into the shared full roster', () => {
+  const panels = fullRosterPanels(readSource());
+  assert.ok(panels, 'missing FULL_ROSTER_PANELS declaration');
+  for (const panel of [
+    'student_list', 'students', 'student_progress', 'worksheets', 'performance',
+    'assigned_schools', 'districts', 'blocks', 'analytics', 'attendance',
+    'adaptive_test', 'certification_reviews', 'content',
+    'question_bank', 'schools', 'security', 'system_settings', 'teachers',
+    'template_builder', 'template_checks', 'test_history', 'users', 'worksheet_templates',
+  ]) {
+    assert.ok(!panels.includes(panel), panel + ' must not use the shared ?all=1 request');
   }
-});
-
-test('REGRESSION: usePanelData.ts gate checks STUDENTS_NOT_NEEDED_PANELS before fetching', () => {
-  // The hook's useEffect should bail out when the active panel is in
-  // the set. If a future refactor moves the gate (or removes it), the
-  // set becomes useless. Lock the call site.
-  const src = readSource();
-  assert.match(
-    src,
-    /STUDENTS_NOT_NEEDED_PANELS\.has\(\s*activePanel\s*\)/,
-    'expected STUDENTS_NOT_NEEDED_PANELS.has(activePanel) gate in the fetch effect',
-  );
 });

@@ -101,8 +101,17 @@ test('REGRESSION: StudentListPanel restores with validation, persists, and reset
   const src = readSource(STUDENT_LIST_PANEL);
   assert.match(src, /useRosterFilters/);
   assert.match(src, /useRosterFilters\(currentUser\.id,\s*currentUser\.role\)/);
-  assert.match(src, /resolveRestoredClassTab\(filters,\s*students\) \?\? 'all'/);
-  assert.match(src, /setFilter\(\{ schoolId:\s*students\.find/);
+  // Class tabs are loaded from /api/classes, so restore validation is
+  // independent of the current 200-row student page.
+  assert.match(src, /const classTabs = React\.useMemo/);
+  assert.match(src, /const match = classTabs\.find\(item =>/);
+  assert.match(src, /item\.classGroup === filters\.classGroup/);
+  assert.match(src, /item\.section === filters\.section/);
+  assert.match(src, /!filters\.schoolId \|\| item\.schoolId === filters\.schoolId/);
+  assert.match(src, /if \(match\) setActiveTab\(getClassTabKey\(match\)\)/);
+  // Selecting a class tab persists its full class/school identity from
+  // the class metadata list, not from the currently loaded student page.
+  assert.match(src, /setFilter\(\{ schoolId:\s*c\.schoolId,\s*classId:\s*null,\s*classGroup:\s*c\.classGroup,\s*section:\s*c\.section \}\)/);
   assert.match(src, /setFilter\(\{ schoolId:\s*null,\s*classId:\s*null,\s*classGroup:\s*null,\s*section:\s*null \}\)/);
   assert.match(src, /resetFilters\(\)/);
   assert.match(src, /Reset Filters\s*<\/button>/);
@@ -121,15 +130,17 @@ const saved = (over) => ({ ...ROSTER_FILTERS_DEFAULT, ...over });
 
 test('REVIEW: TeacherDashboard refetches when the roster filters change', () => {
   const src = readSource(TEACHER_DASHBOARD);
-  // The defect: the effect closed over `filters` but did not depend on it, so
-  // a filter saved during the session was never used to load the dashboard.
-  assert.match(
-    src,
-    /useEffect\(\(\) => \{\s*fetchTeacherData\(\);\s*\}, \[token,\s*filters\]\);/,
-    'fetchTeacherData effect must depend on [token, filters]',
+  // Aggregate summary refreshes when the saved filters, role scope or
+  // explicit refresh version changes. The roster page is fetched separately.
+  const summaryEffect = src.match(
+    /useEffect\(\(\) => \{\s*let cancelled = false;[\s\S]*?apiFetch\('\/api\/students\/summary'[\s\S]*?\}, \[token, filters, user\.schoolId, refreshVersion\]\);/,
   );
-  // ...and the data load must actually read those filters.
-  assert.match(src, /const savedGroup = filters\.classGroup;/);
+  assert.ok(summaryEffect, 'summary effect must depend on token, filters, school scope and refresh version');
+  assert.match(summaryEffect[0], /const savedGroup = filters\.classGroup;/);
+  assert.match(summaryEffect[0], /savedRosterAppliesToSchool\(filters, user\.schoolId \?\? null\)/);
+  // The separately paginated roster also refetches when its active class,
+  // page, search term or refresh version changes.
+  assert.match(src, /\}, \[token, page, activeClassFilter, debouncedSearch, refreshVersion\]\);/);
 });
 
 test('REVIEW: scope/filter initialization happens in an effect, never during render', () => {

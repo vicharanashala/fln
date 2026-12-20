@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { UserRole } from '../types';
 import { FileText, Download, Clock, AlertCircle, CheckCircle2, XCircle } from 'lucide-react';
 import { IcrScanner } from './IcrScanner';
+import { fetchAllMatchingRosterStudents } from '../utils/rosterExport';
 
 interface BulkDiagnosticWorkflowProps {
   user: any;
@@ -43,40 +44,47 @@ export const BulkDiagnosticWorkflow: React.FC<BulkDiagnosticWorkflowProps> = ({ 
 
   // Fetch enrolled students when classLevel changes
   useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
     const fetchStudentsForClass = async () => {
       try {
-        // all=1: the default page is the 10 most recent children, which left out most of a class.
-        const res = await apiFetch('/api/students?all=1', { headers: { 'Authorization': `Bearer ${token}` } });
-        if (res.ok) {
-          const stdData = await res.json();
-          if (Array.isArray(stdData)) {
-                      const targetClassName = className;
-                      const filtered = stdData.filter(s => {
-                        const cg = (s.classGroup || '').toLowerCase().trim();
-                        if (classLevel === 0) return cg === 'balvatika';
-                        const cn = String(s.classNum ?? '').trim();
-                        // Match by classGroup ("Class 2") OR by classNum (2) — seed data in
-                        // constants.ts uses classNum while most consumers expect classGroup.
-                        return cg === targetClassName.toLowerCase() ||
-                               cg === String(classLevel) ||
-                               cg.includes(`class ${classLevel}`) ||
-                               cg.includes(`class_${classLevel}`) ||
-                               cn === String(classLevel);
-                      });
-            const mapped = filtered.map(s => ({ name: s.name, studentId: s.id }));
-            setEnrolledStudents(mapped);
-            if (mapped.length > 0) {
-              setTotalStudents(mapped.length);
-            } else {
-              setTotalStudents('');
-            }
-          }
+        const stdData = await fetchAllMatchingRosterStudents({
+          token,
+          sort: 'latest',
+          signal: controller.signal,
+        });
+        if (cancelled) return;
+        const targetClassName = className;
+        const filtered = stdData.filter(s => {
+          const cg = (s.classGroup || '').toLowerCase().trim();
+          if (classLevel === 0) return cg === 'balvatika';
+          const cn = String((s as any).classNum ?? '').trim();
+          // Match by classGroup ("Class 2") OR by classNum (2) — seed data in
+          // constants.ts uses classNum while most consumers expect classGroup.
+          return cg === targetClassName.toLowerCase() ||
+                 cg === String(classLevel) ||
+                 cg.includes(`class ${classLevel}`) ||
+                 cg.includes(`class_${classLevel}`) ||
+                 cn === String(classLevel);
+        });
+        const mapped = filtered.map(s => ({ name: s.name, studentId: s.id }));
+        setEnrolledStudents(mapped);
+        if (mapped.length > 0) {
+          setTotalStudents(mapped.length);
+        } else {
+          setTotalStudents('');
         }
-      } catch (err) {
-        console.error('Failed to load enrolled students for class:', err);
+      } catch (err: any) {
+        if (err?.name !== 'AbortError') {
+          console.error('Failed to load enrolled students for class:', err);
+        }
       }
     };
     fetchStudentsForClass();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [token, classLevel]);
 
   // Polling bulk job progress

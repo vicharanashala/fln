@@ -1,217 +1,186 @@
 /**
- * Student search index regression test.
+ * MongoDB & query-builder regression coverage for Issue #754 roster search.
  *
- * Run:  cd backend && tsx --test tests/students-search-index.test.ts
- *
- * Locks in the fix for the 1.5 GB / 68k-row COLLSCAN problem. The
- * The roster search calls /api/students?q=... to filter the roster.
- * Pre-fix, the route built an unanchored case-insensitive regex
- * (`new RegExp(escaped, 'i')`) over six fields. None of those fields
- * were indexed with a collation-aware B-tree, so every search
- * keystroke COLLSCAN'd the 86,402-doc collection. The fix:
- *
- *   1. Add 5 collation-aware indexes (name_ci, displayId_ci,
- *      schoolId_ci, classGroup_ci, section_ci)
- *      with collation { locale: 'en', strength: 2 }.
- *   2. Change the $or filter from a regex to a BSON range
- *      ({ $gte: prefix, $lt: prefix + '￿' }) per branch.
- *   3. Set the same collation on the cursor so the indexes are used.
- *
- * The test verifies (1)–(3) against the live dev Atlas cluster
- * (skips automatically if MONGODB_URI is unset, so the file-fallback
- * test environment still passes).
- *
- * Without these checks, a future "let's drop the collation because
- * it slows down writes" or "let's switch back to regex because it's
- * more flexible" change would silently re-introduce the COLLSCAN
- * that this PR was created to fix.
+ * Imports the production buildStudentRosterSearchQuery / matchesStudentRosterSearch
+ * helpers directly from ../src/db so unit checks always validate the live logic,
+ * and exercises index / find / countDocuments verification against an isolated
+ * per-run temporary database whenever TEST_MONGODB_URI is configured.
+ * General application MONGODB_URI is never used.
  */
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import 'dotenv/config';
-import { MongoClient } from 'mongodb';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { Collection, Db } from 'mongodb';
+import {
+  assertFreshIsolatedDatabase,
+  cleanupIsolatedTestDb,
+  resolveIsolatedTestMongoSetup,
+  TestMongoConfigError,
+  validateTestMongoUri,
+} from './testMongoGuard';
 
-const REQUIRED_CI_INDEXES = [
-  'name_ci',
-  'displayId_ci',
-  'schoolId_ci',
-  'classGroup_ci',
-  'section_ci',
-];
+const scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fln-search-index-test-'));
+fs.mkdirSync(path.join(scratchDir, 'data'), { recursive: true });
+process.chdir(scratchDir);
+process.env.NODE_ENV = 'test';
 
-const PRE_EXISTING_INDEXES = [
-  'id_1',
-  'schoolId_1',
-  'teacherId_1',
-];
+const mongoTarget = resolveIsolatedTestMongoSetup(process.env, 'search_idx');
 
-async function tryConnect() {
-  const uri = process.env.MONGODB_URI;
-  if (!uri) return null;
-  try {
-    const client = new MongoClient(uri, { serverSelectionTimeoutMS: 5000 });
-    await client.connect();
-    await client.db(process.env.MONGODB_DB_NAME || 'csfaq_triage').command({ ping: 1 });
-    return client;
-  } catch {
-    return null;
-  }
+const dbMod = await import('../src/db');
+const { buildStudentRosterSearchQuery, connectDB, dbStore, matchesStudentRosterSearch } = dbMod;
+
+let db: Db | null = null;
+let students: Collection<any> | undefined;
+
+if (mongoTarget.mode === 'mongodb') {
+  await connectDB();
+  assert.ok(dbMod.mongoClient, 'Expected active MongoClient when TEST_MONGODB_URI is configured');
+  db = dbMod.mongoClient.db(mongoTarget.dbName!);
+  await assertFreshIsolatedDatabase(db, mongoTarget.dbName!);
+  await db.collection('students').insertMany([
+    { id: 's_mt_228', displayId: '04-1-1-01-2-228', name: 'Meena Patel', schoolId: 'SCH_IDX', classGroup: 'Class 2', section: 'A', levelHistory: [] },
+    { id: 's_mt_002', displayId: '04-1-1-01-2-002', name: 'Meena Kumar', schoolId: 'SCH_IDX', classGroup: 'Class 2', section: 'A', levelHistory: [] },
+    { id: 'stu-legacy-002', name: 'Rohan Kumar', schoolId: 'SCH_IDX', classGroup: 'Class 2', section: 'A', levelHistory: [] },
+    { id: 'PBS-1024', name: 'Kavita Devi', schoolId: 'SCH_IDX', classGroup: 'Class 2', section: 'A', levelHistory: [] },
+    { id: 's_new_1', name: 'Gurleen Kaur', schoolId: 'SCH_IDX', classGroup: 'Class 2', section: 'A', levelHistory: [] },
+    { id: 's_abc', displayId: 'AbC-987', name: 'Pooja Verma', schoolId: 'SCH_IDX', classGroup: 'Class 2', section: 'A', levelHistory: [] },
+    { id: 's_stop', displayId: '04-1-1-01-2-099', name: 'An Sharma', schoolId: 'SCH_IDX', classGroup: 'Class 2', section: 'A', levelHistory: [] },
+    { id: 's_uni', displayId: '04-1-1-01-2-097', name: 'Āarav Patel-Verma', schoolId: 'SCH_IDX', classGroup: 'Class 2', section: 'A', levelHistory: [] },
+    { id: 's_hi', displayId: '04-1-1-01-2-096', name: 'राम शर्मा', schoolId: 'SCH_IDX', classGroup: 'Class 2', section: 'A', levelHistory: [] },
+  ]);
+  await dbStore.init();
+  assert.equal(dbStore.useMongo, true, 'DBStore.useMongo must be true');
+  assert.ok((dbStore as any).mongoDb, 'DBStore.mongoDb must be initialized');
+  assert.equal(dbStore.getDb()?.databaseName, mongoTarget.dbName);
+  students = dbStore.getDb()!.collection('students');
+  console.log(`[students-search-index] Exercising live DBStore.mongoDb on isolated database "${mongoTarget.dbName}"`);
 }
 
-const client = await tryConnect();
-const dbName = process.env.MONGODB_DB_NAME || 'csfaq_triage';
-const students = client?.db(dbName).collection('students');
+after(async () => {
+  if (mongoTarget.mode === 'mongodb') {
+    await cleanupIsolatedTestDb(db, mongoTarget.dbName);
+  }
+  await dbMod.mongoClient?.close().catch(() => {});
+  fs.rmSync(scratchDir, { recursive: true, force: true });
+});
 
-test('REGRESSION: students collection has all 5 `*_ci` collation-aware indexes', { skip: !client }, async () => {
+test('SAFETY REGRESSION: students-search-index refuses unsafe MongoDB targets before any write', () => {
+  const envCopy: NodeJS.ProcessEnv = { MONGODB_URI: 'mongodb+srv://prod.cluster.example/fln' };
+  const target = resolveIsolatedTestMongoSetup(envCopy, 'idx_safe');
+  assert.equal(target.mode, 'file');
+  assert.equal(envCopy.MONGODB_URI, undefined);
+  assert.throws(
+    () => validateTestMongoUri('mongodb://127.0.0.1:27017/fln'),
+    TestMongoConfigError,
+  );
+});
+
+test('buildStudentRosterSearchQuery quotes multi-word name terms, skips stopwords for $text, and preserves legacy/prefixed IDs', () => {
+  const multi = buildStudentRosterSearchQuery('Meena Patel 228');
+  assert.equal(multi.filter.$text.$search, '"Meena" "Patel"');
+  assert.deepEqual(multi.collation, { locale: 'simple' });
+  assert.equal(multi.filter.$and.length, 3);
+
+  const stopwordFirst = buildStudentRosterSearchQuery('An Sharma');
+  assert.equal(stopwordFirst.filter.$text.$search, '"Sharma"');
+  assert.equal(stopwordFirst.filter.$and.length, 2);
+
+  const stopwordOnly = buildStudentRosterSearchQuery('An');
+  assert.equal(stopwordOnly.filter.$text, undefined);
+  assert.equal(stopwordOnly.filter.$and.length, 1);
+
+  const legacyHyphen = buildStudentRosterSearchQuery('stu-legacy-002');
+  assert.equal(legacyHyphen.filter.$text, undefined);
+  assert.deepEqual(legacyHyphen.collation, { locale: 'en', strength: 2 });
+  assert.ok(Array.isArray(legacyHyphen.filter.$or));
+
+  const legacyUnderscore = buildStudentRosterSearchQuery('s_new_1');
+  assert.equal(legacyUnderscore.filter.$text, undefined);
+  assert.deepEqual(legacyUnderscore.collation, { locale: 'en', strength: 2 });
+
+  const punctuationOnly = buildStudentRosterSearchQuery('.*');
+  assert.deepEqual(punctuationOnly.filter, { id: { $in: [] } });
+});
+
+test('matchesStudentRosterSearch handles stopwords, legacy IDs without displayId, Unicode, and punctuation safely', () => {
+  const sampleRoster: any[] = [
+    { id: 's_mt_228', displayId: '04-1-1-01-2-228', name: 'Meena Patel' },
+    { id: 's_mt_002', displayId: '04-1-1-01-2-002', name: 'Meena Kumar' },
+    { id: 'stu-legacy-002', name: 'Rohan Kumar' },
+    { id: 'PBS-1024', name: 'Kavita Devi' },
+    { id: 's_new_1', name: 'Gurleen Kaur' },
+    { id: 's_abc', displayId: 'AbC-987', name: 'Pooja Verma' },
+    { id: 's_stop', displayId: '04-1-1-01-2-099', name: 'An Sharma' },
+    { id: 's_uni', displayId: '04-1-1-01-2-097', name: 'Āarav Patel-Verma' },
+    { id: 's_hi', displayId: '04-1-1-01-2-096', name: 'राम शर्मा' },
+  ];
+
+  const matchIds = (q: string) => sampleRoster.filter(s => matchesStudentRosterSearch(s, q)).map(s => s.id);
+  assert.deepEqual(matchIds('Meena'), ['s_mt_228', 's_mt_002']);
+  assert.deepEqual(matchIds('Patel'), ['s_mt_228', 's_uni']);
+  assert.deepEqual(matchIds('Meena Patel'), ['s_mt_228']);
+  assert.deepEqual(matchIds('Meena Patel 228'), ['s_mt_228']);
+  assert.deepEqual(matchIds('Meena Kumar 002'), ['s_mt_002']);
+  assert.deepEqual(matchIds('qqqzzzxxx'), []);
+  assert.deepEqual(matchIds('04-1-1-01-2-228'), ['s_mt_228']);
+  assert.deepEqual(matchIds('stu-legacy-002'), ['stu-legacy-002']);
+  assert.deepEqual(matchIds('PBS-1024'), ['PBS-1024']);
+  assert.deepEqual(matchIds('s_new_1'), ['s_new_1']);
+  assert.deepEqual(matchIds('abc-987'), ['s_abc']);
+  assert.deepEqual(matchIds('An Sharma'), ['s_stop']);
+  assert.deepEqual(matchIds('  mEeNa   pAtEl  '), ['s_mt_228']);
+  assert.deepEqual(matchIds('Meena, Patel!'), ['s_mt_228']);
+  assert.deepEqual(matchIds('Āarav Patel-Verma'), ['s_uni']);
+  assert.deepEqual(matchIds('राम शर्मा'), ['s_hi']);
+  assert.deepEqual(matchIds('.*'), []);
+});
+
+test('REGRESSION: MongoDB has required roster compound, text, and ID indexes', { skip: mongoTarget.mode !== 'mongodb' }, async () => {
   const indexes = await students!.indexes();
-  const indexNames = new Set(indexes.map((ix: any) => ix.name));
-  for (const want of REQUIRED_CI_INDEXES) {
-    assert.ok(indexNames.has(want), `missing index: ${want}`);
-    const ix = indexes.find((i: any) => i.name === want);
-    assert.ok(ix.collation, `${want} has no collation`);
-    assert.equal(ix.collation.locale, 'en', `${want}.collation.locale must be "en"`);
-    assert.equal(ix.collation.strength, 2, `${want}.collation.strength must be 2 (case-insensitive)`);
+  const names = new Set(indexes.map((ix: any) => ix.name));
+  for (const required of [
+    'school_latest_roster',
+    'school_class_section_latest',
+    'school_class_section_count',
+    'name_text',
+    'displayId_ci',
+    'id_ci',
+  ]) {
+    assert.ok(names.has(required), `missing MongoDB index: ${required}`);
   }
 });
 
-test('REGRESSION: pre-existing students indexes still present (no regression)', { skip: !client }, async () => {
-  const indexes = await students!.indexes();
-  const indexNames = new Set(indexes.map((ix: any) => ix.name));
-  for (const want of PRE_EXISTING_INDEXES) {
-    assert.ok(indexNames.has(want), `pre-existing index missing: ${want}`);
+test('REGRESSION: MongoDB multi-word name+ID, surname, stopword, legacy ID, Unicode, and countDocuments match JS matcher', { skip: mongoTarget.mode !== 'mongodb' }, async () => {
+  const expectedCases: Array<[string, string[]]> = [
+    ['Meena', ['s_mt_228', 's_mt_002']],
+    ['Patel', ['s_mt_228', 's_uni']],
+    ['Meena Patel', ['s_mt_228']],
+    ['Meena Patel 228', ['s_mt_228']],
+    ['Meena Kumar 002', ['s_mt_002']],
+    ['qqqzzzxxx', []],
+    ['04-1-1-01-2-228', ['s_mt_228']],
+    ['stu-legacy-002', ['stu-legacy-002']],
+    ['PBS-1024', ['PBS-1024']],
+    ['s_new_1', ['s_new_1']],
+    ['abc-987', ['s_abc']],
+    ['An Sharma', ['s_stop']],
+    ['Āarav Patel-Verma', ['s_uni']],
+    ['राम शर्मा', ['s_hi']],
+  ];
+
+  const allDocs = await students!.find({}).toArray();
+  for (const [q, expectedIds] of expectedCases) {
+    const query = buildStudentRosterSearchQuery(q);
+    const [docs, count, jsIds] = await Promise.all([
+      students!.find(query.filter, { collation: query.collation }).toArray(),
+      students!.countDocuments(query.filter, { collation: query.collation }),
+      Promise.resolve(allDocs.filter(d => matchesStudentRosterSearch(d as any, q)).map((d: any) => d.id)),
+    ]);
+    const actualIds = docs.map((d: any) => d.id).sort();
+    assert.equal(docs.length, count, `find and countDocuments must agree for "${q}"`);
+    assert.deepEqual(actualIds, [...expectedIds].sort(), `MongoDB mismatch for "${q}"`);
+    assert.deepEqual(jsIds.sort(), actualIds, `JS matcher vs MongoDB mismatch for "${q}"`);
   }
-});
-
-test('REGRESSION: search `q="is"` uses index OR with 5 IXSCANs (not COLLSCAN)', { skip: !client }, async () => {
-  // The production query shape from db.ts:
-  //   filter.$or = [
-  //     { name:        { $gte: prefix, $lt: upper } },
-  //     ... (5 branches total)
-  //   ];
-  //   cursor.collation({ locale: 'en', strength: 2 });
-  const prefix = 'is';
-  const upper = prefix + '￿';
-  const filter = {
-    $or: [
-      { name:        { $gte: prefix, $lt: upper } },
-      { displayId:   { $gte: prefix, $lt: upper } },
-      { schoolId:    { $gte: prefix, $lt: upper } },
-      { classGroup:  { $gte: prefix, $lt: upper } },
-      { section:     { $gte: prefix, $lt: upper } },
-    ],
-  };
-  const collation = { locale: 'en', strength: 2 };
-
-  const r = await students!.find(filter).collation(collation).explain('executionStats');
-  const exec = r.executionStats || {};
-  const plan = JSON.stringify(r.queryPlanner && r.queryPlanner.winningPlan);
-
-  // 1. The plan MUST use IXSCAN — that's the whole point of the fix.
-  assert.ok(plan.includes('IXSCAN'), `expected IXSCAN in plan, got: ${plan}`);
-  // 2. The plan MUST NOT COLLSCAN — that's the pre-fix bug.
-  assert.ok(!plan.includes('COLLSCAN'), `plan should not COLLSCAN, got: ${plan}`);
-  // 3. The plan MUST use 5 IXSCAN branches (one per $or clause).
-  const ixscanCount = (plan.match(/IXSCAN/g) || []).length;
-  assert.ok(
-    ixscanCount >= REQUIRED_CI_INDEXES.length,
-    `expected ${REQUIRED_CI_INDEXES.length} IXSCANs, got ${ixscanCount}: ${plan}`,
-  );
-  // 4. Docs examined MUST be << 86,402 (the pre-fix bug examined all).
-  //    Allow up to the nReturned as the upper bound; the plan is
-  //    optimal when totalDocsExamined === nReturned.
-  const nReturned = exec.nReturned || 0;
-  const totalDocs = exec.totalDocsExamined || 0;
-  assert.ok(
-    totalDocs < 86_402,
-    `totalDocsExamined=${totalDocs} should be < 86,402 (pre-fix COLLSCAN ceiling), nReturned=${nReturned}`,
-  );
-  // 5. The collation MUST be applied to the index scan (otherwise the
-  //    plan would not use the *ci indexes).
-  assert.ok(plan.includes('"collation"') || plan.includes('collation"'),
-    `expected collation in plan, got: ${plan}`);
-  // 6. Sanity: the query must actually return matches (otherwise the
-  //    test would pass on a degenerate "empty collection" too).
-  assert.ok(nReturned > 0, `nReturned should be > 0 for q="is", got ${nReturned}`);
-});
-
-test('REGRESSION: search `q="is"` WITHOUT collation falls back to COLLSCAN (proves collation is the trigger)', { skip: !client }, async () => {
-  // Negative case: same filter, no collation. This MUST COLLSCAN.
-  // The pre-fix bug had neither indexes nor collation; the post-fix
-  // bug would be indexes but no collation. Either way, COLLSCAN.
-  // Locking this in ensures the collation-on-cursor step doesn't get
-  // dropped in a future refactor.
-  const prefix = 'is';
-  const upper = prefix + '￿';
-  const filter = {
-    $or: [
-      { name:        { $gte: prefix, $lt: upper } },
-      { displayId:   { $gte: prefix, $lt: upper } },
-      { schoolId:    { $gte: prefix, $lt: upper } },
-      { classGroup:  { $gte: prefix, $lt: upper } },
-      { section:     { $gte: prefix, $lt: upper } },
-    ],
-  };
-  const r = await students!.find(filter).explain('executionStats');
-  const plan = JSON.stringify(r.queryPlanner && r.queryPlanner.winningPlan);
-  assert.ok(plan.includes('COLLSCAN'),
-    `without collation, plan should COLLSCAN (this is the bug surface), got: ${plan}`);
-});
-
-test('REGRESSION: search `q="is"` returns matches in single-digit ms', { skip: !client }, async () => {
-  // Wall-clock perf check. The pre-fix COLLSCAN took ~225ms per
-  // search; the post-fix index OR is ~5-10ms. A future regression
-  // (e.g. dropping the indexes) would push this back to 200ms+.
-  // Allow a generous 200ms ceiling to account for cold-start and
-  // Atlas network jitter; a working fix is typically <30ms.
-  const prefix = 'is';
-  const upper = prefix + '￿';
-  const filter = {
-    $or: [
-      { name:        { $gte: prefix, $lt: upper } },
-      { displayId:   { $gte: prefix, $lt: upper } },
-      { schoolId:    { $gte: prefix, $lt: upper } },
-      { classGroup:  { $gte: prefix, $lt: upper } },
-      { section:     { $gte: prefix, $lt: upper } },
-    ],
-  };
-  const collation = { locale: 'en', strength: 2 };
-  // Warm-up: discard the first call's overhead (driver connect, plan cache).
-  await students!.find(filter).collation(collation).limit(1).toArray();
-  // Measured call.
-  const t0 = Date.now();
-  const docs = await students!.find(filter).collation(collation).limit(10).toArray();
-  const elapsed = Date.now() - t0;
-  assert.ok(docs.length > 0, `search returned no docs; test setup is broken`);
-  assert.ok(
-    elapsed < 200,
-    `search took ${elapsed}ms — pre-fix was ~225ms, so anything close to that means we COLLSCAN'd again`,
-  );
-});
-
-test('REGRESSION: case-insensitive match — "IS" returns the same rows as "is"', { skip: !client }, async () => {
-  // The collation strength:2 promise: case differences in the
-  // search term should not change the result set. A future "let's
-  // lower the collation strength" change would break this.
-  const buildFilter = (q: string) => ({
-    $or: [
-      { name:        { $gte: q, $lt: q + '￿' } },
-      { displayId:   { $gte: q, $lt: q + '￿' } },
-      { schoolId:    { $gte: q, $lt: q + '￿' } },
-      { classGroup:  { $gte: q, $lt: q + '￿' } },
-      { section:     { $gte: q, $lt: q + '￿' } },
-    ],
-  });
-  const collation = { locale: 'en', strength: 2 };
-  const lowerIds = (await students!.find(buildFilter('is')).collation(collation).project({ _id: 1 }).toArray())
-    .map((d: any) => d._id.toString()).sort();
-  const upperIds = (await students!.find(buildFilter('IS')).collation(collation).project({ _id: 1 }).toArray())
-    .map((d: any) => d._id.toString()).sort();
-  assert.equal(upperIds.length, lowerIds.length,
-    `"IS" returned ${upperIds.length} rows, "is" returned ${lowerIds.length} — case-sensitivity leaked into the query`);
-  assert.deepEqual(upperIds, lowerIds,
-    'the same set of _ids should match regardless of case');
-});
-
-test.after(async () => {
-  if (client) await client.close();
 });

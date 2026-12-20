@@ -12,19 +12,15 @@ import { ObservationSheetCard } from './ObservationSheetCard';
 interface WorksheetsPanelProps {
   reportsList: EvaluationReport[];
   worksheetsList: Worksheet[];
-  students: Student[];
   currentUser: User;
   token: string;
-  refreshStudents: () => void;
 }
 
 export const WorksheetsPanel: React.FC<WorksheetsPanelProps> = ({
   reportsList,
   worksheetsList,
-  students,
   currentUser,
   token,
-  refreshStudents,
 }) => {
     // Real data: each row is a real Worksheet generation record (created
     // when a teacher runs the Bulk Diagnostic Generator — see
@@ -70,6 +66,10 @@ export const WorksheetsPanel: React.FC<WorksheetsPanelProps> = ({
     // now live in the destination they conceptually belong to.
     const [classes, setClasses] = useState<ClassGroup[]>([]);
     const [activeClass, setActiveClass] = useState<ClassGroup | null>(null);
+    const [classStudents, setClassStudents] = useState<Student[]>([]);
+    const [classStudentsLoading, setClassStudentsLoading] = useState(false);
+    const [rosterRefreshVersion, setRosterRefreshVersion] = useState(0);
+    const refreshStudents = () => setRosterRefreshVersion(version => version + 1);
 
     // Sub-view state: when either of these is set we render the full-screen
     // sub-component instead of the panel overview, with a back button on each.
@@ -103,9 +103,54 @@ export const WorksheetsPanel: React.FC<WorksheetsPanelProps> = ({
       fetchClasses();
     }, [token]);
 
-    const classStudents = activeClass
-      ? students.filter(s => s.classGroup === activeClass.className && s.section === activeClass.section)
-      : [];
+    // The class workflows need every student in the selected class, but not
+    // every student in every assigned school. Fetch bounded API pages and
+    // materialize only this class for the batch/personalization actions.
+    useEffect(() => {
+      if (!activeClass) {
+        setClassStudents([]);
+        setClassStudentsLoading(false);
+        return;
+      }
+      let cancelled = false;
+      setClassStudents([]);
+      setClassStudentsLoading(true);
+      const loadClassRoster = async () => {
+        const collected: Student[] = [];
+        let offset = 0;
+        let total = Number.POSITIVE_INFINITY;
+        while (offset < total) {
+          const params = new URLSearchParams({
+            limit: '200',
+            offset: String(offset),
+            sort: 'latest',
+            classGroup: activeClass.className,
+            section: activeClass.section,
+            schoolId: activeClass.schoolId,
+          });
+          const response = await apiFetch('/api/students?' + params.toString(), {
+            headers: { Authorization: 'Bearer ' + token },
+          });
+          if (!response.ok) throw new Error('Unable to load the selected class roster');
+          const pageRows = await response.json();
+          if (!Array.isArray(pageRows)) throw new Error('Unexpected class roster response');
+          collected.push(...pageRows as Student[]);
+          total = Number(response.headers.get('X-Total-Count') || collected.length);
+          offset += pageRows.length;
+          if (pageRows.length === 0) break;
+        }
+        if (!cancelled) setClassStudents(collected);
+      };
+      loadClassRoster()
+        .catch(error => {
+          if (!cancelled) {
+            console.error(error);
+            setClassStudents([]);
+          }
+        })
+        .finally(() => { if (!cancelled) setClassStudentsLoading(false); });
+      return () => { cancelled = true; };
+    }, [activeClass?.id, activeClass?.className, activeClass?.section, activeClass?.schoolId, token, rosterRefreshVersion]);
 
     // "Generate Batch" — sends every placed student's id to the backend, which
     // forwards it to the Levels_backend service. Same handler the dashboard
@@ -274,7 +319,7 @@ export const WorksheetsPanel: React.FC<WorksheetsPanelProps> = ({
                 </select>
               )}
               <span className="text-xs font-mono font-bold px-2 py-1 rounded bg-green-50 dark:bg-green-950/40 text-green-700 dark:text-green-400 border border-green-200 dark:border-green-800">
-                {classStudents.filter(s => s.levelHistory.length > 0).length} Placed
+                {classStudentsLoading ? 'Loading…' : classStudents.filter(s => s.levelHistory.length > 0).length + ' Placed'}
               </span>
             </div>
           </div>
@@ -283,7 +328,7 @@ export const WorksheetsPanel: React.FC<WorksheetsPanelProps> = ({
             <button
               type="button"
               onClick={handleGenerateLevelBatch}
-              disabled={levelBulkLoading || !activeClass}
+              disabled={levelBulkLoading || classStudentsLoading || !activeClass}
               className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs font-mono px-4 py-2.5 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {levelBulkLoading ? (
@@ -353,9 +398,9 @@ export const WorksheetsPanel: React.FC<WorksheetsPanelProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <button
             onClick={() => setShowPersonalizationPortal(true)}
-            disabled={classes.length === 0}
+            disabled={classes.length === 0 || classStudentsLoading || !activeClass}
             className="bg-slate-900 hover:bg-slate-800 text-white font-mono font-semibold text-xs py-4 rounded-xl transition-colors shadow cursor-pointer animate-pulse disabled:opacity-50 disabled:cursor-not-allowed"
-            title={classes.length === 0 ? 'No classes available' : 'Open the Personalized Worksheet Management flow for the selected class'}
+            title={classes.length === 0 ? 'No classes available' : classStudentsLoading ? 'Loading the selected class roster' : 'Open the Personalized Worksheet Management flow for the selected class'}
           >
             📄 Open Personalization Portal
           </button>
