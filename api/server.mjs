@@ -23983,7 +23983,7 @@ var require_application = __commonJS({
   "../../node_modules/express/lib/application.js"(exports, module) {
     "use strict";
     var finalhandler = require_finalhandler();
-    var Router7 = require_router();
+    var Router8 = require_router();
     var methods = require_methods();
     var middleware = require_init();
     var query = require_query();
@@ -24048,7 +24048,7 @@ var require_application = __commonJS({
     };
     app.lazyrouter = function lazyrouter() {
       if (!this._router) {
-        this._router = new Router7({
+        this._router = new Router8({
           caseSensitive: this.enabled("case sensitive routing"),
           strict: this.enabled("strict routing")
         });
@@ -25912,7 +25912,7 @@ var require_express = __commonJS({
     var mixin = require_merge_descriptors();
     var proto = require_application();
     var Route = require_route();
-    var Router7 = require_router();
+    var Router8 = require_router();
     var req = require_request();
     var res = require_response();
     exports = module.exports = createApplication;
@@ -25935,7 +25935,7 @@ var require_express = __commonJS({
     exports.request = req;
     exports.response = res;
     exports.Route = Route;
-    exports.Router = Router7;
+    exports.Router = Router8;
     exports.json = bodyParser.json;
     exports.query = require_query();
     exports.raw = bodyParser.raw;
@@ -74901,7 +74901,7 @@ var require_lib5 = __commonJS({
 var import_bcryptjs3 = __toESM(require_bcryptjs(), 1);
 
 // src/app.ts
-var import_express7 = __toESM(require_express2(), 1);
+var import_express8 = __toESM(require_express2(), 1);
 
 // src/auth.ts
 var import_bcryptjs = __toESM(require_bcryptjs(), 1);
@@ -78932,12 +78932,80 @@ function contentRoutes(repos2) {
   return router;
 }
 
+// src/routes/ladder.ts
+var import_express4 = __toESM(require_express2(), 1);
+var IMAGE_URI = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+var MAX_IMAGE_CHARS = 2e5;
+var MAX_SKILL = 40;
+function skillOf(value) {
+  if (value === void 0 || value === null) return "";
+  if (typeof value !== "string" || value.trim().length > MAX_SKILL) throw new HttpError(400, `skill must be text of at most ${MAX_SKILL} characters.`);
+  return value.trim();
+}
+function ladderRoutes(repos2) {
+  const router = (0, import_express4.Router)();
+  router.use("/ladder", requireRole("superadmin"));
+  router.get("/ladder/tracks", handler(async (_req, res) => {
+    res.json({ tracks: await repos2.ladder.tracks() });
+  }));
+  router.post("/ladder/tracks", handler(async (req, res) => {
+    res.status(201).json({ track: await repos2.ladder.addTrack(requireString(req.body?.name, "name", 80)) });
+  }));
+  router.patch("/ladder/tracks/:id", handler(async (req, res) => {
+    const id = String(req.params.id);
+    const patch = {};
+    if (req.body?.name !== void 0) patch.name = requireString(req.body.name, "name", 80);
+    if (req.body?.order !== void 0) {
+      const order = req.body.order;
+      if (!Array.isArray(order) || order.some((x) => typeof x !== "string")) throw new HttpError(400, "order must be a list of sheet ids.");
+      const current = (await repos2.ladder.tracks()).find((t) => t.id === id);
+      if (!current) throw new HttpError(404, "Track not found.");
+      const same = order.length === current.order.length && new Set(order).size === order.length && order.every((x) => current.order.includes(x));
+      if (!same) throw new HttpError(400, "order must list every sheet of the track exactly once.");
+      patch.order = order;
+    }
+    const track = await repos2.ladder.updateTrack(id, patch);
+    if (!track) throw new HttpError(404, "Track not found.");
+    res.json({ track });
+  }));
+  router.delete("/ladder/tracks/:id", handler(async (req, res) => {
+    if (!await repos2.ladder.removeTrack(String(req.params.id))) throw new HttpError(404, "Track not found.");
+    res.status(204).end();
+  }));
+  router.get("/ladder/tracks/:id/sheets", handler(async (req, res) => {
+    const id = String(req.params.id);
+    const track = (await repos2.ladder.tracks()).find((t) => t.id === id);
+    if (!track) throw new HttpError(404, "Track not found.");
+    const byId = new Map((await repos2.ladder.sheets(id)).map((s) => [s.id, s]));
+    const ordered = track.order.map((x) => byId.get(x)).filter((s) => !!s);
+    const listed = new Set(ordered.map((s) => s.id));
+    res.json({ sheets: [...ordered, ...[...byId.values()].filter((s) => !listed.has(s.id))] });
+  }));
+  router.post("/ladder/tracks/:id/sheets", handler(async (req, res) => {
+    const image = req.body?.image;
+    if (typeof image !== "string" || !IMAGE_URI.test(image) || image.length > MAX_IMAGE_CHARS) throw new HttpError(400, "image must be a small JPEG, PNG or WebP picture.");
+    const sheet = await repos2.ladder.addSheet({ trackId: String(req.params.id), name: requireString(req.body?.name, "name", 200), skill: skillOf(req.body?.skill), image });
+    if (!sheet) throw new HttpError(404, "Track not found.");
+    res.status(201).json({ sheet });
+  }));
+  router.patch("/ladder/sheets/:id", handler(async (req, res) => {
+    const sheet = await repos2.ladder.updateSheet(String(req.params.id), { skill: skillOf(req.body?.skill) });
+    if (!sheet) throw new HttpError(404, "Sheet not found.");
+    res.json({ sheet });
+  }));
+  router.delete("/ladder/sheets/:id", handler(async (req, res) => {
+    if (!await repos2.ladder.removeSheet(String(req.params.id))) throw new HttpError(404, "Sheet not found.");
+    res.status(204).end();
+  }));
+  return router;
+}
+
 // src/routes/people.ts
 var import_bcryptjs2 = __toESM(require_bcryptjs(), 1);
-var import_express4 = __toESM(require_express2(), 1);
+var import_express5 = __toESM(require_express2(), 1);
 var EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 function peopleRoutes(repos2, cfg) {
-  const router = (0, import_express4.Router)();
+  const router = (0, import_express5.Router)();
   router.get("/schools", handler(async (req, res) => {
     const user = req.user;
     const all = await repos2.schools.list();
@@ -78986,9 +79054,9 @@ function peopleRoutes(repos2, cfg) {
 }
 
 // src/routes/roster.ts
-var import_express5 = __toESM(require_express2(), 1);
+var import_express6 = __toESM(require_express2(), 1);
 function rosterRoutes(repos2) {
-  const router = (0, import_express5.Router)();
+  const router = (0, import_express6.Router)();
   router.get("/classes", handler(async (req, res) => {
     const all = await repos2.classes.list();
     res.json({ classes: all.filter((c) => canAccessClass(req.user, c)) });
@@ -79018,7 +79086,7 @@ function rosterRoutes(repos2) {
 }
 
 // src/routes/worksheets.ts
-var import_express6 = __toESM(require_express2(), 1);
+var import_express7 = __toESM(require_express2(), 1);
 
 // src/services/qrReader.ts
 import { Worker } from "node:worker_threads";
@@ -79125,7 +79193,7 @@ var MAX_IMAGE_BASE64_CHARS = 8e6;
 var IMAGE_TYPES = ["image/jpeg", "image/png"];
 var MAX_PRINTED_COPIES = 200;
 function worksheetRoutes(repos2, sheets, limits, reader2, qrReader = readQrInThread) {
-  const router = (0, import_express6.Router)();
+  const router = (0, import_express7.Router)();
   router.get("/classes/:id/worksheet", handler(async (req, res) => {
     const cls = await loadClass(repos2, String(req.params.id), req.user);
     const q = req.query;
@@ -79309,10 +79377,10 @@ function createSheetService(repos2, bank) {
 var DEFAULT_LIMITS = { jsonBodyMb: 1, scanBodyMb: 9, loginPer15Min: 20, scanPerHour: 120 };
 function createApp({ repos: repos2, auth, bank = loadQuestionBank(), reader: reader2, qrReader = readQrInThread, limits: given, checkStore: checkStore2, version = "dev" }) {
   const limits = { ...DEFAULT_LIMITS, ...given };
-  const app = (0, import_express7.default)();
+  const app = (0, import_express8.default)();
   app.disable("x-powered-by");
-  app.use("/api/classes/:id/scan", import_express7.default.json({ limit: `${limits.scanBodyMb}mb` }));
-  app.use(import_express7.default.json({ limit: `${limits.jsonBodyMb}mb` }));
+  app.use("/api/classes/:id/scan", import_express8.default.json({ limit: `${limits.scanBodyMb}mb` }));
+  app.use(import_express8.default.json({ limit: `${limits.jsonBodyMb}mb` }));
   const requireLogin = authenticate(repos2, auth);
   app.get("/api/health", async (_req, res) => {
     try {
@@ -79330,6 +79398,7 @@ function createApp({ repos: repos2, auth, bank = loadQuestionBank(), reader: rea
     classRoutes(repos2, bank),
     worksheetRoutes(repos2, createSheetService(repos2, bank), { scanPerHour: limits.scanPerHour }, reader2, qrReader),
     contentRoutes(repos2),
+    ladderRoutes(repos2),
     peopleRoutes(repos2, auth)
   );
   app.use("/api", (_req, res) => {
@@ -79425,6 +79494,8 @@ function createMongoStore(db, close = async () => {
   const printedSheets = db.collection("printedSheets");
   const levels = db.collection("levels");
   const questions = db.collection("questions");
+  const ladderTracks = db.collection("ladderTracks");
+  const ladderSheets = db.collection("ladderSheets");
   const repos2 = {
     users: {
       async byEmail(email) {
@@ -79557,6 +79628,51 @@ function createMongoStore(db, close = async () => {
       async byClass(classId) {
         return (await printedSheets.find({ classId }).sort({ createdAt: -1 }).toArray()).map((d) => fromDoc(d));
       }
+    },
+    ladder: {
+      async tracks() {
+        return (await ladderTracks.find().sort({ _id: 1 }).toArray()).map((d) => fromDoc(d));
+      },
+      async addTrack(name) {
+        const created = { id: `lt_${crypto.randomUUID()}`, name, order: [] };
+        await ladderTracks.insertOne(toDoc(created));
+        return created;
+      },
+      async updateTrack(id, patch) {
+        const set = {};
+        if (patch.name !== void 0) set.name = patch.name;
+        if (patch.order !== void 0) set.order = patch.order;
+        const doc = await ladderTracks.findOneAndUpdate({ _id: id }, { $set: set }, { returnDocument: "after" });
+        return doc ? fromDoc(doc) : void 0;
+      },
+      async removeTrack(id) {
+        const gone = await ladderTracks.deleteOne({ _id: id });
+        if (gone.deletedCount === 0) return false;
+        await ladderSheets.deleteMany({ trackId: id });
+        return true;
+      },
+      async sheets(trackId) {
+        return (await ladderSheets.find({ trackId }).sort({ _id: 1 }).toArray()).map((d) => fromDoc(d));
+      },
+      async addSheet(sheet) {
+        const created = { ...sheet, id: `ls_${crypto.randomUUID()}` };
+        const claimed = await ladderTracks.updateOne({ _id: sheet.trackId }, { $push: { order: created.id } });
+        if (claimed.matchedCount === 0) return void 0;
+        await ladderSheets.insertOne(toDoc(created));
+        return created;
+      },
+      async updateSheet(id, patch) {
+        const set = {};
+        if (patch.skill !== void 0) set.skill = patch.skill;
+        const doc = await ladderSheets.findOneAndUpdate({ _id: id }, { $set: set }, { returnDocument: "after" });
+        return doc ? fromDoc(doc) : void 0;
+      },
+      async removeSheet(id) {
+        const doc = await ladderSheets.findOneAndDelete({ _id: id });
+        if (!doc) return false;
+        await ladderTracks.updateOne({ _id: doc.trackId }, { $pull: { order: id } });
+        return true;
+      }
     }
   };
   return {
@@ -79585,6 +79701,7 @@ function createMongoStore(db, close = async () => {
       await printedSheets.createIndex({ classId: 1, createdAt: -1 });
       await levels.createIndex({ levelNumber: 1 }, { unique: true });
       await questions.createIndex({ levelNumber: 1, status: 1 });
+      await ladderSheets.createIndex({ trackId: 1 });
     },
     async ping() {
       await db.command({ ping: 1 });
@@ -79661,6 +79778,9 @@ function memoryRepos(seed = {}) {
   const levels = levelRows();
   const questions = [...seed.questions ?? []];
   let nextQuestionId = questions.length + 1;
+  const ladderTracks = [];
+  const ladderSheets = [];
+  let nextLadderId = 1;
   let nextUserId = users.length + 1;
   let nextSchoolId = schools.length + 1;
   return {
@@ -79782,6 +79902,55 @@ function memoryRepos(seed = {}) {
       },
       async byClass(classId) {
         return printedSheets.filter((s) => s.classId === classId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      }
+    },
+    ladder: {
+      async tracks() {
+        return ladderTracks.map((t) => ({ ...t, order: [...t.order] }));
+      },
+      async addTrack(name) {
+        const created = { id: `lt_${nextLadderId++}`, name, order: [] };
+        ladderTracks.push(created);
+        return { ...created };
+      },
+      async updateTrack(id, patch) {
+        const t = ladderTracks.find((x) => x.id === id);
+        if (!t) return void 0;
+        if (patch.name !== void 0) t.name = patch.name;
+        if (patch.order !== void 0) t.order = [...patch.order];
+        return { ...t, order: [...t.order] };
+      },
+      async removeTrack(id) {
+        const i = ladderTracks.findIndex((x) => x.id === id);
+        if (i < 0) return false;
+        ladderTracks.splice(i, 1);
+        for (let k = ladderSheets.length - 1; k >= 0; k--) if (ladderSheets[k].trackId === id) ladderSheets.splice(k, 1);
+        return true;
+      },
+      async sheets(trackId) {
+        return ladderSheets.filter((s) => s.trackId === trackId).map((s) => ({ ...s }));
+      },
+      async addSheet(sheet) {
+        const t = ladderTracks.find((x) => x.id === sheet.trackId);
+        if (!t) return void 0;
+        const created = { ...sheet, id: `ls_${nextLadderId++}` };
+        ladderSheets.push(created);
+        t.order.push(created.id);
+        return { ...created };
+      },
+      async updateSheet(id, patch) {
+        const s = ladderSheets.find((x) => x.id === id);
+        if (!s) return void 0;
+        if (patch.skill !== void 0) s.skill = patch.skill;
+        return { ...s };
+      },
+      async removeSheet(id) {
+        const i = ladderSheets.findIndex((x) => x.id === id);
+        if (i < 0) return false;
+        const [gone] = ladderSheets.splice(i, 1);
+        const t = ladderTracks.find((x) => x.id === gone.trackId);
+        if (t) t.order = t.order.filter((x) => x !== id);
+        return true;
       }
     }
   };

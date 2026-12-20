@@ -34714,6 +34714,8 @@ function createMongoStore(db, close = async () => {
   const printedSheets = db.collection("printedSheets");
   const levels = db.collection("levels");
   const questions = db.collection("questions");
+  const ladderTracks = db.collection("ladderTracks");
+  const ladderSheets = db.collection("ladderSheets");
   const repos = {
     users: {
       async byEmail(email2) {
@@ -34846,6 +34848,51 @@ function createMongoStore(db, close = async () => {
       async byClass(classId) {
         return (await printedSheets.find({ classId }).sort({ createdAt: -1 }).toArray()).map((d) => fromDoc(d));
       }
+    },
+    ladder: {
+      async tracks() {
+        return (await ladderTracks.find().sort({ _id: 1 }).toArray()).map((d) => fromDoc(d));
+      },
+      async addTrack(name2) {
+        const created = { id: `lt_${crypto.randomUUID()}`, name: name2, order: [] };
+        await ladderTracks.insertOne(toDoc(created));
+        return created;
+      },
+      async updateTrack(id, patch) {
+        const set = {};
+        if (patch.name !== void 0) set.name = patch.name;
+        if (patch.order !== void 0) set.order = patch.order;
+        const doc = await ladderTracks.findOneAndUpdate({ _id: id }, { $set: set }, { returnDocument: "after" });
+        return doc ? fromDoc(doc) : void 0;
+      },
+      async removeTrack(id) {
+        const gone = await ladderTracks.deleteOne({ _id: id });
+        if (gone.deletedCount === 0) return false;
+        await ladderSheets.deleteMany({ trackId: id });
+        return true;
+      },
+      async sheets(trackId) {
+        return (await ladderSheets.find({ trackId }).sort({ _id: 1 }).toArray()).map((d) => fromDoc(d));
+      },
+      async addSheet(sheet) {
+        const created = { ...sheet, id: `ls_${crypto.randomUUID()}` };
+        const claimed = await ladderTracks.updateOne({ _id: sheet.trackId }, { $push: { order: created.id } });
+        if (claimed.matchedCount === 0) return void 0;
+        await ladderSheets.insertOne(toDoc(created));
+        return created;
+      },
+      async updateSheet(id, patch) {
+        const set = {};
+        if (patch.skill !== void 0) set.skill = patch.skill;
+        const doc = await ladderSheets.findOneAndUpdate({ _id: id }, { $set: set }, { returnDocument: "after" });
+        return doc ? fromDoc(doc) : void 0;
+      },
+      async removeSheet(id) {
+        const doc = await ladderSheets.findOneAndDelete({ _id: id });
+        if (!doc) return false;
+        await ladderTracks.updateOne({ _id: doc.trackId }, { $pull: { order: id } });
+        return true;
+      }
     }
   };
   return {
@@ -34874,6 +34921,7 @@ function createMongoStore(db, close = async () => {
       await printedSheets.createIndex({ classId: 1, createdAt: -1 });
       await levels.createIndex({ levelNumber: 1 }, { unique: true });
       await questions.createIndex({ levelNumber: 1, status: 1 });
+      await ladderSheets.createIndex({ trackId: 1 });
     },
     async ping() {
       await db.command({ ping: 1 });
