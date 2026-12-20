@@ -50,16 +50,17 @@ const jwt = (await import('jsonwebtoken')).default;
 await dbStore.init();
 
 // ─── Spying on certification eligibility ─────────────────────────────────────
-// runCertificationEligibility begins by fetching the student's latest concept
-// mastery from dbStore (dbStore.getLatestConceptMastery). Since dbStore is an
-// object singleton, we can spy on getLatestConceptMastery to record when
-// certification evaluation is triggered for a student.
-const origGetLatestMastery = dbStore.getLatestConceptMastery.bind(dbStore);
+// runCertificationEligibility checks dbStore.getCertificationByStudentClassLevel
+// after validating the student class scope and core concept requirements. Spying
+// on getCertificationByStudentClassLevel verifies whether End-of-year (and only
+// End-of-year) triggers certification evaluation without relying on legacy
+// strand mastery lookups.
+const origGetCertByStudentClassLevel = dbStore.getCertificationByStudentClassLevel.bind(dbStore);
 let certCalls: string[] = [];
 
-dbStore.getLatestConceptMastery = async (id: string) => {
+dbStore.getCertificationByStudentClassLevel = async (id: string, classNumber: number, level: number) => {
   certCalls.push(id);
-  return origGetLatestMastery(id);
+  return origGetCertByStudentClassLevel(id, classNumber, level);
 };
 
 async function waitForAsyncTasks(ms = 60) {
@@ -168,7 +169,7 @@ async function createWorksheet(cycle?: typeof CYCLE_NAMES[number]): Promise<stri
 // ─── Cleanup ────────────────────────────────────────────────────────────────
 
 after(async () => {
-  dbStore.getLatestConceptMastery = origGetLatestMastery;
+  dbStore.getCertificationByStudentClassLevel = origGetCertByStudentClassLevel;
   await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   process.chdir(originalCwd);
   fs.rmSync(scratchDir, { recursive: true, force: true });
@@ -320,13 +321,12 @@ test('Revoked certificate handling: End-of-year logs audit event and does not ov
     classNumber: 3,
     level: 91,
     decisionSnapshot: {
-      outcome: 'not_eligible',
+      outcome: 'incomplete',
       evaluatedAt: now,
       classNumber: 3,
       level: 91,
-      metTopics: [],
-      missingTopics: [],
-      unassessedTopics: [],
+      conceptLevels: {},
+      unassessedConcepts: ['S6.4'],
     },
     status: 'revoked',
     version: 1,

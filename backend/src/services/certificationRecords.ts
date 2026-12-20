@@ -53,18 +53,38 @@ export async function runCertificationEligibilityForStudent(
   const core = requirements.filter(requirement => requirement.isCore);
   if (core.length === 0) return;
 
+  const existing = await dbStore.getCertificationByStudentClassLevel(
+    student.id,
+    classNumber,
+    level
+  );
+
+  if (existing?.status === 'revoked') {
+    try {
+      await dbStore.addLog({
+        id: 'log_revoked_' + Date.now(),
+        timestamp: new Date().toISOString(),
+        schoolId: student.schoolId,
+        schoolName: 'GPS',
+        userId: 'system',
+        userEmail: 'system@fln.org',
+        userRole: UserRole.SUPERADMIN,
+        activityType: 'verify',
+        status: 'Success',
+        details: `[certification] new evaluation evidence arrived for REVOKED cert ${existing.id} (student ${student.id}, class ${classNumber}, level ${level}); ignoring. Review admin override.`,
+      });
+    } catch (logErr) {
+      console.error('[certification] revoked-cert log failed', logErr);
+    }
+    return;
+  }
+
   // #838 supplies the evidence resolver. Do not convert legacy topic strings
   // (e.g. "Number Sense") into concept ids: that would fabricate evidence.
   // An explicit not_yet_assessed value is still evidence that this concept was
   // considered, so only an entirely empty input is treated as "no trigger".
   if (Object.keys(levels).length === 0) return;
   const decision = decideCertification(core, levels, evaluatedAt);
-
-  const existing = await dbStore.getCertificationByStudentClassLevel(
-    student.id,
-    classNumber,
-    level
-  );
 
   if (!existing) {
     if (decision.outcome === 'complete') {
@@ -82,26 +102,6 @@ export async function runCertificationEligibilityForStudent(
         createdAt: now,
         updatedAt: now,
       });
-    }
-    return;
-  }
-
-  if (existing.status === 'revoked') {
-    try {
-      await dbStore.addLog({
-        id: 'log_revoked_' + Date.now(),
-        timestamp: new Date().toISOString(),
-        schoolId: student.schoolId,
-        schoolName: 'GPS',
-        userId: 'system',
-        userEmail: 'system@fln.org',
-        userRole: UserRole.SUPERADMIN,
-        activityType: 'verify',
-        status: 'Success',
-        details: `[certification] new evaluation evidence arrived for REVOKED cert ${existing.id} (student ${student.id}, class ${classNumber}, level ${level}); ignoring. Review admin override.`,
-      });
-    } catch (logErr) {
-      console.error('[certification] revoked-cert log failed', logErr);
     }
     return;
   }
