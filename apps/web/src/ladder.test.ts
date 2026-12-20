@@ -99,3 +99,23 @@ describe('exportMap and byFileName', () => {
     assert.deepStrictEqual(['w10.jpg', 'w2.jpg', 'w1.jpg'].sort(byFileName), ['w1.jpg', 'w2.jpg', 'w10.jpg']);
   });
 });
+
+describe('untagged sheets matched by position', () => {
+  const m = (byPosition: boolean): LadderModel => ({
+    byPosition,
+    tracks: [{ id: 'A', name: 'A', order: ['a1', 'a2', 'a3'] }, { id: 'B', name: 'B', order: ['b1', 'b2', 'b3'] }],
+    sheets: Object.fromEntries([sheet('a1', ''), sheet('a2', ''), sheet('a3', 'S'), sheet('b1', ''), sheet('b2', ''), sheet('b3', 'S')].map(s => [s.id, s])),
+  });
+  it('is off by default: no alternate without a skill', () => {
+    assert.strictEqual(alternateFor(m(false), 'a2'), null);
+    assert.strictEqual(ruleFor(m(false), 'a2').failKind, 'step back');
+  });
+  it('when on, picks the untagged sheet at the nearest position on another track', () => {
+    assert.strictEqual(alternateFor(m(true), 'a2'), 'b2');
+    assert.deepStrictEqual(ruleFor(m(true), 'a2'), { pass: 'a3', fail: 'b2', failKind: 'position match' });
+  });
+  it('never mixes tagged and untagged sheets', () => {
+    assert.strictEqual(alternateFor(m(true), 'a3'), 'b3');
+    assert.notStrictEqual(alternateFor(m(true), 'a1'), 'b3');
+  });
+});

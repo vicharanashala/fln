@@ -7,7 +7,12 @@
  */
 export interface LadderSheetInfo { id: string; name: string; skill: string }
 export interface LadderTrackInfo { id: string; name: string; order: string[] }
-export interface LadderModel { tracks: LadderTrackInfo[]; sheets: Record<string, LadderSheetInfo> }
+export interface LadderModel {
+  tracks: LadderTrackInfo[];
+  sheets: Record<string, LadderSheetInfo>;
+  /** When on, a sheet with no skill is matched to the untagged sheet at the nearest position on another track. */
+  byPosition?: boolean;
+}
 
 export interface Place { track: LadderTrackInfo; index: number }
 
@@ -24,14 +29,14 @@ const relative = (p: Place) => p.index / Math.max(1, p.track.order.length - 1);
 /** The nearest sheet (by position along its track) on another track with the same skill, never one in `exclude`. */
 export function alternateFor(model: LadderModel, sheetId: string, exclude: ReadonlySet<string> = new Set()): string | null {
   const here = placeOf(model, sheetId);
-  const skill = model.sheets[sheetId]?.skill;
-  if (!here || !skill) return null;
+  const skill = model.sheets[sheetId]?.skill ?? '';
+  if (!here || (!skill && !model.byPosition)) return null;
   let best: string | null = null;
   let bestDistance = Infinity;
   for (const track of model.tracks) {
     if (track.id === here.track.id) continue;
     track.order.forEach((id, index) => {
-      if (model.sheets[id]?.skill !== skill || exclude.has(id)) return;
+      if ((model.sheets[id]?.skill ?? '') !== skill || exclude.has(id)) return;
       const distance = Math.abs(relative({ track, index }) - relative(here));
       if (distance < bestDistance) { bestDistance = distance; best = id; }
     });
@@ -39,7 +44,7 @@ export function alternateFor(model: LadderModel, sheetId: string, exclude: Reado
   return best;
 }
 
-export type FailKind = 'alternate' | 'step back' | 'teacher';
+export type FailKind = 'alternate' | 'position match' | 'step back' | 'teacher';
 export interface SheetRule { pass: string | null; fail: string | null; failKind: FailKind }
 
 /** What happens after a right and after a wrong answer, before any history (the table in the map). */
@@ -48,7 +53,7 @@ export function ruleFor(model: LadderModel, sheetId: string): SheetRule {
   if (!here) return { pass: null, fail: null, failKind: 'teacher' };
   const alternate = alternateFor(model, sheetId);
   const previous = here.track.order[here.index - 1] ?? null;
-  return { pass: here.track.order[here.index + 1] ?? null, fail: alternate ?? previous, failKind: alternate ? 'alternate' : previous ? 'step back' : 'teacher' };
+  return { pass: here.track.order[here.index + 1] ?? null, fail: alternate ?? previous, failKind: alternate ? (model.sheets[sheetId].skill ? 'alternate' : 'position match') : previous ? 'step back' : 'teacher' };
 }
 
 /** Skills that appear on one track only: a wrong answer there has no alternate. */

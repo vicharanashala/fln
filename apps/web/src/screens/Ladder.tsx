@@ -34,6 +34,7 @@ export function Ladder({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
   const [skipRule, setSkipRule] = useState(true);
+  const [byPosition, setByPosition] = useState(true);
 
   const fail = useCallback((e: unknown) => {
     if (e instanceof ApiError && e.status === 401) { onUnauthorized(); return; }
@@ -56,7 +57,8 @@ export function Ladder({ onUnauthorized }: { onUnauthorized: () => void }) {
   const model: LadderModel = useMemo(() => ({
     tracks: tracks.map(t => ({ id: t.id, name: t.name, order: t.order.filter(id => sheets[id]) })),
     sheets,
-  }), [tracks, sheets]);
+    byPosition,
+  }), [tracks, sheets, byPosition]);
 
   if (loading) return <p className="muted">Loading…</p>;
   const total = Object.keys(sheets).length;
@@ -72,7 +74,7 @@ export function Ladder({ onUnauthorized }: { onUnauthorized: () => void }) {
         <button type="button" className={tab === 'try' ? 'on' : ''} onClick={() => setTab('try')}>3 · Try it as a child</button>
       </div>
       {tab === 'sheets' && <SheetsTab tracks={tracks} sheets={sheets} selected={selected} setSelected={setSelected} setTracks={setTracks} setSheets={setSheets} setMessage={setMessage} fail={fail} reload={loadAll} />}
-      {tab === 'map' && <MapTab model={model} skipRule={skipRule} setSkipRule={setSkipRule} images={sheets} />}
+      {tab === 'map' && <MapTab model={model} skipRule={skipRule} setSkipRule={setSkipRule} byPosition={byPosition} setByPosition={setByPosition} images={sheets} />}
       {tab === 'try' && <TryTab model={model} skipRule={skipRule} images={sheets} />}
     </div>
   );
@@ -220,7 +222,7 @@ function SheetsTab({ tracks, sheets, selected, setSelected, setTracks, setSheets
   );
 }
 
-function MapTab({ model, skipRule, setSkipRule, images }: { model: LadderModel; skipRule: boolean; setSkipRule: (v: boolean) => void; images: Record<string, LadderSheet> }) {
+function MapTab({ model, skipRule, setSkipRule, byPosition, setByPosition, images }: { model: LadderModel; skipRule: boolean; setSkipRule: (v: boolean) => void; byPosition: boolean; setByPosition: (v: boolean) => void; images: Record<string, LadderSheet> }) {
   const [json, setJson] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const all = Object.values(model.sheets);
@@ -237,6 +239,7 @@ function MapTab({ model, skipRule, setSkipRule, images }: { model: LadderModel; 
           <li><strong>No such sheet</strong>: step back one sheet on the same track. On the first sheet: teacher help.</li>
         </ol>
         <label className="check"><input type="checkbox" checked={skipRule} onChange={e => setSkipRule(e.target.checked)} /> Skip rule (two right in a row skip one sheet)</label>
+        <label className="check"><input type="checkbox" checked={byPosition} onChange={e => setByPosition(e.target.checked)} /> Match sheets with no skill tag by position (a guess: the untagged sheet at the same place on another track)</label>
         <p><button type="button" className="primary" onClick={() => { setJson(JSON.stringify(exportMap(model, skipRule), null, 1)); setCopied(null); }}>Show map as JSON</button></p>
         {json !== null && (
           <>
@@ -245,7 +248,7 @@ function MapTab({ model, skipRule, setSkipRule, images }: { model: LadderModel; 
           </>
         )}
       </div>
-      {untagged > 0 && <p className="warn">{untagged} sheet(s) have no skill tag. They still move forward on their track, but a wrong answer there can only step back, because no alternate can be found without a skill.</p>}
+      {untagged > 0 && <p className="warn">{untagged} sheet(s) have no skill tag. {byPosition ? 'They are matched by position on another track, which is only a guess: tag them with a skill to make the match exact.' : 'They still move forward on their track, but a wrong answer there can only step back, because no alternate can be found without a skill.'}</p>}
       {model.tracks.length < 2 && all.length > 0 && <p className="warn">With one track there are no alternates, so a wrong answer always steps back. Add a second track covering the same skills to get real branching.</p>}
       {model.tracks.length > 1 && single.length > 0 && <p className="warn">Skills on one track only (no alternate to send a child to): {single.join(', ')}.</p>}
       <div className="card">
