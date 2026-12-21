@@ -2,8 +2,8 @@
  * PDF downloads for the worksheet ladder: one track, one skill, or everything. Made in the browser with no library:
  * the pictures are already JPEGs, and a PDF can hold a JPEG as it is.
  *
- * The ladder keeps each sheet as a small picture (about 260 px wide), so a page is a contact sheet, 4 x 3 sheets,
- * each labelled with its track, position and skill. At that size a sheet prints about 125 pt wide, which is still sharp.
+ * The ladder keeps each sheet as a small picture (about 260 px wide), so each sheet gets a page of its own,
+ * labelled with its track, position and skill. Because the stored picture is small, a sheet enlarged to a full page looks soft.
  */
 import type { LadderModel } from './ladder';
 
@@ -13,11 +13,12 @@ export interface PdfSection { title: string; items: PdfItem[] }
 const PAGE_W = 595;
 const PAGE_H = 842;
 const MARGIN = 36;
-const COLS = 4;
-const ROWS = 3;
+const COLS = 1;
+const ROWS = 1;
 const HEADER = 44;
 const FOOTER = 28;
-const CAPTION = 24;
+const CAPTION = 34;
+const CAP_SIZE = 11;
 
 /** Width and height of a JPEG, read from its start-of-frame marker; null when the bytes are not a JPEG. */
 export function jpegSize(b: Uint8Array): { width: number; height: number } | null {
@@ -66,7 +67,7 @@ export function paginate(sections: PdfSection[]): Page[] {
   for (const s of sections) {
     if (s.items.length === 0) { pages.push({ title: `${s.title} (no sheets)`, cells: [] }); continue; }
     const n = Math.ceil(s.items.length / per);
-    for (let p = 0; p < n; p++) pages.push({ title: n > 1 ? `${s.title} (page ${p + 1} of ${n})` : s.title, cells: s.items.slice(p * per, (p + 1) * per) });
+    for (let p = 0; p < n; p++) pages.push({ title: n > 1 && per > 1 ? `${s.title} (page ${p + 1} of ${n})` : s.title, cells: s.items.slice(p * per, (p + 1) * per) });
   }
   return pages;
 }
@@ -120,7 +121,7 @@ export function buildPdf(sections: PdfSection[], heading: string): Uint8Array {
       ops += `q ${num(w)} 0 0 ${num(h)} ${num(ix)} ${num(iy)} cm /${name} Do Q\n`;
       ops += `0.75 G ${num(ix)} ${num(iy)} ${num(w)} ${num(h)} re S 0 G\n`;
       item.caption.split('\n').slice(0, 2).forEach((line, li) => {
-        ops += `BT /F1 8 Tf ${num(x0 + 5)} ${num(iy - 11 - li * 10)} Td (${pdfText(fit(line, cellW - 10, 8))}) Tj ET\n`;
+        ops += `BT /F1 ${CAP_SIZE} Tf ${num(x0 + 5)} ${num(iy - 14 - li * 13)} Td (${pdfText(fit(line, cellW - 10, CAP_SIZE))}) Tj ET\n`;
       });
     });
     ops += `BT /F1 8 Tf ${PAGE_W - MARGIN - 60} ${MARGIN - 6} Td (Page ${pi + 1} of ${pages.length}) Tj ET\n`;
