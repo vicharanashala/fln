@@ -139,6 +139,7 @@ function SheetsTab({ tracks, sheets, selected, setSelected, setTracks, setSheets
       for (const file of chosen) {
         if (isPdf(file)) {
           // Each page of the PDF becomes one sheet, in page order: "Name.pdf, page 3 of 12".
+          setProgress(`${file.name}: loading the PDF reader (the first time this can take a minute)…`);
           for await (const p of pdfPages(file)) {
             setProgress(`${file.name}: page ${p.page} of ${p.total}…`);
             await save(`${file.name} p${p.page}`, p.image);
