@@ -1,3 +1,4 @@
+import type { SheetDesign } from './ladder';
 import type { SheetRef } from './lib';
 import type { LadderSheet, LadderTrack, PrintedSheet, Attempt, ClassGroup, ClassLevel, CoverageSkill, LevelRow, LevelSkills, LevelWithCounts, Question, QuestionInput, QuestionStatus, School, Student, Topic, User, Worksheet } from './types';
 
@@ -56,7 +57,10 @@ export const api = {
   ladderUpdateTrack: (id: string, body: { name?: string; order?: string[]; rank?: number }) => call<{ track: LadderTrack }>(`/ladder/tracks/${id}`, { method: 'PATCH', body }),
   ladderRemoveTrack: (id: string) => call<null>(`/ladder/tracks/${id}`, { method: 'DELETE' }),
   ladderSheets: (trackId: string) => call<{ sheets: LadderSheet[] }>(`/ladder/tracks/${trackId}/sheets`),
-  ladderAddSheet: (trackId: string, name: string, image: string) => call<{ sheet: LadderSheet }>(`/ladder/tracks/${trackId}/sheets`, { method: 'POST', body: { name, image } }),
+  ladderAddSheet: (trackId: string, name: string, image: string, full?: string) => call<{ sheet: LadderSheet }>(`/ladder/tracks/${trackId}/sheets`, { method: 'POST', body: { name, image, ...(full ? { full } : {}) } }),
+  ladderFull: (id: string) => call<{ image: string | null }>(`/ladder/sheets/${id}/full`),
+  ladderSetFull: (id: string, image: string) => call<{ sheet: LadderSheet }>(`/ladder/sheets/${id}/full`, { method: 'PUT', body: { image } }),
+  ladderSaveDesign: (id: string, design: SheetDesign) => call<{ sheet: LadderSheet }>(`/ladder/sheets/${id}`, { method: 'PATCH', body: { design } }),
   ladderTagSheet: (id: string, skill: string) => call<{ sheet: LadderSheet }>(`/ladder/sheets/${id}`, { method: 'PATCH', body: { skill } }),
   ladderRemoveSheet: (id: string) => call<null>(`/ladder/sheets/${id}`, { method: 'DELETE' }),
   // Superadmin

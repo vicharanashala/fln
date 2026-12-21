@@ -162,4 +162,12 @@ export interface LadderSheet {
   /** Skill code such as "SK 1.1"; empty until someone tags it. */
   skill: string;
   image: string;
+  /** True when a full-size page is stored. The page itself is read on its own (`fullImage`), never listed. */
+  hasFull?: boolean;
+  /** What the sheet asks for and where its answers are; set in "Try it as a child". */
+  design?: SheetDesign;
 }
+
+/** What a sheet invites the child to make. Nothing on a sheet is right or wrong: the next sheet follows from what the child made. */
+export type MarkKind = 'nothing' | 'scribble' | 'dots' | 'vertical' | 'horizontal' | 'zigzag' | 'slanted' | 'loop' | 'cross' | 'shape' | 'own';
+export interface SheetDesign { invites: MarkKind; note: string }

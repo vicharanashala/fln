@@ -116,4 +116,32 @@ describe('worksheet ladder builder', () => {
     assert.equal((await call(`/api/ladder/tracks/${t.id}`, { method: 'DELETE', token: su })).status, 404);
     assert.deepEqual(await repos.ladder.sheets(t.id), []);
   });
+
+  it('keeps a full-size page apart from the lists, and stores what a sheet asks for', async () => {
+    const t = (await call('/api/ladder/tracks', { method: 'POST', token: su, body: { name: 'Full pages' } })).json.track;
+    const a = (await call(`/api/ladder/tracks/${t.id}/sheets`, { method: 'POST', token: su, body: { name: 'a.jpg', image: PIC } })).json.sheet;
+    const b = (await call(`/api/ladder/tracks/${t.id}/sheets`, { method: 'POST', token: su, body: { name: 'b.jpg', image: PIC, full: PIC } })).json.sheet;
+    assert.equal(a.hasFull, undefined);
+    assert.equal(b.hasFull, true);
+    assert.equal((await call(`/api/ladder/sheets/${a.id}/full`, { token: su })).json.image, null);
+    assert.equal((await call(`/api/ladder/sheets/${b.id}/full`, { token: su })).json.image, PIC);
+    const put = await call(`/api/ladder/sheets/${a.id}/full`, { method: 'PUT', token: su, body: { image: PIC } });
+    assert.equal(put.json.sheet.hasFull, true);
+    const list = (await call(`/api/ladder/tracks/${t.id}/sheets`, { token: su })).json.sheets as Record<string, unknown>[];
+    assert.ok(list.every(s => s.hasFull === true && !('full' in s)));
+    assert.equal((await call(`/api/ladder/sheets/${a.id}/full`, { method: 'PUT', token: su, body: { image: 'http://x/y.jpg' } })).status, 400);
+    assert.equal((await call('/api/ladder/sheets/nope/full', { token: su })).status, 404);
+    assert.equal((await call('/api/ladder/sheets/nope/full', { method: 'PUT', token: su, body: { image: PIC } })).status, 404);
+
+    const saved = await call(`/api/ladder/sheets/${a.id}`, { method: 'PATCH', token: su, body: { design: { invites: 'loop', note: '  Draw a circle  ' } } });
+    assert.equal(saved.status, 200);
+    assert.deepEqual(saved.json.sheet.design, { invites: 'loop', note: 'Draw a circle' });
+    assert.equal(saved.json.sheet.skill, '');
+    const keep = await call(`/api/ladder/sheets/${a.id}`, { method: 'PATCH', token: su, body: { skill: 'shapes' } });
+    assert.equal(keep.json.sheet.design.invites, 'loop', 'tagging a skill leaves the design alone');
+    for (const bad of [{ invites: 'dance' }, { note: 'x' }, { invites: 'loop', note: 'x'.repeat(301) }, 'loop']) {
+      assert.equal((await call(`/api/ladder/sheets/${a.id}`, { method: 'PATCH', token: su, body: { design: bad } })).status, 400, JSON.stringify(bad));
+    }
+    assert.equal((await call(`/api/ladder/sheets/${a.id}`, { method: 'PATCH', token: su, body: {} })).status, 400);
+  });
 });

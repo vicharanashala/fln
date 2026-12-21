@@ -2,12 +2,30 @@ import { Router } from 'express';
 import { requireRole } from '../auth';
 import { HttpError, handler, requireString } from '../http';
 import type { Repos } from '../repos';
-import type { LadderSheet } from '../types';
+import type { LadderSheet, MarkKind, SheetDesign } from '../types';
 
 /** A small JPEG made in the browser; anything else, or anything large, is refused. */
 const IMAGE_URI = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 const MAX_IMAGE_CHARS = 200_000;
+/** The full-size page: about 900 px wide. The JSON body limit (1 MB) is the outer bound. */
+const MAX_FULL_CHARS = 700_000;
 const MAX_SKILL = 40;
+const MARKS: readonly MarkKind[] = ['nothing', 'scribble', 'dots', 'vertical', 'horizontal', 'zigzag', 'slanted', 'loop', 'cross', 'shape', 'own'];
+
+/** The mark a sheet invites, and a note on what it looks like. */
+function designOf(value: unknown): SheetDesign {
+  const d = value as { invites?: unknown; note?: unknown } | null;
+  if (!d || typeof d !== 'object') throw new HttpError(400, 'design must be an object.');
+  if (typeof d.invites !== 'string' || !MARKS.includes(d.invites as MarkKind)) throw new HttpError(400, 'design.invites is not one of the known marks.');
+  if (d.note !== undefined && (typeof d.note !== 'string' || d.note.length > 300)) throw new HttpError(400, 'design.note must be text of at most 300 characters.');
+  return { invites: d.invites as MarkKind, note: typeof d.note === 'string' ? d.note.trim() : '' };
+}
+
+function fullOf(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string' || !IMAGE_URI.test(value) || value.length > MAX_FULL_CHARS) throw new HttpError(400, 'full must be a JPEG, PNG or WebP picture of a page, at most about 500 KB.');
+  return value;
+}
 
 function skillOf(value: unknown): string {
   if (value === undefined || value === null) return '';
@@ -71,13 +89,32 @@ export function ladderRoutes(repos: Repos): Router {
   router.post('/ladder/tracks/:id/sheets', handler(async (req, res) => {
     const image = req.body?.image;
     if (typeof image !== 'string' || !IMAGE_URI.test(image) || image.length > MAX_IMAGE_CHARS) throw new HttpError(400, 'image must be a small JPEG, PNG or WebP picture.');
-    const sheet = await repos.ladder.addSheet({ trackId: String(req.params.id), name: requireString(req.body?.name, 'name', 200), skill: skillOf(req.body?.skill), image });
+    const sheet = await repos.ladder.addSheet({ trackId: String(req.params.id), name: requireString(req.body?.name, 'name', 200), skill: skillOf(req.body?.skill), image }, fullOf(req.body?.full));
     if (!sheet) throw new HttpError(404, 'Track not found.');
     res.status(201).json({ sheet });
   }));
 
   router.patch('/ladder/sheets/:id', handler(async (req, res) => {
-    const sheet = await repos.ladder.updateSheet(String(req.params.id), { skill: skillOf(req.body?.skill) });
+    const patch: { skill?: string; design?: SheetDesign } = {};
+    if (req.body?.skill !== undefined) patch.skill = skillOf(req.body.skill);
+    if (req.body?.design !== undefined) patch.design = designOf(req.body.design);
+    if (Object.keys(patch).length === 0) throw new HttpError(400, 'Send a skill or a design to change.');
+    const sheet = await repos.ladder.updateSheet(String(req.params.id), patch);
+    if (!sheet) throw new HttpError(404, 'Sheet not found.');
+    res.json({ sheet });
+  }));
+
+  /** The full-size page, read on its own because it is too large to list with every sheet. */
+  router.get('/ladder/sheets/:id/full', handler(async (req, res) => {
+    const image = await repos.ladder.fullImage(String(req.params.id));
+    if (image === undefined) throw new HttpError(404, 'Sheet not found.');
+    res.json({ image });
+  }));
+
+  router.put('/ladder/sheets/:id/full', handler(async (req, res) => {
+    const image = fullOf(req.body?.image);
+    if (!image) throw new HttpError(400, 'image is required.');
+    const sheet = await repos.ladder.setFullImage(String(req.params.id), image);
     if (!sheet) throw new HttpError(404, 'Sheet not found.');
     res.json({ sheet });
   }));

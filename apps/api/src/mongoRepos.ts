@@ -202,20 +202,30 @@ export function createMongoStore(db: Db, close: () => Promise<void> = async () =
         return true;
       },
       async sheets(trackId) {
-        return (await ladderSheets.find({ trackId }).sort({ _id: 1 }).toArray()).map(d => fromDoc<LadderSheet>(d));
+        // The full-size page is large: leave it out of lists (`hasFull` says it exists).
+        return (await ladderSheets.find({ trackId }, { projection: { full: 0 } }).sort({ _id: 1 }).toArray()).map(d => fromDoc<LadderSheet>(d));
       },
-      async addSheet(sheet) {
-        const created: LadderSheet = { ...sheet, id: `ls_${crypto.randomUUID()}` };
+      async addSheet(sheet, full) {
+        const created: LadderSheet = { ...sheet, id: `ls_${crypto.randomUUID()}`, ...(full ? { hasFull: true } : {}) };
         // Claim a place in the track first, so a missing track never leaves a stray sheet behind.
         const claimed = await ladderTracks.updateOne({ _id: sheet.trackId }, { $push: { order: created.id } });
         if (claimed.matchedCount === 0) return undefined;
-        await ladderSheets.insertOne(toDoc(created));
+        await ladderSheets.insertOne({ ...toDoc(created), ...(full ? { full } : {}) });
         return created;
       },
       async updateSheet(id, patch) {
         const set: Partial<LadderSheet> = {};
         if (patch.skill !== undefined) set.skill = patch.skill;
-        const doc = await ladderSheets.findOneAndUpdate({ _id: id }, { $set: set }, { returnDocument: 'after' });
+        if (patch.design !== undefined) set.design = patch.design;
+        const doc = await ladderSheets.findOneAndUpdate({ _id: id }, { $set: set }, { returnDocument: 'after', projection: { full: 0 } });
+        return doc ? fromDoc<LadderSheet>(doc) : undefined;
+      },
+      async fullImage(id) {
+        const doc = await ladderSheets.findOne({ _id: id }, { projection: { full: 1 } }) as { full?: string } | null;
+        return doc ? doc.full ?? null : undefined;
+      },
+      async setFullImage(id, image) {
+        const doc = await ladderSheets.findOneAndUpdate({ _id: id }, { $set: { full: image, hasFull: true } }, { returnDocument: 'after', projection: { full: 0 } });
         return doc ? fromDoc<LadderSheet>(doc) : undefined;
       },
       async removeSheet(id) {
