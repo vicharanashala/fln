@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
-import { MARKS, alternateFor, answer, answerMark, byFileName, markKind, markRoutes, type MarkKind, exportMap, placeOf, ruleFor, singleTrackSkills, startSim, type LadderModel } from './ladder';
+import { MARKS, failWords, skillRuns, alternateFor, answer, answerMark, byFileName, markKind, markRoutes, type MarkKind, exportMap, placeOf, ruleFor, singleTrackSkills, startSim, type LadderModel } from './ladder';
 
 const sheet = (id: string, skill: string) => ({ id, name: `${id}.jpg`, skill });
 /** Track A: a1(SK1) a2(SK2) a3(SK3).  Track B: b1(SK1) b2(SK2) b3(SK4). */
@@ -185,5 +185,16 @@ describe('answerMark: the next sheet from what the child made', () => {
     assert.strictEqual(routes.length, MARKS.length);
     assert.strictEqual(routes.find(r => r.kind === 'dots')?.next, 'd1');
     assert.strictEqual(routes.find(r => r.kind === 'nothing')?.next, 'c1');
+  });
+});
+
+describe('skillRuns and failWords', () => {
+  it('groups neighbouring sheets of one skill into bands', () => {
+    const sheets = { a: { skill: 'x' }, b: { skill: 'x' }, c: { skill: 'y' }, d: { skill: 'x' } };
+    assert.deepStrictEqual(skillRuns(['a', 'b', 'c', 'd'], sheets), [{ from: 0, to: 1, skill: 'x' }, { from: 2, to: 2, skill: 'y' }, { from: 3, to: 3, skill: 'x' }]);
+    assert.deepStrictEqual(skillRuns([], sheets), []);
+  });
+  it('explains every kind of fallback in words', () => {
+    for (const k of ['alternate', 'position match', 'step back', 'teacher'] as const) assert.ok(failWords(k).length > 20);
   });
 });
