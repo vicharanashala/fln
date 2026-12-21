@@ -348,7 +348,7 @@ function PdfTab({ model, images }: { model: LadderModel; images: Record<string, 
   return (
     <div className="card">
       <h2>PDF downloads</h2>
-      <p className="muted">Each page holds 12 sheets, labelled with track, position and skill, in the order of the ladder. The ladder stores a small picture of each sheet, so these PDFs are for reviewing and sharing the sets; they are not full-size printable worksheets.</p>
+      <p className="muted">Each sheet gets its own page, labelled with track, position and skill, in the order of the ladder. The ladder stores a small picture of each sheet, so a full page looks soft: these PDFs are for reviewing and sharing the sets, not for printing.</p>
       {note && <p role="status">{note}</p>}
       <p><button type="button" className="primary" disabled={busy !== null || Object.keys(model.sheets).length === 0} onClick={() => void go('all', { kind: 'all' })}>{busy === 'all' ? 'Making PDF…' : `All tracks combined (${model.tracks.length} tracks, ${Object.keys(model.sheets).length} sheets)`}</button></p>
       <h3>By track</h3>

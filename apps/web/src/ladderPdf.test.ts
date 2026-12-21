@@ -24,10 +24,11 @@ describe('jpegSize and text', () => {
 });
 
 describe('paginate and selectSheets', () => {
-  it('puts 12 sheets on a page and starts each section on a new page', () => {
+  it('puts one sheet on each page and starts each section on a new page', () => {
     const pages = paginate([{ title: 'A', items: Array.from({ length: 13 }, (_, i) => item(`${i}`)) }, { title: 'B', items: [item('x')] }]);
-    assert.deepStrictEqual(pages.map(p => p.cells.length), [12, 1, 1]);
-    assert.strictEqual(pages[0].title, 'A (page 1 of 2)');
+    assert.ok(pages.every(p => p.cells.length === 1));
+    assert.strictEqual(pages.length, 14);
+    assert.strictEqual(pages[0].title, 'A');
   });
   it('selects by track, by skill across tracks, and all', () => {
     assert.deepStrictEqual(selectSheets(model, { kind: 'track', trackId: 'A' })[0].entries.map(e => e.id), ['a1', 'a2']);
@@ -44,7 +45,7 @@ describe('buildPdf', () => {
     const text = new TextDecoder('latin1').decode(bytes);
     assert.ok(text.startsWith('%PDF-1.4'));
     assert.ok(text.trimEnd().endsWith('%%EOF'));
-    assert.match(text, /\/Count 2 /);
+    assert.match(text, /\/Count 3 /);
     const start = Number(/startxref\n(\d+)/.exec(text)![1]);
     assert.ok(text.slice(start).startsWith('xref'));
     const offsets = [...text.slice(start).matchAll(/(\d{10}) 00000 n /g)].map(m => Number(m[1]));
