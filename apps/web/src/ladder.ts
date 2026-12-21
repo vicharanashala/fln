@@ -262,3 +262,24 @@ export function markRoutes(model: LadderModel, sheetId: string, skipRule: boolea
     return { kind: m.kind, label: m.label, next: r.state.done ? null : r.state.current, message: r.message };
   });
 }
+
+/** Consecutive sheets of one track that teach the same skill, as [first index, last index, skill]: the coloured bands in the graph. */
+export function skillRuns(order: string[], sheets: Record<string, { skill: string }>): { from: number; to: number; skill: string }[] {
+  const runs: { from: number; to: number; skill: string }[] = [];
+  order.forEach((id, i) => {
+    const skill = sheets[id]?.skill ?? '';
+    const last = runs[runs.length - 1];
+    if (last && last.skill === skill) last.to = i; else runs.push({ from: i, to: i, skill });
+  });
+  return runs;
+}
+
+/** What a failKind means, in plain words for someone new to the map. */
+export function failWords(kind: FailKind): string {
+  switch (kind) {
+    case 'alternate': return 'A different sheet that teaches the same skill, so the child gets a fresh try.';
+    case 'position match': return 'A sheet at the same place on another track (these sheets have no skill tag yet, so this is a guess).';
+    case 'step back': return 'One sheet back on the same track: nothing else teaches this skill, so the child goes back to something easier.';
+    case 'teacher': return 'This is the first sheet and nothing easier exists: the teacher helps.';
+  }
+}
