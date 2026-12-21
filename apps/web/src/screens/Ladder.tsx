@@ -4,6 +4,7 @@ import { byFileName, exportMap, placeOf, ruleFor, singleTrackSkills, type Ladder
 import { FULL_WIDTH, isPdf, pdfPages } from '../pdfPages';
 import { TryAsKid } from './LadderTry';
 import { GraphTab } from './LadderGraph';
+import { downloadPdf, skillsInUse, type Selection } from '../ladderPdf';
 import type { LadderSheet, LadderTrack } from '../types';
 
 const hue = (skill: string) => { let h = 0; for (const c of skill.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
@@ -29,7 +30,7 @@ async function thumbnail(file: File): Promise<{ image: string; full: string }> {
   return out;
 }
 
-type Tab = 'sheets' | 'map' | 'graph' | 'try';
+type Tab = 'sheets' | 'map' | 'graph' | 'try' | 'pdf';
 
 /** Worksheet ladder builder: add worksheet pictures to tracks, put them in order, tag the skill, and the adaptive map builds itself. */
 export function Ladder({ onUnauthorized }: { onUnauthorized: () => void }) {
@@ -79,10 +80,12 @@ export function Ladder({ onUnauthorized }: { onUnauthorized: () => void }) {
         <button type="button" className={tab === 'map' ? 'on' : ''} onClick={() => setTab('map')}>2 · Adaptive map</button>
         <button type="button" className={tab === 'graph' ? 'on' : ''} onClick={() => setTab('graph')}>3 · Graph</button>
         <button type="button" className={tab === 'try' ? 'on' : ''} onClick={() => setTab('try')}>4 · Try it as a kid</button>
+        <button type="button" className={tab === 'pdf' ? 'on' : ''} onClick={() => setTab('pdf')}>5 · PDF downloads</button>
       </div>
       {tab === 'sheets' && <SheetsTab tracks={tracks} sheets={sheets} selected={selected} setSelected={setSelected} setTracks={setTracks} setSheets={setSheets} setMessage={setMessage} fail={fail} reload={loadAll} />}
       {tab === 'map' && <MapTab model={model} skipRule={skipRule} setSkipRule={setSkipRule} byPosition={byPosition} setByPosition={setByPosition} images={sheets} />}
       {tab === 'graph' && <GraphTab model={model} skipRule={skipRule} images={sheets} />}
+      {tab === 'pdf' && <PdfTab model={model} images={sheets} />}
       {tab === 'try' && <TryAsKid model={model} skipRule={skipRule} sheets={sheets} setSheets={setSheets} fail={fail} />}
     </div>
   );
@@ -310,5 +313,41 @@ function MapTab({ model, skipRule, setSkipRule, byPosition, setByPosition, image
         </table>
       </div>
     </>
+  );
+}
+
+/** PDF downloads: one track, one skill, or every track in one file. */
+function PdfTab({ model, images }: { model: LadderModel; images: Record<string, LadderSheet> }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const skills = skillsInUse(model);
+  const untagged = Object.values(model.sheets).filter(s => !s.skill).length;
+  const go = async (key: string, sel: Selection) => {
+    setBusy(key);
+    setNote(null);
+    try {
+      const r = await downloadPdf(model, images, sel);
+      setNote(`Downloaded ${r.file} (${r.sheets} sheets).`);
+    } catch (e) { setNote(e instanceof Error ? e.message : 'The PDF could not be made.'); } finally { setBusy(null); }
+  };
+  const count = (skill: string) => Object.values(model.sheets).filter(s => s.skill === skill).length;
+  return (
+    <div className="card">
+      <h2>PDF downloads</h2>
+      <p className="muted">Each page holds 12 sheets, labelled with track, position and skill, in the order of the ladder. The ladder stores a small picture of each sheet, so these PDFs are for reviewing and sharing the sets; they are not full-size printable worksheets.</p>
+      {note && <p role="status">{note}</p>}
+      <p><button type="button" className="primary" disabled={busy !== null || Object.keys(model.sheets).length === 0} onClick={() => void go('all', { kind: 'all' })}>{busy === 'all' ? 'Making PDF…' : `All tracks combined (${model.tracks.length} tracks, ${Object.keys(model.sheets).length} sheets)`}</button></p>
+      <h3>By track</h3>
+      <div className="bar">{model.tracks.map(t => (
+        <button key={t.id} type="button" className="small" disabled={busy !== null || t.order.length === 0} onClick={() => void go(t.id, { kind: 'track', trackId: t.id })}>{busy === t.id ? 'Making PDF…' : `${t.name} (${t.order.length})`}</button>))}
+        {model.tracks.length === 0 && <span className="muted">No tracks yet.</span>}
+      </div>
+      <h3>By skill <span className="muted">(sheets from every track that teach the skill)</span></h3>
+      <div className="bar">{skills.map(k => (
+        <button key={k} type="button" className="small" disabled={busy !== null} onClick={() => void go(`s:${k}`, { kind: 'skill', skill: k })}>{busy === `s:${k}` ? 'Making PDF…' : `${k} (${count(k)})`}</button>))}
+        {untagged > 0 && <button type="button" className="small" disabled={busy !== null} onClick={() => void go('s:', { kind: 'skill', skill: '' })}>{busy === 's:' ? 'Making PDF…' : `No skill tag (${untagged})`}</button>}
+        {skills.length === 0 && untagged === 0 && <span className="muted">No sheets yet.</span>}
+      </div>
+    </div>
   );
 }
