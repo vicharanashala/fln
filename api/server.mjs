@@ -78954,6 +78954,11 @@ function ladderRoutes(repos2) {
   router.patch("/ladder/tracks/:id", handler(async (req, res) => {
     const id = String(req.params.id);
     const patch = {};
+    if (req.body?.rank !== void 0) {
+      const rank = req.body.rank;
+      if (!Number.isInteger(rank) || rank < 0 || rank > 1e4) throw new HttpError(400, "rank must be a whole number from 0 to 10000.");
+      patch.rank = rank;
+    }
     if (req.body?.name !== void 0) patch.name = requireString(req.body.name, "name", 80);
     if (req.body?.order !== void 0) {
       const order = req.body.order;
@@ -79470,6 +79475,203 @@ function levelRows() {
   }));
 }
 
+// src/repos.ts
+function memoryRepos(seed = {}) {
+  const users = [...seed.users ?? []];
+  const schools = [...seed.schools ?? []];
+  const classes = [...seed.classes ?? []];
+  const students = [...seed.students ?? []];
+  const attempts = [...seed.attempts ?? []];
+  let nextId = students.length + 1;
+  let nextClassId = classes.length + 1;
+  let nextAttemptId = attempts.length + 1;
+  const printedSheets = [...seed.printedSheets ?? []];
+  let nextPrintedSheetId = printedSheets.length + 1;
+  const levels = levelRows();
+  const questions = [...seed.questions ?? []];
+  let nextQuestionId = questions.length + 1;
+  const ladderTracks = [];
+  const ladderSheets = [];
+  let nextLadderId = 1;
+  let nextUserId = users.length + 1;
+  let nextSchoolId = schools.length + 1;
+  return {
+    users: {
+      async byEmail(email) {
+        return users.find((u) => u.email.toLowerCase() === email.toLowerCase());
+      },
+      async byId(id) {
+        return users.find((u) => u.id === id);
+      },
+      async list() {
+        return [...users];
+      },
+      async add(user) {
+        const created = { ...user, id: user.id ?? `u_${nextUserId++}`, email: user.email.toLowerCase() };
+        users.push(created);
+        return created;
+      },
+      async update(id, patch) {
+        const u = users.find((x) => x.id === id);
+        if (!u) return void 0;
+        Object.assign(u, patch);
+        return u;
+      }
+    },
+    schools: {
+      async byId(id) {
+        return schools.find((s) => s.id === id);
+      },
+      async list() {
+        return [...schools];
+      },
+      async add(school) {
+        const created = { ...school, id: `sch_${nextSchoolId++}` };
+        schools.push(created);
+        return created;
+      }
+    },
+    levels: {
+      async list() {
+        return levels.map((l) => ({ ...l }));
+      },
+      async byNumber(n) {
+        return levels.find((l) => l.levelNumber === n);
+      }
+    },
+    questions: {
+      async add(q) {
+        const created = { ...q, id: `q_${nextQuestionId++}` };
+        questions.push(created);
+        return created;
+      },
+      async byId(id) {
+        return questions.find((q) => q.id === id);
+      },
+      async approved() {
+        return questions.filter((q) => q.status === "approved").map((q) => ({ ...q }));
+      },
+      async byLevel(n) {
+        return questions.filter((q) => q.levelNumber === n).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+      },
+      async update(id, patch) {
+        const q = questions.find((x) => x.id === id);
+        if (!q) return void 0;
+        Object.assign(q, patch);
+        return q;
+      },
+      async countsByLevel() {
+        const out = {};
+        for (const q of questions) {
+          out[q.levelNumber] ??= { draft: 0, approved: 0, retired: 0, writtenApproved: 0 };
+          out[q.levelNumber][q.status]++;
+          if (q.status === "approved" && q.mode === "written") out[q.levelNumber].writtenApproved++;
+        }
+        return out;
+      }
+    },
+    classes: {
+      async byId(id) {
+        return classes.find((c) => c.id === id);
+      },
+      async list() {
+        return [...classes];
+      },
+      async add(cls) {
+        const created = { ...cls, id: `cls_${nextClassId++}` };
+        classes.push(created);
+        return created;
+      }
+    },
+    students: {
+      async byClass(classId) {
+        return students.filter((s) => s.classId === classId);
+      },
+      async add(student) {
+        const created = { ...student, id: `stu_${nextId++}` };
+        students.push(created);
+        return created;
+      }
+    },
+    attempts: {
+      async add(attempt) {
+        const created = { ...attempt, id: `att_${nextAttemptId++}` };
+        attempts.push(created);
+        return created;
+      },
+      async byClass(classId) {
+        return attempts.filter((a) => a.classId === classId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      }
+    },
+    printedSheets: {
+      async add(sheet) {
+        const created = { ...sheet, studentIds: [...sheet.studentIds], id: `ps_${nextPrintedSheetId++}` };
+        printedSheets.push(created);
+        return created;
+      },
+      async byId(id) {
+        return printedSheets.find((s) => s.id === id);
+      },
+      async byClass(classId) {
+        return printedSheets.filter((s) => s.classId === classId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      }
+    },
+    ladder: {
+      async tracks() {
+        return sortByRank(ladderTracks.map((t) => ({ ...t, order: [...t.order] })));
+      },
+      async addTrack(name) {
+        const created = { id: `lt_${nextLadderId++}`, name, order: [] };
+        ladderTracks.push(created);
+        return { ...created };
+      },
+      async updateTrack(id, patch) {
+        const t = ladderTracks.find((x) => x.id === id);
+        if (!t) return void 0;
+        if (patch.name !== void 0) t.name = patch.name;
+        if (patch.order !== void 0) t.order = [...patch.order];
+        if (patch.rank !== void 0) t.rank = patch.rank;
+        return { ...t, order: [...t.order] };
+      },
+      async removeTrack(id) {
+        const i = ladderTracks.findIndex((x) => x.id === id);
+        if (i < 0) return false;
+        ladderTracks.splice(i, 1);
+        for (let k = ladderSheets.length - 1; k >= 0; k--) if (ladderSheets[k].trackId === id) ladderSheets.splice(k, 1);
+        return true;
+      },
+      async sheets(trackId) {
+        return ladderSheets.filter((s) => s.trackId === trackId).map((s) => ({ ...s }));
+      },
+      async addSheet(sheet) {
+        const t = ladderTracks.find((x) => x.id === sheet.trackId);
+        if (!t) return void 0;
+        const created = { ...sheet, id: `ls_${nextLadderId++}` };
+        ladderSheets.push(created);
+        t.order.push(created.id);
+        return { ...created };
+      },
+      async updateSheet(id, patch) {
+        const s = ladderSheets.find((x) => x.id === id);
+        if (!s) return void 0;
+        if (patch.skill !== void 0) s.skill = patch.skill;
+        return { ...s };
+      },
+      async removeSheet(id) {
+        const i = ladderSheets.findIndex((x) => x.id === id);
+        if (i < 0) return false;
+        const [gone] = ladderSheets.splice(i, 1);
+        const t = ladderTracks.find((x) => x.id === gone.trackId);
+        if (t) t.order = t.order.filter((x) => x !== id);
+        return true;
+      }
+    }
+  };
+}
+function sortByRank(tracks) {
+  return tracks.map((t, i) => ({ t, i })).sort((a, b) => (a.t.rank ?? Infinity) - (b.t.rank ?? Infinity) || a.i - b.i).map((x) => x.t);
+}
+
 // src/mongoRepos.ts
 function toDoc(value) {
   const { id, ...rest } = value;
@@ -79631,7 +79833,7 @@ function createMongoStore(db, close = async () => {
     },
     ladder: {
       async tracks() {
-        return (await ladderTracks.find().sort({ _id: 1 }).toArray()).map((d) => fromDoc(d));
+        return sortByRank((await ladderTracks.find().sort({ _id: 1 }).toArray()).map((d) => fromDoc(d)));
       },
       async addTrack(name) {
         const created = { id: `lt_${crypto.randomUUID()}`, name, order: [] };
@@ -79642,6 +79844,7 @@ function createMongoStore(db, close = async () => {
         const set = {};
         if (patch.name !== void 0) set.name = patch.name;
         if (patch.order !== void 0) set.order = patch.order;
+        if (patch.rank !== void 0) set.rank = patch.rank;
         const doc = await ladderTracks.findOneAndUpdate({ _id: id }, { $set: set }, { returnDocument: "after" });
         return doc ? fromDoc(doc) : void 0;
       },
@@ -79760,199 +79963,6 @@ function ollamaReader(cfg, fetchImpl = fetch) {
       }
     }
     return questions.map((q) => found.get(q.n) ?? null);
-  };
-}
-
-// src/repos.ts
-function memoryRepos(seed = {}) {
-  const users = [...seed.users ?? []];
-  const schools = [...seed.schools ?? []];
-  const classes = [...seed.classes ?? []];
-  const students = [...seed.students ?? []];
-  const attempts = [...seed.attempts ?? []];
-  let nextId = students.length + 1;
-  let nextClassId = classes.length + 1;
-  let nextAttemptId = attempts.length + 1;
-  const printedSheets = [...seed.printedSheets ?? []];
-  let nextPrintedSheetId = printedSheets.length + 1;
-  const levels = levelRows();
-  const questions = [...seed.questions ?? []];
-  let nextQuestionId = questions.length + 1;
-  const ladderTracks = [];
-  const ladderSheets = [];
-  let nextLadderId = 1;
-  let nextUserId = users.length + 1;
-  let nextSchoolId = schools.length + 1;
-  return {
-    users: {
-      async byEmail(email) {
-        return users.find((u) => u.email.toLowerCase() === email.toLowerCase());
-      },
-      async byId(id) {
-        return users.find((u) => u.id === id);
-      },
-      async list() {
-        return [...users];
-      },
-      async add(user) {
-        const created = { ...user, id: user.id ?? `u_${nextUserId++}`, email: user.email.toLowerCase() };
-        users.push(created);
-        return created;
-      },
-      async update(id, patch) {
-        const u = users.find((x) => x.id === id);
-        if (!u) return void 0;
-        Object.assign(u, patch);
-        return u;
-      }
-    },
-    schools: {
-      async byId(id) {
-        return schools.find((s) => s.id === id);
-      },
-      async list() {
-        return [...schools];
-      },
-      async add(school) {
-        const created = { ...school, id: `sch_${nextSchoolId++}` };
-        schools.push(created);
-        return created;
-      }
-    },
-    levels: {
-      async list() {
-        return levels.map((l) => ({ ...l }));
-      },
-      async byNumber(n) {
-        return levels.find((l) => l.levelNumber === n);
-      }
-    },
-    questions: {
-      async add(q) {
-        const created = { ...q, id: `q_${nextQuestionId++}` };
-        questions.push(created);
-        return created;
-      },
-      async byId(id) {
-        return questions.find((q) => q.id === id);
-      },
-      async approved() {
-        return questions.filter((q) => q.status === "approved").map((q) => ({ ...q }));
-      },
-      async byLevel(n) {
-        return questions.filter((q) => q.levelNumber === n).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-      },
-      async update(id, patch) {
-        const q = questions.find((x) => x.id === id);
-        if (!q) return void 0;
-        Object.assign(q, patch);
-        return q;
-      },
-      async countsByLevel() {
-        const out = {};
-        for (const q of questions) {
-          out[q.levelNumber] ??= { draft: 0, approved: 0, retired: 0, writtenApproved: 0 };
-          out[q.levelNumber][q.status]++;
-          if (q.status === "approved" && q.mode === "written") out[q.levelNumber].writtenApproved++;
-        }
-        return out;
-      }
-    },
-    classes: {
-      async byId(id) {
-        return classes.find((c) => c.id === id);
-      },
-      async list() {
-        return [...classes];
-      },
-      async add(cls) {
-        const created = { ...cls, id: `cls_${nextClassId++}` };
-        classes.push(created);
-        return created;
-      }
-    },
-    students: {
-      async byClass(classId) {
-        return students.filter((s) => s.classId === classId);
-      },
-      async add(student) {
-        const created = { ...student, id: `stu_${nextId++}` };
-        students.push(created);
-        return created;
-      }
-    },
-    attempts: {
-      async add(attempt) {
-        const created = { ...attempt, id: `att_${nextAttemptId++}` };
-        attempts.push(created);
-        return created;
-      },
-      async byClass(classId) {
-        return attempts.filter((a) => a.classId === classId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      }
-    },
-    printedSheets: {
-      async add(sheet) {
-        const created = { ...sheet, studentIds: [...sheet.studentIds], id: `ps_${nextPrintedSheetId++}` };
-        printedSheets.push(created);
-        return created;
-      },
-      async byId(id) {
-        return printedSheets.find((s) => s.id === id);
-      },
-      async byClass(classId) {
-        return printedSheets.filter((s) => s.classId === classId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      }
-    },
-    ladder: {
-      async tracks() {
-        return ladderTracks.map((t) => ({ ...t, order: [...t.order] }));
-      },
-      async addTrack(name) {
-        const created = { id: `lt_${nextLadderId++}`, name, order: [] };
-        ladderTracks.push(created);
-        return { ...created };
-      },
-      async updateTrack(id, patch) {
-        const t = ladderTracks.find((x) => x.id === id);
-        if (!t) return void 0;
-        if (patch.name !== void 0) t.name = patch.name;
-        if (patch.order !== void 0) t.order = [...patch.order];
-        return { ...t, order: [...t.order] };
-      },
-      async removeTrack(id) {
-        const i = ladderTracks.findIndex((x) => x.id === id);
-        if (i < 0) return false;
-        ladderTracks.splice(i, 1);
-        for (let k = ladderSheets.length - 1; k >= 0; k--) if (ladderSheets[k].trackId === id) ladderSheets.splice(k, 1);
-        return true;
-      },
-      async sheets(trackId) {
-        return ladderSheets.filter((s) => s.trackId === trackId).map((s) => ({ ...s }));
-      },
-      async addSheet(sheet) {
-        const t = ladderTracks.find((x) => x.id === sheet.trackId);
-        if (!t) return void 0;
-        const created = { ...sheet, id: `ls_${nextLadderId++}` };
-        ladderSheets.push(created);
-        t.order.push(created.id);
-        return { ...created };
-      },
-      async updateSheet(id, patch) {
-        const s = ladderSheets.find((x) => x.id === id);
-        if (!s) return void 0;
-        if (patch.skill !== void 0) s.skill = patch.skill;
-        return { ...s };
-      },
-      async removeSheet(id) {
-        const i = ladderSheets.findIndex((x) => x.id === id);
-        if (i < 0) return false;
-        const [gone] = ladderSheets.splice(i, 1);
-        const t = ladderTracks.find((x) => x.id === gone.trackId);
-        if (t) t.order = t.order.filter((x) => x !== id);
-        return true;
-      }
-    }
   };
 }
 

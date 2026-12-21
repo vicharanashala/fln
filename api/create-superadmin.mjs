@@ -34690,6 +34690,11 @@ function levelRows() {
   }));
 }
 
+// src/repos.ts
+function sortByRank(tracks) {
+  return tracks.map((t, i) => ({ t, i })).sort((a, b) => (a.t.rank ?? Infinity) - (b.t.rank ?? Infinity) || a.i - b.i).map((x) => x.t);
+}
+
 // src/mongoRepos.ts
 function toDoc(value) {
   const { id, ...rest } = value;
@@ -34851,7 +34856,7 @@ function createMongoStore(db, close = async () => {
     },
     ladder: {
       async tracks() {
-        return (await ladderTracks.find().sort({ _id: 1 }).toArray()).map((d) => fromDoc(d));
+        return sortByRank((await ladderTracks.find().sort({ _id: 1 }).toArray()).map((d) => fromDoc(d)));
       },
       async addTrack(name2) {
         const created = { id: `lt_${crypto.randomUUID()}`, name: name2, order: [] };
@@ -34862,6 +34867,7 @@ function createMongoStore(db, close = async () => {
         const set = {};
         if (patch.name !== void 0) set.name = patch.name;
         if (patch.order !== void 0) set.order = patch.order;
+        if (patch.rank !== void 0) set.rank = patch.rank;
         const doc = await ladderTracks.findOneAndUpdate({ _id: id }, { $set: set }, { returnDocument: "after" });
         return doc ? fromDoc(doc) : void 0;
       },
