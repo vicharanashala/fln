@@ -1,5 +1,5 @@
 import { MongoClient, type Db } from 'mongodb';
-import type { Repos, SeedData } from './repos';
+import { sortByRank, type Repos, type SeedData } from './repos';
 import { levelRows } from './levels';
 import type { Attempt, ClassGroup, LadderSheet, LadderTrack, LevelCounts, LevelRow, PrintedSheet, Question, School, Student, User } from './types';
 
@@ -180,7 +180,7 @@ export function createMongoStore(db: Db, close: () => Promise<void> = async () =
     },
     ladder: {
       async tracks() {
-        return (await ladderTracks.find().sort({ _id: 1 }).toArray()).map(d => fromDoc<LadderTrack>(d));
+        return sortByRank((await ladderTracks.find().sort({ _id: 1 }).toArray()).map(d => fromDoc<LadderTrack>(d)));
       },
       async addTrack(name) {
         const created: LadderTrack = { id: `lt_${crypto.randomUUID()}`, name, order: [] };
@@ -191,6 +191,7 @@ export function createMongoStore(db: Db, close: () => Promise<void> = async () =
         const set: Partial<LadderTrack> = {};
         if (patch.name !== undefined) set.name = patch.name;
         if (patch.order !== undefined) set.order = patch.order;
+        if (patch.rank !== undefined) set.rank = patch.rank;
         const doc = await ladderTracks.findOneAndUpdate({ _id: id }, { $set: set }, { returnDocument: 'after' });
         return doc ? fromDoc<LadderTrack>(doc) : undefined;
       },

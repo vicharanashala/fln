@@ -54,7 +54,7 @@ export interface Repos {
   ladder: {
     tracks(): Promise<LadderTrack[]>;
     addTrack(name: string): Promise<LadderTrack>;
-    updateTrack(id: string, patch: Partial<Pick<LadderTrack, 'name' | 'order'>>): Promise<LadderTrack | undefined>;
+    updateTrack(id: string, patch: Partial<Pick<LadderTrack, 'name' | 'order' | 'rank'>>): Promise<LadderTrack | undefined>;
     /** Removes the track and every sheet in it. */
     removeTrack(id: string): Promise<boolean>;
     sheets(trackId: string): Promise<LadderSheet[]>;
@@ -188,7 +188,7 @@ export function memoryRepos(seed: SeedData = {}): Repos {
       },
     },
     ladder: {
-      async tracks() { return ladderTracks.map(t => ({ ...t, order: [...t.order] })); },
+      async tracks() { return sortByRank(ladderTracks.map(t => ({ ...t, order: [...t.order] }))); },
       async addTrack(name) {
         const created: LadderTrack = { id: `lt_${nextLadderId++}`, name, order: [] };
         ladderTracks.push(created);
@@ -199,6 +199,7 @@ export function memoryRepos(seed: SeedData = {}): Repos {
         if (!t) return undefined;
         if (patch.name !== undefined) t.name = patch.name;
         if (patch.order !== undefined) t.order = [...patch.order];
+        if (patch.rank !== undefined) t.rank = patch.rank;
         return { ...t, order: [...t.order] };
       },
       async removeTrack(id) {
@@ -233,4 +234,9 @@ export function memoryRepos(seed: SeedData = {}): Repos {
       },
     },
   };
+}
+
+/** Tracks by rank (lowest first); tracks with no rank follow, in the order they were given (the order they were made). */
+export function sortByRank<T extends { rank?: number }>(tracks: T[]): T[] {
+  return tracks.map((t, i) => ({ t, i })).sort((a, b) => (a.t.rank ?? Infinity) - (b.t.rank ?? Infinity) || a.i - b.i).map(x => x.t);
 }
