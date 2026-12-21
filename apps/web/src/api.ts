@@ -54,7 +54,7 @@ export const api = {
   // Worksheet ladder builder (superadmin)
   ladderTracks: () => call<{ tracks: LadderTrack[] }>('/ladder/tracks'),
   ladderAddTrack: (name: string) => call<{ track: LadderTrack }>('/ladder/tracks', { method: 'POST', body: { name } }),
-  ladderUpdateTrack: (id: string, body: { name?: string; order?: string[] }) => call<{ track: LadderTrack }>(`/ladder/tracks/${id}`, { method: 'PATCH', body }),
+  ladderUpdateTrack: (id: string, body: { name?: string; order?: string[]; rank?: number }) => call<{ track: LadderTrack }>(`/ladder/tracks/${id}`, { method: 'PATCH', body }),
   ladderRemoveTrack: (id: string) => call<null>(`/ladder/tracks/${id}`, { method: 'DELETE' }),
   ladderSheets: (trackId: string) => call<{ sheets: LadderSheet[] }>(`/ladder/tracks/${trackId}/sheets`),
   ladderAddSheet: (trackId: string, name: string, image: string, full?: string) => call<{ sheet: LadderSheet }>(`/ladder/tracks/${trackId}/sheets`, { method: 'POST', body: { name, image, ...(full ? { full } : {}) } }),

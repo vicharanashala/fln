@@ -4,6 +4,7 @@ import { byFileName, exportMap, placeOf, ruleFor, singleTrackSkills, type Ladder
 import { FULL_WIDTH, isPdf, pdfPages } from '../pdfPages';
 import { TryAsKid } from './LadderTry';
 import { GraphTab } from './LadderGraph';
+import { planOrder } from '../trackOrder';
 import { downloadPdf, skillsInUse, type Selection } from '../ladderPdf';
 import type { LadderSheet, LadderTrack } from '../types';
 
@@ -107,6 +108,7 @@ function SheetsTab({ tracks, sheets, selected, setSelected, setTracks, setSheets
   const [zoom, setZoom] = useState<string | null>(null);
   const [armed, setArmed] = useState(false);
   const [range, setRange] = useState({ from: '', to: '', skill: '' });
+  const [orderText, setOrderText] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   const backfillInput = useRef<HTMLInputElement>(null);
   const order = track ? track.order.filter(id => sheets[id]) : [];
@@ -143,6 +145,7 @@ function SheetsTab({ tracks, sheets, selected, setSelected, setTracks, setSheets
       for (const file of chosen) {
         if (isPdf(file)) {
           // Each page of the PDF becomes one sheet, in page order: "Name.pdf, page 3 of 12".
+          setProgress(`${file.name}: loading the PDF reader (the first time this can take a minute)…`);
           for await (const p of pdfPages(file)) {
             setProgress(`${file.name}: page ${p.page} of ${p.total}…`);
             await save(`${file.name} p${p.page}`, p.image, p.full);
@@ -176,6 +179,15 @@ function SheetsTab({ tracks, sheets, selected, setSelected, setTracks, setSheets
       }
     } catch (e) { fail(e); }
     setProgress(`Full-size pages added to ${done} sheets${unmatched ? `; ${unmatched} pages matched no sheet in this track (the file name must be the same as before)` : ''}.`);
+  };
+  const applyOrder = async () => {
+    const plan = planOrder(tracks, orderText);
+    if (plan.unmatched.length > 0) { setMessage(`Nothing changed. No track is named: ${plan.unmatched.join('; ')}.`); return; }
+    try {
+      for (const [rank, id] of plan.ids.entries()) await api.ladderUpdateTrack(id, { rank });
+      setMessage(plan.unlisted.length > 0 ? `Order saved. Not in your list, so placed last: ${plan.unlisted.join('; ')}.` : 'Order saved.');
+      await reload();
+    } catch (e) { fail(e); }
   };
   const reorder = async (id: string, to: number) => {
     if (!track) return;
@@ -211,6 +223,12 @@ function SheetsTab({ tracks, sheets, selected, setSelected, setTracks, setSheets
         {tracks.length === 0 && <p className="muted">No tracks yet.</p>}
         <label style={{ marginTop: 10, display: 'block' }}>New track<input value={newName} onChange={e => setNewName(e.target.value)} placeholder="e.g. Tracing first" onKeyDown={e => { if (e.key === 'Enter') void addTrack(); }} /></label>
         <button type="button" className="primary" style={{ marginTop: 8 }} onClick={addTrack} disabled={!newName.trim()}>Add track</button>
+        <details style={{ marginTop: 12 }}>
+          <summary>Set the order of the tracks</summary>
+          <p className="muted" style={{ fontSize: '.85rem' }}>Paste the tracks in the order a child should go through them, one per line or numbered. Names are matched loosely. This is the order of the PDF and the graph.</p>
+          <textarea rows={8} value={orderText} onChange={e => setOrderText(e.target.value)} placeholder={'1. Scribble and connect\n2. Shapes building and association'} />
+          <button type="button" className="small" disabled={!orderText.trim()} onClick={() => void applyOrder()}>Apply order</button>
+        </details>
       </div>
       <div className="main">
         {!track ? <p className="note">Add a track on the left to begin.</p> : (
@@ -334,7 +352,7 @@ function PdfTab({ model, images }: { model: LadderModel; images: Record<string, 
   return (
     <div className="card">
       <h2>PDF downloads</h2>
-      <p className="muted">Each page holds 12 sheets, labelled with track, position and skill, in the order of the ladder. The ladder stores a small picture of each sheet, so these PDFs are for reviewing and sharing the sets; they are not full-size printable worksheets.</p>
+      <p className="muted">Each sheet gets its own page, labelled with track, position and skill, in the order of the ladder. The ladder stores a small picture of each sheet, so a full page looks soft: these PDFs are for reviewing and sharing the sets, not for printing.</p>
       {note && <p role="status">{note}</p>}
       <p><button type="button" className="primary" disabled={busy !== null || Object.keys(model.sheets).length === 0} onClick={() => void go('all', { kind: 'all' })}>{busy === 'all' ? 'Making PDF…' : `All tracks combined (${model.tracks.length} tracks, ${Object.keys(model.sheets).length} sheets)`}</button></p>
       <h3>By track</h3>
