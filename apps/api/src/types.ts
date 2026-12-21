@@ -149,6 +149,8 @@ export interface LadderTrack {
   name: string;
   /** Sheet ids in the order the track teaches them. */
   order: string[];
+  /** Where the track sits among the tracks (0 first). Tracks without one come after, in the order they were made. */
+  rank?: number;
 }
 
 /** One worksheet picture in the ladder builder. `image` is a small JPEG data URI; the full file stays with its owner and is matched by `name`. */

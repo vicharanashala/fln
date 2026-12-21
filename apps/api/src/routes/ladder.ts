@@ -30,7 +30,12 @@ export function ladderRoutes(repos: Repos): Router {
 
   router.patch('/ladder/tracks/:id', handler(async (req, res) => {
     const id = String(req.params.id);
-    const patch: { name?: string; order?: string[] } = {};
+    const patch: { name?: string; order?: string[]; rank?: number } = {};
+    if (req.body?.rank !== undefined) {
+      const rank = req.body.rank;
+      if (!Number.isInteger(rank) || rank < 0 || rank > 10_000) throw new HttpError(400, 'rank must be a whole number from 0 to 10000.');
+      patch.rank = rank;
+    }
     if (req.body?.name !== undefined) patch.name = requireString(req.body.name, 'name', 80);
     if (req.body?.order !== undefined) {
       const order = req.body.order;

@@ -66,6 +66,15 @@ describe('worksheet ladder builder', () => {
     list = (await call(`/api/ladder/tracks/${t.id}/sheets`, { token: su })).json.sheets;
     assert.deepEqual(list.map((s: { name: string }) => s.name), ['c.jpg', 'a.jpg', 'b.jpg']);
 
+    // Track order: a rank puts a track ahead of those without one, and bad ranks are refused.
+    const t2 = (await call('/api/ladder/tracks', { method: 'POST', token: su, body: { name: 'Second made' } })).json.track;
+    assert.equal((await call(`/api/ladder/tracks/${t2.id}`, { method: 'PATCH', token: su, body: { rank: 0 } })).status, 200);
+    assert.equal((await call(`/api/ladder/tracks/${t2.id}`, { method: 'PATCH', token: su, body: { rank: -1 } })).status, 400);
+    assert.equal((await call(`/api/ladder/tracks/${t2.id}`, { method: 'PATCH', token: su, body: { rank: 1.5 } })).status, 400);
+    const ranked = (await call('/api/ladder/tracks', { token: su })).json.tracks.map((x: { name: string }) => x.name);
+    assert.equal(ranked[0], 'Second made');
+    await call(`/api/ladder/tracks/${t2.id}`, { method: 'DELETE', token: su });
+
     const tagged = await call(`/api/ladder/sheets/${ids[0]}`, { method: 'PATCH', token: su, body: { skill: ' SK 1.1 ' } });
     assert.equal(tagged.json.sheet.skill, 'SK 1.1');
 

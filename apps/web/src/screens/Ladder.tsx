@@ -3,6 +3,7 @@ import { ApiError, api } from '../api';
 import { alternateFor, answer, byFileName, exportMap, placeOf, ruleFor, singleTrackSkills, startSim, type LadderModel, type SimState } from '../ladder';
 import { isPdf, pdfPages } from '../pdfPages';
 import { GraphTab } from './LadderGraph';
+import { planOrder } from '../trackOrder';
 import { downloadPdf, skillsInUse, type Selection } from '../ladderPdf';
 import type { LadderSheet, LadderTrack } from '../types';
 
@@ -102,6 +103,7 @@ function SheetsTab({ tracks, sheets, selected, setSelected, setTracks, setSheets
   const [zoom, setZoom] = useState<string | null>(null);
   const [armed, setArmed] = useState(false);
   const [range, setRange] = useState({ from: '', to: '', skill: '' });
+  const [orderText, setOrderText] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   const order = track ? track.order.filter(id => sheets[id]) : [];
 
@@ -149,6 +151,15 @@ function SheetsTab({ tracks, sheets, selected, setSelected, setTracks, setSheets
     } catch (e) { fail(e); }
     setProgress(`Added ${done} sheets.`);
   };
+  const applyOrder = async () => {
+    const plan = planOrder(tracks, orderText);
+    if (plan.unmatched.length > 0) { setMessage(`Nothing changed. No track is named: ${plan.unmatched.join('; ')}.`); return; }
+    try {
+      for (const [rank, id] of plan.ids.entries()) await api.ladderUpdateTrack(id, { rank });
+      setMessage(plan.unlisted.length > 0 ? `Order saved. Not in your list, so placed last: ${plan.unlisted.join('; ')}.` : 'Order saved.');
+      await reload();
+    } catch (e) { fail(e); }
+  };
   const reorder = async (id: string, to: number) => {
     if (!track) return;
     const next = order.filter(x => x !== id);
@@ -183,6 +194,12 @@ function SheetsTab({ tracks, sheets, selected, setSelected, setTracks, setSheets
         {tracks.length === 0 && <p className="muted">No tracks yet.</p>}
         <label style={{ marginTop: 10, display: 'block' }}>New track<input value={newName} onChange={e => setNewName(e.target.value)} placeholder="e.g. Tracing first" onKeyDown={e => { if (e.key === 'Enter') void addTrack(); }} /></label>
         <button type="button" className="primary" style={{ marginTop: 8 }} onClick={addTrack} disabled={!newName.trim()}>Add track</button>
+        <details style={{ marginTop: 12 }}>
+          <summary>Set the order of the tracks</summary>
+          <p className="muted" style={{ fontSize: '.85rem' }}>Paste the tracks in the order a child should go through them, one per line or numbered. Names are matched loosely. This is the order of the PDF and the graph.</p>
+          <textarea rows={8} value={orderText} onChange={e => setOrderText(e.target.value)} placeholder={'1. Scribble and connect\n2. Shapes building and association'} />
+          <button type="button" className="small" disabled={!orderText.trim()} onClick={() => void applyOrder()}>Apply order</button>
+        </details>
       </div>
       <div className="main">
         {!track ? <p className="note">Add a track on the left to begin.</p> : (
