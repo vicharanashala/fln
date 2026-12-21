@@ -48,7 +48,9 @@ function Shell({ hash, logout }: { hash: string; logout: () => void }) {
     else if (parts[0] === 'people') screen = <People onUnauthorized={logout} />;
     else if (parts[0] === 'ladder') screen = <Ladder onUnauthorized={logout} />;
     else if (parts[0] === 'coverage') screen = <Coverage onUnauthorized={logout} />;
-    else screen = <Levels onUnauthorized={logout} />;
+    else if (parts[0] === 'levels') screen = <Levels onUnauthorized={logout} />;
+    // Levels and Coverage are hidden from the menu for now (their pages still open by address); a superadmin lands on the Ladder.
+    else screen = <Ladder onUnauthorized={logout} />;
   } else if (!me.data) screen = <p className="muted">Loading…</p>;
   else if (parts[0] === 'class' && parts[1] && parts[2] === 'print') screen = <PrintSheets key={hash} classId={parts[1]} query={query} onUnauthorized={logout} />;
   else if (parts[0] === 'class' && parts[1] && parts[2] === 'mark') screen = <Mark key={hash} classId={parts[1]} query={query} onUnauthorized={logout} />;
@@ -58,7 +60,7 @@ function Shell({ hash, logout }: { hash: string; logout: () => void }) {
     <>
       <header className="top no-print">
         <a className="brand" href="#/">FLN</a>
-        {isSuper && <nav className="topnav"><a href="#/levels">Levels</a><a href="#/coverage">Coverage</a><a href="#/ladder">Ladder</a><a href="#/people">People</a></nav>}
+        {isSuper && <nav className="topnav"><a href="#/ladder">Ladder</a><a href="#/people">People</a></nav>}
         <span className="textsize" role="group" aria-label="Text size">
           <button type="button" aria-label="Smaller text" onClick={() => applyFontSize(nextFontSize(readFontSize(), -10))}>A−</button>
           <button type="button" aria-label="Normal text size" onClick={() => applyFontSize(100)}>A</button>
