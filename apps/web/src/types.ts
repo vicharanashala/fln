@@ -1,3 +1,4 @@
+import type { SheetDesign } from './ladder';
 export type Band = 'Emerging' | 'Developing' | 'Secure';
 export type Role = 'superadmin' | 'school' | 'teacher';
 export interface User { id: string; name: string; email: string; role: Role; schoolId?: string; isBanned?: boolean }
@@ -42,4 +43,4 @@ export interface CoverageSkill { id: string; name: string; domain: string; appro
 export interface QuestionInput { mode: 'written' | 'observed'; prompt: string; answer: string; options: string[]; subskillIds: string[]; svg: string | null; teacherNote: string | null }
 
 export interface LadderTrack { id: string; name: string; order: string[] }
-export interface LadderSheet { id: string; trackId: string; name: string; skill: string; image: string }
+export interface LadderSheet { id: string; trackId: string; name: string; skill: string; image: string; hasFull?: boolean; design?: SheetDesign }

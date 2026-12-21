@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
-import { alternateFor, answer, byFileName, exportMap, placeOf, ruleFor, singleTrackSkills, startSim, type LadderModel } from './ladder';
+import { alternateFor, answer, answerOutcome, byFileName, classify, type SheetDesign, exportMap, placeOf, ruleFor, singleTrackSkills, startSim, type LadderModel } from './ladder';
 
 const sheet = (id: string, skill: string) => ({ id, name: `${id}.jpg`, skill });
 /** Track A: a1(SK1) a2(SK2) a3(SK3).  Track B: b1(SK1) b2(SK2) b3(SK4). */
@@ -117,5 +117,66 @@ describe('untagged sheets matched by position', () => {
   it('never mixes tagged and untagged sheets', () => {
     assert.strictEqual(alternateFor(m(true), 'a3'), 'b3');
     assert.notStrictEqual(alternateFor(m(true), 'a1'), 'b3');
+  });
+});
+
+
+const zone = (id: string, x: number, y: number, role: 'target' | 'distractor') => ({ id, x, y, w: 0.2, h: 0.2, role });
+const design: SheetDesign = { kind: 'circle', expected: 'Circle the ball', zones: [zone('t', 0.1, 0.1, 'target'), zone('d1', 0.6, 0.1, 'distractor'), zone('d2', 0.1, 0.6, 'distractor')] };
+const dab = (x: number, y: number): [number, number][] => [[x, y], [x + 0.02, y + 0.02], [x + 0.03, y]];
+
+describe('classify: what the child drew', () => {
+  it('needs zones, otherwise a person chooses (but blank is still blank)', () => {
+    assert.strictEqual(classify(undefined, [dab(0.2, 0.2)]), null);
+    assert.strictEqual(classify({ kind: 'circle', expected: '', zones: [] }, [dab(0.2, 0.2)]), null);
+    assert.strictEqual(classify(undefined, [])?.kind, 'blank');
+  });
+  it('correct, wrong, part right, blank, marked everything', () => {
+    assert.strictEqual(classify(design, [dab(0.15, 0.15)])?.kind, 'correct');
+    assert.strictEqual(classify(design, [dab(0.65, 0.15)])?.kind, 'wrong');
+    assert.strictEqual(classify(design, [dab(0.15, 0.15), dab(0.65, 0.15)])?.kind, 'wrong');
+    assert.strictEqual(classify(design, [])?.kind, 'blank');
+    assert.strictEqual(classify(design, [dab(0.15, 0.15), dab(0.65, 0.15), dab(0.15, 0.65)])?.kind, 'everything');
+    const two: SheetDesign = { ...design, zones: [zone('t1', 0.1, 0.1, 'target'), zone('t2', 0.5, 0.1, 'target'), zone('d', 0.1, 0.7, 'distractor')] };
+    assert.strictEqual(classify(two, [dab(0.15, 0.15)])?.kind, 'partial');
+    assert.strictEqual(classify(two, [dab(0.15, 0.15), dab(0.55, 0.15)])?.kind, 'correct');
+  });
+  it('a loop drawn around a picture counts for circle sheets, a stray mark away from everything is wrong', () => {
+    const loop: [number, number][] = Array.from({ length: 20 }, (_, i) => [0.2 + 0.22 * Math.cos(i / 3.1), 0.2 + 0.22 * Math.sin(i / 3.1)]);
+    assert.strictEqual(classify({ ...design, zones: [zone('t', 0.14, 0.14, 'target'), zone('d', 0.7, 0.7, 'distractor')] }, [loop])?.kind, 'correct');
+    assert.strictEqual(classify(design, [dab(0.45, 0.45)])?.kind, 'wrong');
+  });
+  it('marks all over the page are a scribble, not a wrong answer', () => {
+    const lines: [number, number][][] = [0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.95].map(y => Array.from({ length: 10 }, (_, i): [number, number] => [i / 9, y]));
+    assert.strictEqual(classify(design, lines)?.kind, 'scribble');
+  });
+});
+
+describe('answerOutcome: the next sheet from what the child did', () => {
+  const m: LadderModel = {
+    tracks: [{ id: 'A', name: 'Objects', order: ['a1', 'a2', 'a3'] }, { id: 'B', name: 'Objects 2', order: ['b1', 'b2'] }, { id: 'P', name: 'Pencil', order: ['p1', 'p2'] }],
+    sheets: Object.fromEntries([sheet('a1', 'identify'), sheet('a2', 'identify'), sheet('a3', 'identify'), sheet('b1', 'identify'), sheet('b2', 'identify'), sheet('p1', 'pre-writing control'), sheet('p2', 'pre-writing control')].map(s => [s.id, s])),
+  };
+  it('correct goes on; part right and wrong go to another sheet of the skill', () => {
+    assert.strictEqual(answerOutcome(m, startSim('a2'), 'correct', false).state.current, 'a3');
+    const wrong = answerOutcome(m, startSim('a2'), 'partial', false);
+    assert.strictEqual(wrong.state.current, 'b1');
+    assert.strictEqual(wrong.state.returnTo, 'a2');
+    assert.strictEqual(answerOutcome(m, startSim('a2'), 'everything', false).state.current, 'b1');
+  });
+  it('a scribble goes to the easiest pre-writing sheet, then comes back to the sheet missed', () => {
+    const s = answerOutcome(m, startSim('a2'), 'scribble', false).state;
+    assert.deepStrictEqual([s.current, s.returnTo], ['p1', 'a2']);
+    assert.strictEqual(answerOutcome(m, s, 'correct', false).state.current, 'a2');
+  });
+  it('scribbling on a pre-writing sheet is just wrong, and with none left it is treated as wrong', () => {
+    assert.strictEqual(answerOutcome(m, startSim('p2'), 'scribble', false).state.returnTo, null);
+    const noPre: LadderModel = { ...m, sheets: { ...m.sheets, p1: sheet('p1', 'x'), p2: sheet('p2', 'x') } };
+    assert.strictEqual(answerOutcome(noPre, startSim('a2'), 'scribble', false).state.current, 'b1');
+  });
+  it('blank once repeats the sheet, blank twice counts as wrong', () => {
+    const once = answerOutcome(m, startSim('a2'), 'blank', false).state;
+    assert.strictEqual(once.current, 'a2');
+    assert.strictEqual(answerOutcome(m, once, 'blank', false).state.current, 'b1');
   });
 });

@@ -59,8 +59,12 @@ export interface Repos {
     removeTrack(id: string): Promise<boolean>;
     sheets(trackId: string): Promise<LadderSheet[]>;
     /** Saves the sheet and puts it at the end of its track; undefined when the track does not exist. */
-    addSheet(sheet: Omit<LadderSheet, 'id'>): Promise<LadderSheet | undefined>;
-    updateSheet(id: string, patch: Partial<Pick<LadderSheet, 'skill'>>): Promise<LadderSheet | undefined>;
+    addSheet(sheet: Omit<LadderSheet, 'id' | 'hasFull'>, full?: string): Promise<LadderSheet | undefined>;
+    updateSheet(id: string, patch: Partial<Pick<LadderSheet, 'skill' | 'design'>>): Promise<LadderSheet | undefined>;
+    /** The full-size page of a sheet, or null when none was stored. */
+    fullImage(id: string): Promise<string | null | undefined>;
+    /** Stores the full-size page; undefined when the sheet does not exist. */
+    setFullImage(id: string, image: string): Promise<LadderSheet | undefined>;
     removeSheet(id: string): Promise<boolean>;
   };
 }
@@ -91,6 +95,7 @@ export function memoryRepos(seed: SeedData = {}): Repos {
   let nextQuestionId = questions.length + 1;
   const ladderTracks: LadderTrack[] = [];
   const ladderSheets: LadderSheet[] = [];
+  const ladderFull = new Map<string, string>();
   let nextLadderId = 1;
   let nextUserId = users.length + 1;
   let nextSchoolId = schools.length + 1;
@@ -209,11 +214,12 @@ export function memoryRepos(seed: SeedData = {}): Repos {
         return true;
       },
       async sheets(trackId) { return ladderSheets.filter(s => s.trackId === trackId).map(s => ({ ...s })); },
-      async addSheet(sheet) {
+      async addSheet(sheet, full) {
         const t = ladderTracks.find(x => x.id === sheet.trackId);
         if (!t) return undefined;
-        const created: LadderSheet = { ...sheet, id: `ls_${nextLadderId++}` };
+        const created: LadderSheet = { ...sheet, id: `ls_${nextLadderId++}`, ...(full ? { hasFull: true } : {}) };
         ladderSheets.push(created);
+        if (full) ladderFull.set(created.id, full);
         t.order.push(created.id);
         return { ...created };
       },
@@ -221,12 +227,25 @@ export function memoryRepos(seed: SeedData = {}): Repos {
         const s = ladderSheets.find(x => x.id === id);
         if (!s) return undefined;
         if (patch.skill !== undefined) s.skill = patch.skill;
+        if (patch.design !== undefined) s.design = patch.design;
+        return { ...s };
+      },
+      async fullImage(id) {
+        if (!ladderSheets.some(x => x.id === id)) return undefined;
+        return ladderFull.get(id) ?? null;
+      },
+      async setFullImage(id, image) {
+        const s = ladderSheets.find(x => x.id === id);
+        if (!s) return undefined;
+        ladderFull.set(id, image);
+        s.hasFull = true;
         return { ...s };
       },
       async removeSheet(id) {
         const i = ladderSheets.findIndex(x => x.id === id);
         if (i < 0) return false;
         const [gone] = ladderSheets.splice(i, 1);
+        ladderFull.delete(id);
         const t = ladderTracks.find(x => x.id === gone.trackId);
         if (t) t.order = t.order.filter(x => x !== id);
         return true;

@@ -160,4 +160,13 @@ export interface LadderSheet {
   /** Skill code such as "SK 1.1"; empty until someone tags it. */
   skill: string;
   image: string;
+  /** True when a full-size page is stored. The page itself is read on its own (`fullImage`), never listed. */
+  hasFull?: boolean;
+  /** What the sheet asks for and where its answers are; set in "Try it as a child". */
+  design?: SheetDesign;
 }
+
+export type AnswerKind = 'circle' | 'tick' | 'colour' | 'match' | 'trace' | 'draw' | 'count' | 'other';
+/** A rectangle on the sheet in fractions of its width and height. */
+export interface AnswerZone { id: string; x: number; y: number; w: number; h: number; role: 'target' | 'distractor'; label?: string }
+export interface SheetDesign { kind: AnswerKind; expected: string; zones: AnswerZone[] }

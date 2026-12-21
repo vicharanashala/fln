@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { ApiError, api } from '../api';
-import { alternateFor, answer, byFileName, exportMap, placeOf, ruleFor, singleTrackSkills, startSim, type LadderModel, type SimState } from '../ladder';
-import { isPdf, pdfPages } from '../pdfPages';
+import { byFileName, exportMap, placeOf, ruleFor, singleTrackSkills, type LadderModel } from '../ladder';
+import { FULL_WIDTH, isPdf, pdfPages } from '../pdfPages';
+import { TryAsKid } from './LadderTry';
 import { GraphTab } from './LadderGraph';
 import type { LadderSheet, LadderTrack } from '../types';
 
@@ -11,17 +12,21 @@ function SkillChip({ skill }: { skill: string }) {
 }
 
 /** A small JPEG of a worksheet picture. The full file stays with its owner and is matched later by file name. */
-async function thumbnail(file: File): Promise<string> {
+async function thumbnail(file: File): Promise<{ image: string; full: string }> {
   const bitmap = await createImageBitmap(file);
-  const width = Math.min(260, bitmap.width);
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = Math.max(1, Math.round(bitmap.height * width / bitmap.width));
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('This browser cannot prepare the picture.');
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  const scaled = (target: number, quality: number) => {
+    const width = Math.min(target, bitmap.width);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = Math.max(1, Math.round(bitmap.height * width / bitmap.width));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('This browser cannot prepare the picture.');
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', quality);
+  };
+  const out = { image: scaled(260, 0.65), full: scaled(FULL_WIDTH, 0.72) };
   bitmap.close();
-  return canvas.toDataURL('image/jpeg', 0.65);
+  return out;
 }
 
 type Tab = 'sheets' | 'map' | 'graph' | 'try';
@@ -73,12 +78,12 @@ export function Ladder({ onUnauthorized }: { onUnauthorized: () => void }) {
         <button type="button" className={tab === 'sheets' ? 'on' : ''} onClick={() => setTab('sheets')}>1 · Sheets and order</button>
         <button type="button" className={tab === 'map' ? 'on' : ''} onClick={() => setTab('map')}>2 · Adaptive map</button>
         <button type="button" className={tab === 'graph' ? 'on' : ''} onClick={() => setTab('graph')}>3 · Graph</button>
-        <button type="button" className={tab === 'try' ? 'on' : ''} onClick={() => setTab('try')}>4 · Try it as a child</button>
+        <button type="button" className={tab === 'try' ? 'on' : ''} onClick={() => setTab('try')}>4 · Try it as a kid</button>
       </div>
       {tab === 'sheets' && <SheetsTab tracks={tracks} sheets={sheets} selected={selected} setSelected={setSelected} setTracks={setTracks} setSheets={setSheets} setMessage={setMessage} fail={fail} reload={loadAll} />}
       {tab === 'map' && <MapTab model={model} skipRule={skipRule} setSkipRule={setSkipRule} byPosition={byPosition} setByPosition={setByPosition} images={sheets} />}
       {tab === 'graph' && <GraphTab model={model} skipRule={skipRule} images={sheets} />}
-      {tab === 'try' && <TryTab model={model} skipRule={skipRule} images={sheets} />}
+      {tab === 'try' && <TryAsKid model={model} skipRule={skipRule} sheets={sheets} setSheets={setSheets} fail={fail} />}
     </div>
   );
 }
@@ -100,6 +105,7 @@ function SheetsTab({ tracks, sheets, selected, setSelected, setTracks, setSheets
   const [armed, setArmed] = useState(false);
   const [range, setRange] = useState({ from: '', to: '', skill: '' });
   const fileInput = useRef<HTMLInputElement>(null);
+  const backfillInput = useRef<HTMLInputElement>(null);
   const order = track ? track.order.filter(id => sheets[id]) : [];
 
   const addTrack = async () => {
@@ -124,8 +130,8 @@ function SheetsTab({ tracks, sheets, selected, setSelected, setTracks, setSheets
     setMessage(null);
     const trackId = track.id;
     let done = 0;
-    const save = async (name: string, image: string) => {
-      const { sheet } = await api.ladderAddSheet(trackId, name, image);
+    const save = async (name: string, image: string, full: string) => {
+      const { sheet } = await api.ladderAddSheet(trackId, name, image, full);
       setSheets(s => ({ ...s, [sheet.id]: sheet }));
       setTracks(list => list.map(t => (t.id === trackId ? { ...t, order: [...t.order, sheet.id] } : t)));
       done++;
@@ -136,15 +142,37 @@ function SheetsTab({ tracks, sheets, selected, setSelected, setTracks, setSheets
           // Each page of the PDF becomes one sheet, in page order: "Name.pdf, page 3 of 12".
           for await (const p of pdfPages(file)) {
             setProgress(`${file.name}: page ${p.page} of ${p.total}…`);
-            await save(`${file.name} p${p.page}`, p.image);
+            await save(`${file.name} p${p.page}`, p.image, p.full);
           }
         } else {
           setProgress(`Adding ${file.name}…`);
-          await save(file.name, await thumbnail(file));
+          const t = await thumbnail(file);
+          await save(file.name, t.image, t.full);
         }
       }
     } catch (e) { fail(e); }
     setProgress(`Added ${done} sheets.`);
+  };
+  /** Sheets added before full-size pages existed: choose the same files again and each page is matched to its sheet by name. */
+  const backfill = async (files: FileList | File[]) => {
+    if (!track) return;
+    const chosen = [...files].filter(f => f.type.startsWith('image/') || isPdf(f)).sort((a, b) => byFileName(a.name, b.name));
+    const byName = new Map(order.map(id => [sheets[id].name, id]));
+    let done = 0; let unmatched = 0;
+    const put = async (name: string, full: string) => {
+      const id = byName.get(name);
+      if (!id) { unmatched++; return; }
+      const { sheet } = await api.ladderSetFull(id, full);
+      setSheets(s => ({ ...s, [id]: { ...s[id], hasFull: sheet.hasFull } }));
+      done++;
+    };
+    try {
+      for (const file of chosen) {
+        if (isPdf(file)) for await (const p of pdfPages(file)) { setProgress(`${file.name}: page ${p.page} of ${p.total}…`); await put(`${file.name} p${p.page}`, p.full); }
+        else { setProgress(`Adding ${file.name}…`); await put(file.name, (await thumbnail(file)).full); }
+      }
+    } catch (e) { fail(e); }
+    setProgress(`Full-size pages added to ${done} sheets${unmatched ? `; ${unmatched} pages matched no sheet in this track (the file name must be the same as before)` : ''}.`);
   };
   const reorder = async (id: string, to: number) => {
     if (!track) return;
@@ -193,6 +221,9 @@ function SheetsTab({ tracks, sheets, selected, setSelected, setTracks, setSheets
               <input ref={fileInput} type="file" accept="image/*,application/pdf,.pdf" multiple hidden onChange={e => { if (e.target.files) void upload(e.target.files); e.target.value = ''; }} />
               <div className="muted">New sheets go to the end, in file-name order (w2 before w10). Each page of a PDF becomes one sheet.{progress && <> {progress}</>}</div>
             </div>
+            <p className="muted" style={{ fontSize: '.85rem' }}>{order.filter(id => sheets[id].hasFull).length} of {order.length} sheets have a full-size page (needed to try them as a child). Sheets added earlier have only a small picture:{' '}
+              <button type="button" className="small" onClick={() => backfillInput.current?.click()}>add full-size pages to this track</button> and choose the same PDFs or pictures again.
+              <input ref={backfillInput} type="file" accept="image/*,application/pdf,.pdf" multiple hidden onChange={e => { if (e.target.files) void backfill(e.target.files); e.target.value = ''; }} /></p>
             <div className="bar">
               <strong>Tag a range:</strong>
               <label>from sheet<input type="number" min={1} value={range.from} onChange={e => setRange({ ...range, from: e.target.value })} style={{ width: 80 }} /></label>
@@ -279,50 +310,5 @@ function MapTab({ model, skipRule, setSkipRule, byPosition, setByPosition, image
         </table>
       </div>
     </>
-  );
-}
-
-function TryTab({ model, skipRule, images }: { model: LadderModel; skipRule: boolean; images: Record<string, LadderSheet> }) {
-  const [trackId, setTrackId] = useState(model.tracks[0]?.id ?? '');
-  const [at, setAt] = useState('1');
-  const [sim, setSim] = useState<SimState | null>(null);
-  const [log, setLog] = useState<string[]>([]);
-  const start = () => {
-    const t = model.tracks.find(x => x.id === trackId);
-    if (!t || t.order.length === 0) return;
-    const i = Math.max(1, Math.min(t.order.length, Number(at) || 1)) - 1;
-    setSim(startSim(t.order[i]));
-    setLog([`Start: ${t.name} #${i + 1}`]);
-  };
-  const respond = (right: boolean) => {
-    if (!sim) return;
-    const r = answer(model, sim, right, skipRule);
-    const p = placeOf(model, r.state.current);
-    setSim(r.state);
-    setLog(l => [...l, r.state.done && !p ? r.message : `${r.message}${p ? `: ${p.track.name} #${p.index + 1}` : ''}`]);
-  };
-  const place = sim ? placeOf(model, sim.current) : null;
-  return (
-    <div className="card">
-      <div className="bar">
-        <label>Start on track<select value={trackId} onChange={e => setTrackId(e.target.value)}>{model.tracks.map(t => <option key={t.id} value={t.id}>{t.name} ({t.order.length})</option>)}</select></label>
-        <label>at sheet<input type="number" min={1} value={at} onChange={e => setAt(e.target.value)} style={{ width: 80 }} /></label>
-        <button type="button" className="primary" onClick={start} disabled={!model.tracks.find(t => t.id === trackId)?.order.length}>Start</button>
-      </div>
-      {!sim || !place ? <p className="muted">Pick a track and press Start. Then say whether the child got each sheet right or wrong and watch which sheet comes next.</p> : (
-        <div className="big">
-          <div>
-            <p><strong>{place.track.name} #{place.index + 1}</strong> <SkillChip skill={model.sheets[sim.current].skill} /></p>
-            <img src={images[sim.current]?.image} alt={model.sheets[sim.current].name} />
-            <p>{sim.done ? <strong>{sim.done}</strong> : <>
-              <button type="button" className="primary" onClick={() => respond(true)}>Child got it right</button>{' '}
-              <button type="button" className="small danger" onClick={() => respond(false)}>Child got it wrong</button></>}{' '}
-              <button type="button" className="small" onClick={() => { setSim(null); setLog([]); }}>Restart</button></p>
-            {!sim.done && alternateFor(model, sim.current, new Set(sim.tried)) === null && <p className="muted">No other sheet is left for this skill, so a wrong answer steps back.</p>}
-          </div>
-          <div style={{ flex: 1, minWidth: 240 }}><strong>Path so far</strong><ol>{log.map((l, i) => <li key={i}>{l}</li>)}</ol></div>
-        </div>
-      )}
-    </div>
   );
 }
