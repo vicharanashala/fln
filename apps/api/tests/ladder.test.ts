@@ -124,14 +124,13 @@ describe('worksheet ladder builder', () => {
     assert.equal((await call('/api/ladder/sheets/nope/full', { token: su })).status, 404);
     assert.equal((await call('/api/ladder/sheets/nope/full', { method: 'PUT', token: su, body: { image: PIC } })).status, 404);
 
-    const design = { kind: 'circle', expected: 'Circle the ball', zones: [{ id: 'z1', x: 0.1, y: 0.1, w: 0.3, h: 0.3, role: 'target', label: 'ball' }, { id: 'z2', x: 0.6, y: 0.1, w: 0.9, h: 0.3, role: 'distractor' }] };
-    const saved = await call(`/api/ladder/sheets/${a.id}`, { method: 'PATCH', token: su, body: { design } });
+    const saved = await call(`/api/ladder/sheets/${a.id}`, { method: 'PATCH', token: su, body: { design: { invites: 'loop', note: '  Draw a circle  ' } } });
     assert.equal(saved.status, 200);
-    assert.equal(saved.json.sheet.design.zones[1].w, 0.4, 'a zone cannot run off the page');
+    assert.deepEqual(saved.json.sheet.design, { invites: 'loop', note: 'Draw a circle' });
     assert.equal(saved.json.sheet.skill, '');
     const keep = await call(`/api/ladder/sheets/${a.id}`, { method: 'PATCH', token: su, body: { skill: 'shapes' } });
-    assert.equal(keep.json.sheet.design.kind, 'circle', 'tagging a skill leaves the design alone');
-    for (const bad of [{ kind: 'dance', zones: [] }, { kind: 'circle', zones: 'x' }, { kind: 'circle', zones: [{ x: 2, y: 0, w: 0.1, h: 0.1, role: 'target' }] }, { kind: 'circle', zones: [{ x: 0, y: 0, w: 0.1, h: 0.1, role: 'maybe' }] }]) {
+    assert.equal(keep.json.sheet.design.invites, 'loop', 'tagging a skill leaves the design alone');
+    for (const bad of [{ invites: 'dance' }, { note: 'x' }, { invites: 'loop', note: 'x'.repeat(301) }, 'loop']) {
       assert.equal((await call(`/api/ladder/sheets/${a.id}`, { method: 'PATCH', token: su, body: { design: bad } })).status, 400, JSON.stringify(bad));
     }
     assert.equal((await call(`/api/ladder/sheets/${a.id}`, { method: 'PATCH', token: su, body: {} })).status, 400);

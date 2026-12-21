@@ -166,7 +166,6 @@ export interface LadderSheet {
   design?: SheetDesign;
 }
 
-export type AnswerKind = 'circle' | 'tick' | 'colour' | 'match' | 'trace' | 'draw' | 'count' | 'other';
-/** A rectangle on the sheet in fractions of its width and height. */
-export interface AnswerZone { id: string; x: number; y: number; w: number; h: number; role: 'target' | 'distractor'; label?: string }
-export interface SheetDesign { kind: AnswerKind; expected: string; zones: AnswerZone[] }
+/** What a sheet invites the child to make. Nothing on a sheet is right or wrong: the next sheet follows from what the child made. */
+export type MarkKind = 'nothing' | 'scribble' | 'dots' | 'vertical' | 'horizontal' | 'zigzag' | 'slanted' | 'loop' | 'cross' | 'shape' | 'own';
+export interface SheetDesign { invites: MarkKind; note: string }
