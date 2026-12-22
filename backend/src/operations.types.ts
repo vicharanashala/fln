@@ -4,14 +4,24 @@ import type { UserRole } from './identity.types';
 
 // --- SRS R-7: Certification Engine ---
 
+/** Legacy evaluation-report mastery labels; retained only for old report payloads. */
 export type MasteryLevel = 'Strong' | 'Satisfactory' | 'Needs Practice';
 
+/** User-facing per-concept level used by the certification record. */
+export type ConceptLevel = 'Beginner' | 'Progressive' | 'Proficient';
+
+export type AssessmentMode = 'written' | 'observed' | 'both';
+
 export interface CompetencyRequirement {
-  classNumber: number;        // 2-4 (per SRS §3)
-  level: number;              // typically 5
-  topic: string;              // e.g. 'Number Operations'
-  meetsThreshold: MasteryLevel;
-  isMandatory: boolean;
+  /** 0 = Balvatika; 1–3 = Class 1–3. */
+  classNumber: number;
+  /** Top curriculum level in the class band: 46, 60, 77 or 91. */
+  level: number;
+  /** Stable S-code concept identity. */
+  conceptId: string;
+  assessmentMode: AssessmentMode;
+  /** Core concepts gate completion; non-core concepts remain reportable. */
+  isCore: boolean;
 }
 
 export type CertificationStatus = 'active' | 'review_needed' | 'revoked';
@@ -22,13 +32,12 @@ export interface Certification {
   classNumber: number;
   level: number;
   decisionSnapshot: {
-    outcome: 'eligible' | 'not_eligible' | 'insufficient_evidence';
+    outcome: 'complete' | 'incomplete';
     evaluatedAt: string;
     classNumber: number;
     level: number;
-    metTopics: string[];
-    missingTopics: string[];
-    unassessedTopics: string[];
+    conceptLevels: Record<string, ConceptLevel>;
+    unassessedConcepts: string[];
   };
   status: CertificationStatus;
   version: number;            // monotonic per (studentId, classNumber, level)

@@ -231,13 +231,12 @@ test('Certification records use class top level (Balvatika: 46, Class 2: 77)', a
     classNumber: 0,
     level: CLASS_TOP_LEVEL[0], // 46
     decisionSnapshot: {
-      outcome: 'eligible',
+      outcome: 'complete',
       evaluatedAt: now,
       classNumber: 0,
       level: 46,
-      metTopics: ['Counting'],
-      missingTopics: [],
-      unassessedTopics: [],
+      conceptLevels: { 'S3.1': 'Proficient' },
+      unassessedConcepts: [],
     },
     status: 'active',
     version: 1,
@@ -254,13 +253,12 @@ test('Certification records use class top level (Balvatika: 46, Class 2: 77)', a
     classNumber: 2,
     level: CLASS_TOP_LEVEL[2], // 77
     decisionSnapshot: {
-      outcome: 'eligible',
+      outcome: 'complete',
       evaluatedAt: now,
       classNumber: 2,
       level: 77,
-      metTopics: ['Number Sense', 'Number Operations', 'Shapes', 'Patterns'],
-      missingTopics: [],
-      unassessedTopics: [],
+      conceptLevels: { 'S5.1': 'Proficient', 'S5.4': 'Progressive', 'S5.5': 'Beginner', 'S5.6': 'Proficient' },
+      unassessedConcepts: [],
     },
     status: 'active',
     version: 1,
@@ -298,13 +296,12 @@ test('Student class transition: retaining Class 2 record and getting separate Cl
     classNumber: 2,
     level: 77,
     decisionSnapshot: {
-      outcome: 'eligible',
+      outcome: 'complete',
       evaluatedAt: now,
       classNumber: 2,
       level: 77,
-      metTopics: ['Number Sense'],
-      missingTopics: [],
-      unassessedTopics: [],
+      conceptLevels: { 'S5.1': 'Proficient' },
+      unassessedConcepts: [],
     },
     status: 'active',
     version: 1,
@@ -321,13 +318,12 @@ test('Student class transition: retaining Class 2 record and getting separate Cl
     classNumber: 3,
     level: 91,
     decisionSnapshot: {
-      outcome: 'eligible',
+      outcome: 'complete',
       evaluatedAt: now,
       classNumber: 3,
       level: 91,
-      metTopics: ['Number Sense', 'Fractions'],
-      missingTopics: [],
-      unassessedTopics: [],
+      conceptLevels: { 'S6.4': 'Proficient', 'S6.12': 'Progressive' },
+      unassessedConcepts: [],
     },
     status: 'active',
     version: 1,
@@ -348,51 +344,42 @@ test('Student class transition: retaining Class 2 record and getting separate Cl
   assert.equal(allStudentCerts.length, 2, 'Student should have exactly 2 certificates');
 });
 
-// ─── 5. Issue #844 Seed-data fix verification ───────────────────────────────
-// PR #879 fixed the seed data: Class 2 rows now use level 77 and Class 3 rows
-// use level 91. Balvatika (level 46) and Class 1 (level 60) are still pending
-// the broader Issue #844 curriculum redesign and intentionally remain empty.
+// ─── 5. Issue #844 Concept-Level Seed Verification ───────────────────────────
 
-test('Seed fix (PR #879): Class 2 requirements now available at level 77', () => {
+test('Concept-level seed (#844): Class 2 requirements use S-codes at level 77', () => {
   const class2Reqs = getRequirementsForClassLevel(2, 77);
   assert.ok(
     class2Reqs.length > 0,
-    `Class 2 requirements at level 77 must be non-empty after PR #879 seed fix (got ${class2Reqs.length})`
+    `Class 2 requirements at level 77 must be non-empty after #844 concept seed (got ${class2Reqs.length})`
   );
-  const topics = class2Reqs.map((r) => r.topic);
-  assert.ok(topics.includes('Number Sense'), 'Must include Number Sense');
-  assert.ok(topics.includes('Number Operations'), 'Must include Number Operations');
+  const concepts = class2Reqs.map((r) => r.conceptId);
+  assert.ok(concepts.includes('S5.1'), 'Must include S5.1');
+  assert.ok(concepts.includes('S5.8'), 'Must include S5.8');
   // Legacy level 5 must no longer match
   assert.equal(getRequirementsForClassLevel(2, 5).length, 0, 'Legacy level 5 rows must be gone for Class 2');
 });
 
-test('Seed fix (PR #879): Class 3 requirements now available at level 91', () => {
+test('Concept-level seed (#844): Class 3 requirements use S-codes at level 91', () => {
   const class3Reqs = getRequirementsForClassLevel(3, 91);
   assert.ok(
     class3Reqs.length > 0,
-    `Class 3 requirements at level 91 must be non-empty after PR #879 seed fix (got ${class3Reqs.length})`
+    `Class 3 requirements at level 91 must be non-empty after #844 concept seed (got ${class3Reqs.length})`
   );
-  const topics = class3Reqs.map((r) => r.topic);
-  assert.ok(topics.includes('Number Sense'), 'Must include Number Sense');
-  assert.ok(topics.includes('Fractions'), 'Must include Fractions');
+  const concepts = class3Reqs.map((r) => r.conceptId);
+  assert.ok(concepts.includes('S6.4'), 'Must include S6.4');
+  assert.ok(concepts.includes('S6.12'), 'Must include S6.12');
   // Legacy level 5 must no longer match
   assert.equal(getRequirementsForClassLevel(3, 5).length, 0, 'Legacy level 5 rows must be gone for Class 3');
 });
 
-test('Pending #844: Balvatika (level 46) and Class 1 (level 60) still have no seed rows', () => {
-  assert.equal(
-    getRequirementsForClassLevel(0, 46).length,
-    0,
-    'Blocker still open: Balvatika requirements at level 46 are not yet seeded (pending #844)'
-  );
-  assert.equal(
-    getRequirementsForClassLevel(1, 60).length,
-    0,
-    'Blocker still open: Class 1 requirements at level 60 are not yet seeded (pending #844)'
-  );
+test('Concept-level seed (#844): Balvatika (level 46) and Class 1 (level 60) are seeded by conceptId', () => {
+  const balvatikaReqs = getRequirementsForClassLevel(0, 46);
+  const class1Reqs = getRequirementsForClassLevel(1, 60);
+  assert.deepEqual(balvatikaReqs.map((r) => r.conceptId), ['S3.1', 'S3.2', 'S3.3', 'S3.4', 'S3.5', 'S3.7']);
+  assert.equal(class1Reqs.length, 7, 'Class 1 core has 7 concepts at level 60');
 });
 
-test('Engine behavior on missing seed requirements: gracefully skips without error', async () => {
+test('Engine does not fabricate S-code certs from legacy strand-only EvaluationReports', async () => {
   const studentId = 'stu_balvatika_no_seed';
   await dbStore.addStudent({
     id: studentId,
@@ -420,24 +407,22 @@ test('Engine behavior on missing seed requirements: gracefully skips without err
   const student = await dbStore.getStudentById(studentId);
   assert.ok(student);
 
-  // Because no requirements are seeded for (0, 46) yet (awaiting #844),
-  // mandatory.length === 0 triggers a clean return with no errors and no cert created.
+  // Legacy strand-name conceptMastery must not be reinterpreted as S-code evidence.
   await runCertificationEligibilityForStudent(student);
 
   const certs = (await dbStore.getCertifications()).filter((c: any) => c.studentId === studentId);
   assert.equal(
     certs.length,
     0,
-    'No certification created while requirement seed data for (0, 46) is pending #844'
+    'No certification fabricated from legacy strand-only EvaluationReport without canonical S-code levels'
   );
 });
 
 // ─── 6. Real Integration Tests: Engine Creates Certs at Levels 77 and 91 ─────
-// These tests call runCertificationEligibilityForStudent directly with
-// sufficient EvaluationReport evidence so the engine creates and stores a cert.
-// No cert is manually inserted — the engine does all the work.
+// These tests call runCertificationEligibilityForStudent with canonical S-code
+// concept levels so the engine creates and stores concept-level certificates.
 
-test('Integration: Class 2 student with Strong mastery receives cert at level 77', async () => {
+test('Integration: Class 2 student with complete core concept levels receives cert at level 77', async () => {
   const studentId = 'stu_integ_class2_cert';
   await dbStore.addStudent({
     id: studentId,
@@ -452,28 +437,13 @@ test('Integration: Class 2 student with Strong mastery receives cert at level 77
     levelHistory: [],
   });
 
-  // Seed evaluation evidence that meets all Class 2 mandatory requirements:
-  // Number Sense: Strong, Number Operations: Strong, Shapes: Satisfactory, Patterns: Satisfactory
-  await dbStore.addEvaluationReport({
-    id: 'rep_integ_class2_cert',
-    studentId,
-    worksheetId: 'ws_integ_class2_cert',
-    timestamp: new Date().toISOString(),
-    score: 10,
-    totalQuestions: 10,
-    conceptMastery: {
-      'Number Sense': 'Strong',
-      'Number Operations': 'Strong',
-      'Shapes': 'Satisfactory',
-      'Patterns': 'Satisfactory',
-    },
-  } as any);
-
   const student = await dbStore.getStudentById(studentId);
   assert.ok(student);
 
-  // Run the engine — it should find requirements at (2, 77), decide eligible, and create the cert.
-  await runCertificationEligibilityForStudent(student);
+  const class2Levels = Object.fromEntries(
+    getRequirementsForClassLevel(2, 77).map((r) => [r.conceptId, 'Proficient' as const])
+  );
+  await runCertificationEligibilityForStudent(student, new Date().toISOString(), class2Levels);
 
   // The cert must be retrievable at the class top level (77), NOT legacy level 5.
   const cert = await dbStore.getCertificationByStudentClassLevel(studentId, 2, 77);
@@ -481,6 +451,7 @@ test('Integration: Class 2 student with Strong mastery receives cert at level 77
   assert.equal(cert.classNumber, 2, 'cert.classNumber must be 2');
   assert.equal(cert.level, 77, 'cert.level must be 77 (Class 2 top level)');
   assert.equal(cert.status, 'active', 'cert.status must be active');
+  assert.equal(cert.decisionSnapshot.outcome, 'complete');
   assert.equal(cert.studentId, studentId, 'cert must belong to the correct student');
 
   // Legacy level 5 must NOT find the cert.
@@ -488,7 +459,7 @@ test('Integration: Class 2 student with Strong mastery receives cert at level 77
   assert.equal(legacyLookup, null, 'Legacy level 5 lookup must not find the new level-77 cert');
 });
 
-test('Integration: Class 3 student with sufficient mastery receives cert at level 91', async () => {
+test('Integration: Class 3 student with complete core concept levels receives cert at level 91', async () => {
   const studentId = 'stu_integ_class3_cert';
   await dbStore.addStudent({
     id: studentId,
@@ -503,30 +474,13 @@ test('Integration: Class 3 student with sufficient mastery receives cert at leve
     levelHistory: [],
   });
 
-  // Seed evaluation evidence that meets all Class 3 mandatory requirements:
-  // Number Sense: Strong, Number Operations: Strong, Fractions: Satisfactory,
-  // Measurement: Satisfactory, Money: Strong
-  await dbStore.addEvaluationReport({
-    id: 'rep_integ_class3_cert',
-    studentId,
-    worksheetId: 'ws_integ_class3_cert',
-    timestamp: new Date().toISOString(),
-    score: 10,
-    totalQuestions: 10,
-    conceptMastery: {
-      'Number Sense': 'Strong',
-      'Number Operations': 'Strong',
-      'Fractions': 'Satisfactory',
-      'Measurement': 'Satisfactory',
-      'Money': 'Strong',
-    },
-  } as any);
-
   const student = await dbStore.getStudentById(studentId);
   assert.ok(student);
 
-  // Run the engine — it should find requirements at (3, 91), decide eligible, and create the cert.
-  await runCertificationEligibilityForStudent(student);
+  const class3Levels = Object.fromEntries(
+    getRequirementsForClassLevel(3, 91).map((r) => [r.conceptId, 'Progressive' as const])
+  );
+  await runCertificationEligibilityForStudent(student, new Date().toISOString(), class3Levels);
 
   // The cert must be retrievable at the class top level (91), NOT legacy level 5.
   const cert = await dbStore.getCertificationByStudentClassLevel(studentId, 3, 91);
@@ -534,6 +488,7 @@ test('Integration: Class 3 student with sufficient mastery receives cert at leve
   assert.equal(cert.classNumber, 3, 'cert.classNumber must be 3');
   assert.equal(cert.level, 91, 'cert.level must be 91 (Class 3 top level)');
   assert.equal(cert.status, 'active', 'cert.status must be active');
+  assert.equal(cert.decisionSnapshot.outcome, 'complete');
   assert.equal(cert.studentId, studentId, 'cert must belong to the correct student');
 
   // Legacy level 5 must NOT find the cert.
