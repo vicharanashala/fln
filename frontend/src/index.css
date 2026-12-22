@@ -96,6 +96,52 @@ html.dark, html.dark body {
     position: absolute !important;
     inset: 0 auto auto 0 !important;
   }
+
+  /* One-page A4 portrait feedback report (fallback main-window print rules;
+     normal browser printing uses an isolated iframe via printFeedbackReport). */
+  @page feedback-portrait {
+    size: A4 portrait;
+    margin: 8mm;
+  }
+
+  body.printing-feedback-report {
+    width: 210mm !important;
+    min-height: 297mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+  }
+
+  body.printing-feedback-report > :not([data-feedback-print-report]) {
+    display: none !important;
+  }
+
+  body.printing-feedback-report [data-feedback-print-report] {
+    page: feedback-portrait;
+    width: 194mm !important;
+    max-width: 194mm !important;
+    margin: 0 auto !important;
+    padding: 4px 2px !important;
+    border: none !important;
+    box-shadow: none !important;
+    font-size: 9.5px !important;
+    line-height: 1.3 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.printing-feedback-report .feedback-summary-grid-3 {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+  }
+
+  body.printing-feedback-report .feedback-summary-grid-2,
+  body.printing-feedback-report .feedback-comp-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+  }
 }
 
 /* Top-five rank certificate: navy-and-gold formal certificate layout.
