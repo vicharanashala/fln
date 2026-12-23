@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import bcrypt from 'bcrypt';
 import { MongoClient, Db } from 'mongodb';
 import { CURRICULUM_MAPPING } from './config/curriculumMap';
+import { buildPaperQuestionMatch } from './config/legacy59Crosswalk';
 import type { StudentCycleLock } from './paperLock';
 import type { ScanQualityResult } from './scanQuality';
 import type { QuestionFamily } from './types/questionTemplateParams';
@@ -1183,7 +1184,7 @@ export class DBStore {
       if (this.mongoDb) {
         try {
           const docs = await this.mongoDb.collection('questionBank').aggregate([
-            { $match: { level: lvl } },
+            { $match: buildPaperQuestionMatch(lvl) },
             { $sample: { size: 1 } }
           ]).toArray();
           if (docs && docs.length > 0) qDoc = docs[0];
