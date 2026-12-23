@@ -46,6 +46,18 @@ before(async () => {
   await dbStore.addQuestionTemplate(template('S3.8', {
     id: 'tpl_circle', answerType: 'mcq-4', generationIntent: 'The child looks at the pictures and circles the group with more objects.',
   }));
+  // Counting templates: no picture chosen, a subject that has drawings, a subject that has none, and one with its own picture.
+  const counting = (conceptId: string, id: string, over: Record<string, unknown> = {}) => template(conceptId, {
+    id, questionFamily: 'counting', svgThemeIds: [], numeralRange: '1-10',
+    generationIntent: 'The child counts the objects shown and writes one numeral.', ...over,
+  });
+  await dbStore.addQuestionTemplate(counting('S3.9', 'tpl_count_any', { subjectCategory: 'mixed' }));
+  await dbStore.addQuestionTemplate(counting('S3.10', 'tpl_count_fruits', { subjectCategory: 'fruits' }));
+  await dbStore.addQuestionTemplate(counting('S3.11', 'tpl_count_lamps', { subjectCategory: 'no-such-subject' }));
+  await dbStore.addQuestionTemplate(counting('S3.12', 'tpl_count_own', { subjectCategory: 'mixed', svgThemeIds: ['animals'] }));
+  await dbStore.addQuestionTemplate(template('S3.13', {
+    id: 'tpl_op_nopic', questionFamily: 'operation', svgThemeIds: [], operations: ['add'], numeralRange: '1-10',
+  }));
   // Only an observation template: nothing printable.
   await dbStore.addQuestionTemplate(template('S3.7', { id: 'tpl_only_observed', assessmentMode: 'observed' }));
 });
@@ -136,4 +148,49 @@ test('bad input is refused', async () => {
   ];
   for (const [ids, count] of bad) await assert.rejects(() => resolveWorksheetContent(ids, count), RangeError);
   await assert.doesNotReject(() => resolveWorksheetContent(['S3.4'], MAX_QUESTIONS_PER_CONCEPT, { seed: 'max' }));
+});
+
+// ---- counting questions with no picture chosen
+
+test('a counting question with no picture chosen gets a drawing, and the number printed matches the answer', async () => {
+  const out = await resolveWorksheetContent(['S3.9'], 6, { seed: 'cnt' });
+  assert.ok(out.questions.length >= 3);
+  for (const q of out.questions) {
+    assert.ok(q.svgAsset && themes.includes(q.svgAsset), `a library theme, not none: ${q.svgAsset}`);
+    assert.ok(q.svgVariant, 'a drawing from that theme');
+    assert.equal(q.svgCount, Number(q.answer), 'as many drawings as the answer');
+  }
+});
+
+test('a counting question names a subject that has drawings: that subject is drawn, so words and pictures agree', async () => {
+  const out = await resolveWorksheetContent(['S3.10'], 4, { seed: 'cnt2' });
+  assert.ok(out.questions.length > 0);
+  for (const q of out.questions) assert.equal(q.svgAsset, 'fruits');
+});
+
+test('a counting question about a subject the library does not know keeps its asterisks rather than show the wrong thing', async () => {
+  const out = await resolveWorksheetContent(['S3.11'], 3, { seed: 'cnt3' });
+  assert.ok(out.questions.length > 0);
+  for (const q of out.questions) {
+    assert.equal(q.svgAsset, undefined);
+    assert.equal(q.svgCount, undefined);
+    assert.match(q.question, /\*/);
+  }
+});
+
+test('a template that names its own picture keeps it', async () => {
+  const out = await resolveWorksheetContent(['S3.12'], 4, { seed: 'cnt4' });
+  for (const q of out.questions) assert.equal(q.svgAsset, 'animals');
+});
+
+test('only counting questions get an automatic picture: other families without one stay as they were', async () => {
+  const out = await resolveWorksheetContent(['S3.13'], 3, { seed: 'cnt5' });
+  assert.ok(out.questions.length > 0);
+  for (const q of out.questions) assert.equal(q.svgAsset, undefined);
+});
+
+test('the automatic drawing for the same seed is always the same one', async () => {
+  const a = await resolveWorksheetContent(['S3.9'], 4, { seed: 'same' });
+  const b = await resolveWorksheetContent(['S3.9'], 4, { seed: 'same' });
+  assert.deepEqual(a.questions.map(q => [q.svgAsset, q.svgVariant?.variantId]), b.questions.map(q => [q.svgAsset, q.svgVariant?.variantId]));
 });

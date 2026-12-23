@@ -26,7 +26,10 @@ interface JobStatus {
 }
 
 export const BulkDiagnosticWorkflow: React.FC<BulkDiagnosticWorkflowProps> = ({ user, token, userRole, onBack }) => {
+  // 1-4 are Class 1-4; 0 is Balvatika, which has its own paper (built from the approved Template Builder templates).
   const [classLevel, setClassLevel] = useState<number>(2); // Default to Class 2
+  const className = classLevel === 0 ? 'Balvatika' : `Class ${classLevel}`;
+  const [classPaperDone, setClassPaperDone] = useState<string>('');
   const [totalStudents, setTotalStudents] = useState<number | ''>(30); // Default to 30 students
   const [enrolledStudents, setEnrolledStudents] = useState<Array<{ name: string; studentId: string }>>([]);
   const [job, setJob] = useState<JobStatus | null>(null);
@@ -42,13 +45,15 @@ export const BulkDiagnosticWorkflow: React.FC<BulkDiagnosticWorkflowProps> = ({ 
   useEffect(() => {
     const fetchStudentsForClass = async () => {
       try {
-        const res = await apiFetch('/api/students', { headers: { 'Authorization': `Bearer ${token}` } });
+        // all=1: the default page is the 10 most recent children, which left out most of a class.
+        const res = await apiFetch('/api/students?all=1', { headers: { 'Authorization': `Bearer ${token}` } });
         if (res.ok) {
           const stdData = await res.json();
           if (Array.isArray(stdData)) {
-                      const targetClassName = `Class ${classLevel}`;
+                      const targetClassName = className;
                       const filtered = stdData.filter(s => {
                         const cg = (s.classGroup || '').toLowerCase().trim();
+                        if (classLevel === 0) return cg === 'balvatika';
                         const cn = String(s.classNum ?? '').trim();
                         // Match by classGroup ("Class 2") OR by classNum (2) — seed data in
                         // constants.ts uses classNum while most consumers expect classGroup.
@@ -96,10 +101,56 @@ export const BulkDiagnosticWorkflow: React.FC<BulkDiagnosticWorkflowProps> = ({ 
     return () => clearInterval(interval);
   }, [job?.jobId, job?.status]);
 
+  /** Balvatika: one 5-question paper for the whole class, each child's name on their copy, and an answer key. */
+  const handleGenerateBalvatika = async () => {
+    setLoading(true);
+    setError('');
+    setJob(null);
+    setClassPaperDone('');
+    try {
+      if (enrolledStudents.length === 0) {
+        setError('No enrolled students found for Balvatika. Please add students to Balvatika first.');
+        return;
+      }
+      const res = await apiFetch('/api/diagnostic/class-paper', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({ classGroup: 'Balvatika', studentIds: enrolledStudents.map(s => s.studentId) }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || 'Could not build the Balvatika papers.');
+        return;
+      }
+      const save = (base64: string, fileName: string) => {
+        const url = window.URL.createObjectURL(new Blob([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], { type: 'application/pdf' }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => window.URL.revokeObjectURL(url), 30000);
+      };
+      save(data.paperPdfBase64, 'Balvatika_diagnostic_papers.pdf');
+      save(data.keyPdfBase64, 'Balvatika_diagnostic_answer_key.pdf');
+      setClassPaperDone(`${data.childCount} papers and the answer key downloaded. Questions from: ${data.levels.map((l: { levelNumber: number }) => `L${l.levelNumber}`).join(', ')}.`
+        + (data.shortfalls.length > 0 ? ` No approved questions yet for ${data.shortfalls.map((x: { levelNumber: number }) => `L${x.levelNumber}`).join(', ')}.` : ''));
+    } catch {
+      setError('Network error building the Balvatika papers.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleGenerateBulk = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!classLevel) {
+    if (classLevel !== 0 && !classLevel) { // 0 is Balvatika
       setError('Please select a class level.');
+      return;
+    }
+    if (classLevel === 0) {
+      await handleGenerateBalvatika();
       return;
     }
     const count = Number(totalStudents);
@@ -194,19 +245,19 @@ export const BulkDiagnosticWorkflow: React.FC<BulkDiagnosticWorkflowProps> = ({ 
             <label className="text-sm font-semibold text-zinc-700 dark:text-zinc-200 block mb-2">
               Baseline Class Level
             </label>
-            <div className="grid grid-cols-4 gap-3">
-              {[1, 2, 3, 4].map(lvl => (
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+              {[0, 1, 2, 3, 4].map(lvl => (
                 <button
                   key={lvl}
                   type="button"
-                  onClick={() => setClassLevel(lvl)}
+                  onClick={() => { setClassLevel(lvl); setClassPaperDone(''); setError(''); }}
                   className={`py-3 text-center border font-display font-bold text-sm rounded-xl transition-all cursor-pointer ${
                     classLevel === lvl
                       ? 'bg-zinc-950 text-white border-zinc-950 shadow-sm'
                       : 'bg-zinc-50 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-700'
                   }`}
                 >
-                  Class {lvl}
+                  {lvl === 0 ? 'Balvatika' : `Class ${lvl}`}
                 </button>
               ))}
             </div>
@@ -228,12 +279,12 @@ export const BulkDiagnosticWorkflow: React.FC<BulkDiagnosticWorkflowProps> = ({ 
             />
             {enrolledStudents.length > 0 ? (
               <p className="text-xs text-green-700 dark:text-green-400 mt-1.5 font-medium flex items-center gap-1.5">
-                <span>👥 Enrolled Students in Class {classLevel}:</span>
+                <span>👥 Enrolled Students in {className}:</span>
                 <span className="font-bold">{enrolledStudents.map(s => s.name).join(', ')} ({enrolledStudents.length} Real Students)</span>
               </p>
             ) : (
               <p className="text-xs text-amber-600 dark:text-amber-400 mt-1.5 font-medium flex items-center gap-1.5">
-                <span>⚠️ No enrolled students found in MongoDB for Class {classLevel}. Please add students to Class {classLevel} first.</span>
+                <span>⚠️ No enrolled students found in MongoDB for {className}. Please add students to {className} first.</span>
               </p>
             )}
           </div>
@@ -251,12 +302,18 @@ export const BulkDiagnosticWorkflow: React.FC<BulkDiagnosticWorkflowProps> = ({ 
             ) : (
               <>
                 <Download className="w-5 h-5" />
-                Generate & Print Class {classLevel} Papers ({totalStudents || 0} Sets)
+                Generate & Print {className} Papers ({totalStudents || 0} Sets)
               </>
             )}
           </button>
         </form>
       </div>
+
+      {classPaperDone && (
+        <div className="p-4 bg-green-50 dark:bg-green-950 border border-green-200 dark:border-green-800 rounded-xl text-sm text-green-800 dark:text-green-200">
+          {classPaperDone}
+        </div>
+      )}
 
       {/* Bulk Job Progress / Output Status */}
       {job && (

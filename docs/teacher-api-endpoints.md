@@ -15,7 +15,7 @@ All server endpoints accessible to a Teacher role.
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/api/students` | List students in teacher's school (Aadhar masked to last-4 digits) |
+| GET | `/api/students` | List students in teacher's school |
 | POST | `/api/students` | Register new student |
 | PATCH | `/api/students/:id` | Update student level (manual override) |
 

@@ -5,7 +5,7 @@
 **Status:** Draft
 **Owner:** Vicharanashala Lab (VLED) / IIT Ropar core team
 **Source of truth (technical):** [SRS.md](SRS.md)
-**Subject Scope:** Mathematics FLN (Foundational Literacy & Numeracy), Classes 2–4
+**Subject Scope:** Mathematics FLN (Foundational Literacy & Numeracy), built stage by stage: Balvatika (the year before Class 1), then Class 1, Class 2 and Class 3. The MVP stops at Class 3; Class 4 and 5 are out of scope for FLN (see the README, Curriculum Status)
 **Stack:** MERN + Python (AI/automation services)
 
 ---
@@ -42,7 +42,7 @@ Existing tools are either grade-uniform, manual/paper-heavy, or lack a governanc
 - **G6** — Operate in both connected (Teacher-led) and no-internet/low-strength (Volunteer-led) school modes on one data model.
 
 ### 3.2 Non-Goals (v0.1)
-- Literacy (reading/writing) — Mathematics only.
+- Literacy (reading/writing) — Mathematics only. Literacy will come later as its own module, not as a section of the maths observation sheet.
 - Adaptive mid-worksheet difficulty.
 - Curriculum editing via UI.
 - Multi-LLM provider switching UI.
@@ -73,7 +73,7 @@ Existing tools are either grade-uniform, manual/paper-heavy, or lack a governanc
 2. **Level, not grade.** Worksheets always target the student's latest AI-assigned FLN level.
 3. **Pedagogy is core-team-first.** All feedback (tickets) and auto-flags feed a Superadmin review queue; no change is applied without approval.
 4. **One data model, two field modes.** High-strength (Teacher) and low-strength (Volunteer) schools share Student/Worksheet/Submission/Report schema.
-5. **Identity is mandatory & protected.** Aadhar/Birth Certificate number is a unique student key, masked for every role except Superadmin.
+5. **No government ID.** Aadhaar and similar IDs are not collected; the system-generated Student ID is the unique key.
 6. **Single generation flow, gated by locks.** Four roles can generate; pairwise locks prevent duplicate papers per class/session.
 
 ---
@@ -110,7 +110,7 @@ Full detail in [SRS §7–§13](SRS.md). Product-level summary:
 |------|-------------|
 | Auth & Roles | JWT, 7 roles, server-resolved role, strict data scoping (SRS §13.1 matrix) |
 | Curriculum | Per-level Markdown, core-team maintained; each question → exactly one competency + difficulty band |
-| Students | Unique persistent Student ID; masked Aadhar/BC; level/target/history |
+| Students | Unique persistent Student ID; level/target/history |
 | Assessments | Baseline/Mid-Year/End-Year per fixed calendar; syllabus coverage per cycle; level updated after each |
 | Generation | Single AI flow, one worksheet/student at current level; validated Worksheet JSON; two pairwise locks (R-11) |
 | Assets | Categorized SVG library; missing → same-category substitution, logged, never blocking |
@@ -172,7 +172,7 @@ Full detail in [SRS §7–§13](SRS.md). Product-level summary:
 
 ## 11. Release / Roadmap
 
-**v0.1 (this PRD)** — Mathematics FLN, Classes 2–4; full 7-role hierarchy; three assessment cycles; single generation flow with locks; ICR ingestion; evaluation engine; dashboards; governance.
+**v0.1 (this PRD)** — Mathematics FLN, Balvatika to Class 3, built one stage at a time (Balvatika first); full 7-role hierarchy; three assessment cycles; single generation flow with locks; ICR ingestion; evaluation engine; dashboards; governance.
 
 **Future (out of scope now):** Literacy, multi-language worksheets, adaptive difficulty, curriculum UI editor, multi-LLM support, offline-first Volunteer app, deployment automation, expanded analytics.
 

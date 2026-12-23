@@ -3,6 +3,11 @@ import { apiFetch } from '../services/apiClient';
 import { Table, Column } from './Table';
 import { User, UserRole } from '../types';
 import { ShieldCheck, ShieldX, AlertCircle, RefreshCw, X } from 'lucide-react';
+import {
+  CertificationConceptList,
+  CertificationDecisionSnapshot,
+  formatDecisionSnapshotSummary,
+} from './CertificationHistoryCard';
 
 /**
  * Admin certification review queue (SRS R-7, Phase 5).
@@ -19,13 +24,7 @@ interface Certification {
   studentId: string;
   classNumber: number;
   level: number;
-  decisionSnapshot: {
-    outcome: 'eligible' | 'not_eligible' | 'insufficient_evidence';
-    evaluatedAt: string;
-    metTopics: string[];
-    missingTopics: string[];
-    unassessedTopics: string[];
-  };
+  decisionSnapshot: CertificationDecisionSnapshot;
   status: CertificationStatus;
   version: number;
   issuedAt?: string;
@@ -196,6 +195,11 @@ export const CertificationReviewPanel: React.FC<Props> = ({ currentUser, token }
       sortKey: 'status',
     },
     {
+      header: 'Concept levels',
+      accessor: (row) => <CertificationConceptList decisionSnapshot={row.decisionSnapshot} compact />,
+      exportValue: (row) => formatDecisionSnapshotSummary(row.decisionSnapshot),
+    },
+    {
       header: 'Review reason',
       accessor: (row) => (
         <div className="text-xs text-slate-500 dark:text-slate-400 max-w-md truncate" title={row.reviewReason ?? ''}>
@@ -292,7 +296,11 @@ export const CertificationReviewPanel: React.FC<Props> = ({ currentUser, token }
         loading={loading}
         emptyMessage={view === 'review_needed' ? 'No certifications awaiting review. Great work — the queue is clear.' : 'No certifications found.'}
         searchPlaceholder="Search by student, class, or reason..."
-        searchKey={(row) => `${row.studentName} ${row.className} ${row.reviewReason ?? ''} ${row.status}`}
+        searchKey={(row) => {
+          const conceptIds = Object.keys(row.decisionSnapshot?.conceptLevels ?? {}).join(' ');
+          const unassessed = (row.decisionSnapshot?.unassessedConcepts ?? []).join(' ');
+          return `${row.studentName} ${row.className} ${row.reviewReason ?? ''} ${row.status} ${conceptIds} ${unassessed}`;
+        }}
       />
 
       {revokingCert && (

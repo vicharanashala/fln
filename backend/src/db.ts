@@ -3,11 +3,15 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import bcrypt from 'bcrypt';
-import { MongoClient, Db, ClientSession } from 'mongodb';
+import { MongoClient, Db } from 'mongodb';
 import { CURRICULUM_MAPPING } from './config/curriculumMap';
+import { buildPaperQuestionMatch } from './config/legacy59Crosswalk';
 import type { StudentCycleLock } from './paperLock';
 import type { ScanQualityResult } from './scanQuality';
 import type { QuestionFamily } from './types/questionTemplateParams';
+import type { LayoutTemplate } from './types/layoutTemplate';
+import type { DiagnosticPaper } from './types/diagnosticPaper';
+import type { ScanTest } from './types/scanTest';
 import type { ErrorType } from './errorClassification';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -74,1083 +78,126 @@ export const connectDB = async () => {
   }
 };
 
-// Types & Interfaces corresponding to MongoDB Collections in SRS §10
-export enum UserRole {
-  SUPERADMIN = 'superadmin',
-  ADMIN = 'admin',
-  DISTRICT_ADMIN = 'district_admin',
-  BLOCK_ADMIN = 'block_admin',
-  SCHOOL = 'school',
-  TEACHER = 'teacher',
-  VOLUNTEER = 'volunteer'
+
+// Domain types live in dedicated modules under backend/src. db.ts retains the
+// database implementation and re-exports the domain types for backwards
+// compatibility with existing routes and services that still import them from
+// './db'.
+export * from './identity.types';
+export * from './student.types';
+export * from './curriculum.types';
+export * from './assessment.types';
+export * from './evaluation.types';
+export * from './operations.types';
+import { UserRole } from './identity.types';
+import type {
+  User,
+  School,
+  ClassGroup,
+} from './identity.types';
+import type {
+  Student,
+  TestHistoryEntry,
+} from './student.types';
+import type {
+  Question,
+  QuestionBankEntry,
+  QuestionLogic,
+  QuestionTemplate,
+  QuestionOption,
+  CurriculumLevel,
+  CandidateSkill,
+  CandidateSkillStatus,
+  CandidateSkillEvidence,
+  Skill,
+  SkillSourceType,
+  SkillValidationStatus,
+} from './curriculum.types';
+import type {
+  LevelWorksheet,
+  DiagnosticAnswerKey,
+  LevelHtmlTemplate,
+  Worksheet,
+  AnswerSubmission,
+  TeacherObservationRecord,
+  ObservationSheetRecord,
+  WorksheetGenerationWindow,
+  AttemptRecord,
+} from './assessment.types';
+import type { EvaluationReport } from './evaluation.types';
+
+import type {
+  Certification,
+  CertificationStatus,
+  CompetencyRequirement,
+  MasteryLevel,
+  Ticket,
+  LogEntry,
+  Announcement,
+  Intervention,
+  BestPractice,
+  MisconceptionCluster,
+} from './operations.types';
+import { emitKeypressEvents } from 'readline';
+
+export type ScanProcessingStage =
+  | 'uploaded'
+  | 'quality_checked'
+  | 'rasterized'
+  | 'extracted'
+  | 'failed';
+
+export interface ScanSubmissionPageState {
+  pageNumber: number;
+  rasterized: boolean;
+  extractionStatus: 'pending' | 'done' | 'error';
+  error?: string;
 }
 
-export interface User {
+export interface ScanSubmission {
   id: string;
-  email: string;
-  name: string;
-  role: UserRole;
-  passwordHash?: string; // bcrypt hash; verified at login. Never sent to clients.
-  phoneNumber?: string;
-  stateCode?: string;
-  districtCode?: string;
-  blockCode?: string;
   schoolId?: string;
-  assignedSchools?: string[]; // for Volunteers
-  delayedAttemptsCount?: number;
-  isBanned?: boolean;
-}
-
-export interface School {
-  id: string;
-  name: string;
-  stateCode: string;
-  districtCode: string;
-  blockCode: string;
-  strength: 'high' | 'low'; // High-strength vs. Low-strength (§1.2)
-  teachersCount: number;
-  isAccessLocked?: boolean;
-  villageCity?: string;
-  addressLine1?: string;
-  addressLine2?: string;
-  landmark?: string;
-  pinCode?: string;
-  udiseCode?: string;
-  governmentSchoolCode?: string;
-  schoolType?: string;
-  managementType?: string;
-  email?: string;
-  phone?: string;
-  establishmentYear?: number;
-  initialClasses?: string[];
-  principalId?: string;
-  status?: 'active' | 'pending' | 'inactive';
-  createdAt?: string;
-  updatedAt?: string;
-}
-
-export interface ClassGroup {
-  id: string;
-  schoolId: string;
-  className: string; // e.g. "Class 2", "Class 3", "Class 4"
-  section: string; // e.g. "A", "B"
-  teacherId: string;
-}
-
-export interface Student {
-  id: string;
-  name: string;
-  age: number;
-  classGroup: string; // "Class 2" | "Class 3" | "Class 4"
-  section: string;
-  schoolId: string;
-  teacherId?: string;
-  currentLevel: number | null;
-  currentSubLevel?: number | null;
-  targetLevel: number | null;
-  aadharMasked: string; // Masked identifier only; the plaintext Aadhaar is never stored in MongoDB.
-  aadhaarTokenId?: string; // Opaque token returned by Aadhaar Vault.
-  aadhaarIdentityId?: string; // Deterministic identity id used for duplicate detection.
-  // Clean numeric ID for teacher-facing display (roster, profile, printed
-  // worksheets) — see backend/src/displayId.ts. Derived from the same
-  // non-sensitive state/district/block/school/class/sequence hierarchy
-  // already encoded in `id`, just reformatted to be readable/printable.
-  // Never used as a lookup key — `id` remains the only internal identifier.
-  displayId?: string;
-  levelHistory: { level: number; subLevel?: number; date: string; reason: string }[];
-  assignedDiagnosticQuestions?: Question[];
-  // Extended profile — optional, filled in by the student's own school/teacher.
-  // guardianContact and address are PII and are redacted for roles beyond
-  // superadmin/school/teacher (same treatment as aadharMasked, §13.2 R-6).
-  gender?: 'Male' | 'Female' | 'Other';
-  dob?: string;
-  guardianName?: string;
-  guardianRelation?: string;
-  guardianContact?: string;
-  address?: string;
-  bloodGroup?: string;
-  disabilityStatus?: string;
-  midDayMealBeneficiary?: boolean;
-  busRoute?: string;
-  siblingsInSchool?: string;
-  teacherNotes?: string;
-  streak?: number;
-}
-
-export interface Question {
-  question_id: string;
-  question: string;
-  answer: string;
-  answer_type: 'text' | 'number' | 'choice';
-  choices?: string[];
-  /** Optional mapping from an exact choice string to its error tag. */
-  choiceErrorTags?: Record<string, string>;
-  topic: string;
-  subtopic: string;
-  difficulty: 'easy' | 'medium' | 'hard';
-  source_level: number; // Mapping to mathematical level
-  conceptId?: string; // Concept ID from 93-node framework (e.g. S1.1, S3.3)
-  svgAsset?: string; // Standard pre-built SVG asset category
-}
-
-/**
- * One rendered file coming out of the standalone Levels_backend batch
- * pipeline (POST /api/generate-batch) for a single student x sublevel x
- * set. answerKey/coords are stored verbatim (shape from that service's
- * buildCleanAnswerKey / captureCoords) so the ICR evaluation pipeline can
- * mark against the real thing instead of a placeholder.
- */
-export interface LevelWorksheet {
-  id: string;
-  batchId: string;
-  studentId: string;
-  studentName: string;
-  rollNumber: string;
-  levelId: number;
-  sublevelId: string;
-  setNum: number;
-  pdfUrl: string;
-  answerKey: any;
-  coords: any;
-  generatedAt: string;
-}
-
-export interface DiagnosticAnswerKey {
-  id: string;
-  jobId: string;
-  studentId: string;
-  studentName: string;
-  classNumber: number;
-  setNumber: number;
-  masterJson: any;
-  coords: any;
-  questionPaperJson: any;
-  questions: Question[];
-  answerKey?: any;
-  /**
-   * One physical answer region per gradable question, keyed by the real
-   * question id, measured from the rendered worksheet at generation time.
-   *
-   * Distinct from `coords` above, which is keyed by layout name and cannot be
-   * joined to a question id. This is what a scan reads: crop the region for
-   * question X, recognise what is inside it, and the result is question X's
-   * answer — no inference from ordering.
-   */
-  answerRegions?: Array<{
-    question_id: string;
-    /** Section heading the offset is measured from; found in the PDF text layer. */
-    anchor?: string;
-    dx_mm?: number;
-    dy_mm?: number;
-    page: number;
-    x_mm: number;
-    y_mm: number;
-    w_mm: number;
-    h_mm: number;
-  }>;
-  createdAt: string;
-}
-
-export interface LevelHtmlTemplate {
-  levelNumber: number;
-  title: string;
-  fileName: string;
-  htmlContent: string;
-  createdAt: string;
-}
-
-export interface QuestionBankEntry {
-  /**
-   * Stable identity, derived from (level, section, questionNumber) — verified
-   * unique across all 1202 seeded questions. Deliberately NOT derived from the
-   * question text: 314 questions share their text with another, and fixing a
-   * typo must not orphan a reviewer's mapping.
-   *
-   * This exists so review work survives a re-seed. Before it, `seedQuestionBank`
-   * did deleteMany + insertMany, so every re-seed rotated the Mongo _ids and
-   * would have silently destroyed every mapping a superadmin had made.
-   */
-  questionId: string;
-
-  level: number;
-  levelTitle: string;
-  section: string;
-  sectionType: string;
-  questionNumber: number;
-  questionText: string;
-  answer: string;
-  svgHtml: string;
-
-  // --- Review state. Written by a human, never by the seeder. ---
-
-  /** The 93-space level this question actually assesses, once a human says so. */
-  mappedLevel?: number | null;
-  /** Immutable concept tag (S1.1 - S7.18), set from the mapped level. */
-  conceptId?: string;
-  /**
-   * `untagged` — nobody has looked at it yet.
-   * `mapped`   — a human assigned it to a 93-space level.
-   * `retired`  — a human judged it not worth keeping. Kept, not deleted, so the
-   *              decision is auditable and reversible; readers must filter it out.
-   */
-  reviewStatus?: 'untagged' | 'mapped' | 'retired';
-  reviewedBy?: string;
-  reviewedAt?: string;
-  reviewNote?: string;
-}
-
-/** The one place the question identity is computed. Seeder and API must agree. */
-export function questionBankId(level: number | string, section: string, questionNumber: number | string): string {
-  return `qb_L${level}_${String(section).replace(/[^A-Za-z0-9.]+/g, '-')}_${questionNumber}`;
-}
-
-// Canonical set of assessment cycle names, used everywhere a cycle name is
-// displayed or written (levelHistory.reason, Worksheet.cycle) so there is
-// exactly one naming scheme across the whole app.
-export const CYCLE_NAMES = ['Baseline', 'Mid-year', 'End-of-year'] as const;
-export type CycleName = typeof CYCLE_NAMES[number];
-export interface WorksheetGenerationWindow {
-  id: string;
-  classId: string;
-  cycle: CycleName;
-  schoolId: string;
-  start: string;
-  teacherPriorityEnd: string;
-  end: string;
-  generatedByRole: UserRole | null;
-  generatedByEmail: string | null;
-  closed: boolean;
-}
-export interface Worksheet {
-  id: string; // Exam ID
-  classId: string;
-  className: string;
-  section: string;
-  schoolId: string;
-  generatedByRole: UserRole;
-  generatedByEmail: string;
-  cycle: CycleName;
-  date: string;
-  questions: Question[];
-  // Which students this worksheet was actually generated for — needed to
-  // compute how many are still pending evaluation (studentIds.length minus
-  // the number with a matching EvaluationReport.worksheetId). Optional so
-  // older/other worksheet-creation paths that don't set it still validate.
-  studentIds?: string[];
-    locks: {
-    locked: boolean;
-    lockedByRole: UserRole | null;
-    lockedByEmail: string | null;
-    timestamp: string | null;
-  };
-
-  generationWindow?: {
-    start: string;
-    teacherPriorityEnd: string;
-    end: string;
-    generatedByRole: UserRole | null;
-    generatedByEmail: string | null;
-  };
-
-  timing: {
-    examDate: string; // e.g. "2026-07-06"
-    printWindowStart: string; // ISO String
-    printWindowEnd: string; // ISO String
-    examWindowStart: string; // ISO String
-    examWindowEnd: string; // ISO String
-    submissionWindowEnd: string; // ISO String
-  };
-  delayLogs: {
-    delayedAttemptsCount: number;
-    submittingTeachers: string[];
-  };
-}
-
-// Issue #182: one entry per bulk-generation request (diagnostic/practice/
-// remedial/midline/endline), written only from the existing bulk routes at
-// the point they already run — not a new trigger point of its own.
-export interface TestHistoryEntry {
-  id: string;
-  teacherId: string;
-  teacherEmail: string;
-  requestType: 'diagnostic' | 'practice' | 'remedial' | 'midline' | 'endline';
-  timestamp: string;
-  studentCount: number;
   classId?: string;
-  className?: string;
-  schoolId?: string;
-}
-
-export interface AnswerSubmission {
-  id: string;
-  worksheetId: string;
-  studentId: string;
-  studentName: string;
-  schoolId: string;
-  classId: string;
-  submittedAt: string;
-  isDelayed: boolean;
-  answers: { [questionId: string]: string }; // Q1 -> A, Q2 -> 5, etc.
+  studentId?: string;
+  uploaderId: string;
+  fileName?: string;
+  pageCount?: number;
+  provider?: string;
+  stage: ScanProcessingStage;
+  pages?: ScanSubmissionPageState[];
   scanQuality?: ScanQualityResult;
-  /**
-   * The paper this submission was written against, for assessments that have no
-   * persisted `Worksheet` to join to.
-   *
-   * A worksheet submission resolves its questions through `worksheetId`. A
-   * diagnostic and an ICR scan do not: both are generated per child and neither
-   * is stored as a `Worksheet`, so `answers` alone is an unreadable map of ids
-   * to strings — there is nothing to say what was asked or what the right answer
-   * was. Recording the paper here makes the submission self-describing rather
-   * than inventing synthetic `Worksheet` rows that would surface in the
-   * generation and lock screens.
-   *
-   * Optional: submissions written before this field existed, and worksheet
-   * submissions that do not need it, simply omit it.
-   */
-  questions?: Question[];
+  error?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
-/**
- * Evidence Model (#479): one row per question attempt, richer than
- * `AnswerSubmission.answers`' bare string.
- *
- * Two attempts can both be correct and still not be equivalent evidence of
- * whether a child can do a concept independently -- e.g. correct with zero
- * hints on the first try vs. correct only after three hints and two tries.
- * The architecture discussion is explicit that this has to be captured at
- * the time, not reverse-engineered later from correct/incorrect alone --
- * see `scaffoldingLevel`'s own comment.
- *
- * Deliberately a separate collection from `AnswerSubmission`, the same way
- * `TeacherObservationRecord` (#617) is -- see that interface's comment for
- * why a richer evidence record doesn't just get bolted onto the thing it's
- * evidence about.
- */
-export interface AttemptRecord {
+export type ExtractedResponseReviewState =
+  | 'pending'
+  | 'reviewed'
+  | 'corrected';
+
+export interface ExtractedResponseBoundingBox {
+  x_mm?: number;
+  y_mm?: number;
+  w_mm?: number;
+  h_mm?: number;
+}
+
+export interface ExtractedResponse {
   id: string;
-  studentId: string;
+  scanSubmissionId: string;
+  studentId?: string;
   questionId: string;
-  /** The worksheet/session this attempt belongs to, when one exists -- optional for the same reason `AnswerSubmission.questions` is: a live practice session may not be tied to a persisted Worksheet. */
-  worksheetId?: string;
-
-  answer: string;
-  isCorrect: boolean;
-  /** Seconds spent on this question, when the capture path can measure it. Optional: not every path can. */
-  timeTakenSeconds?: number;
-
-  hintsUsed: number;
-  attemptsBeforeSuccess: number;
-  /**
-   * 0 Independent · 1 Procedural prompt ("What operation do you need?") ·
-   * 2 Strategic prompt ("Can you first separate the tens and ones?") ·
-   * 3 Worked/example support · 4 Direct assistance (system guides step by
-   * step). A closed 0-4 scale, not free text, per #479's acceptance
-   * criteria. An `independenceScore`, if wanted downstream, is meant to be
-   * DERIVED from this + `attemptsBeforeSuccess` + `hintsUsed` -- not stored
-   * as its own separate field.
-   */
-  scaffoldingLevel: 0 | 1 | 2 | 3 | 4;
-  /** How the question was presented/answered (e.g. 'numeric', 'visual', 'verbal'). Left as an open string -- the architecture discussion names this field but, unlike scaffoldingLevel, doesn't define a closed vocabulary for it. */
-  representation?: string;
-
-  /**
-   * Required, not optional (#479 acceptance criteria) -- this is the join
-   * key to #459. Uses #459's own `ErrorType` values (unanswered,
-   * digit_reversal, decimal_place_shift, off_by_one, unclassified) so this
-   * actually joins to that data instead of drifting into a different
-   * vocabulary -- `EvaluationReport.rootCauses`' conceptual/careless/
-   * prerequisite categories are a different classification, not this one.
-   * 'none' is the one addition: it covers a fully correct attempt, which
-   * has no error to classify and isn't a value #459 itself produces.
-   */
-  errorType: ErrorType | 'none';
-
-  recordedAt: string;
-  /** teacherId/volunteerId who captured this attempt. */
-  recordedBy: string;
-}
-
-export type ConfidenceLevel = 'Very High' | 'High' | 'Moderate' | 'Low';
-
-export interface TeacherActionPlanStep {
-  week: number;
-  title: string;
-  topics: string[];
-}
-
-export interface PrerequisitePath {
-  weakConcepts: string[];
-  highPriorityFoundations: string[];
-  supportingSkills: string[];
-  actionPlan: TeacherActionPlanStep[];
-}
-
-export interface EvaluationReasoning {
-  explanation: {
-    headline: string;
-    narrative: string;
-  };
-  conceptMastery: { [topic: string]: 'Strong' | 'Needs Practice' | 'Satisfactory' };
-  confidence?: {
-    score: number;
-    level: ConfidenceLevel;
-    explanation: string;
-  };
-  learningProgression: {
-    currentLevel: number;
-    currentLevelName: string;
-    currentStrand: string;
-    nextMilestone: { level: number; name: string; strand: string } | null;
-    blockers: { topic: string; questionId?: string; errorType?: string }[];
-    recommendations: string[];
-  };
-  // Phase 5: Prerequisite Learning Path. Built from the same questionResults
-  // array that powers the rest of the reasoning payload, so the only source
-  // of truth is the submitted paper's correctness.
-  prerequisitePath?: PrerequisitePath;
-  prerequisiteLearningPath?: {
-    highPriorityFoundations: string[];
-    supportingSkills: string[];
-    affectedCompetencies: string[];
-    remediationSequence: string[];
-  };
-  evidence?: {
-    assessedTopics: string[];
-    strongestConcepts: string[];
-    weakestConcepts: string[];
-    failedQuestionSummary: {
-      total: number;
-      byLevel: { level: number; name: string | null; count: number; pipelineReported?: boolean }[];
-      byTopic: { topic: string; count: number }[];
-    };
-    difficultyBreakdown?: {
-      easy: { correct: number; attempted: number };
-      medium: { correct: number; attempted: number };
-      hard: { correct: number; attempted: number };
-    };
-    conceptMastery: { [topic: string]: 'Strong' | 'Needs Practice' | 'Satisfactory' };
-  };
-  remediation?: {
-    reusedFailedQuestions: number;
-    newlyIntroducedCurriculum: number;
-    remediationReason: string;
-    targetClass: number | null;
-    targetPhrase: string | null;
-  };
-  curriculumSummary?: {
-    currentLevelName: string;
-    currentObjective: string;
-    currentLearningOutcome: string[];
-    currentTopics: string[];
-    nextLevelName: string | null;
-    nextObjective: string | null;
-    transitionReason: string;
-  };
-  personalized?: {
-    failedQuestionsReused: number;
-    newLevelQuestionsAdded: number;
-    targetPhrase: string | null;
-    targetClass: number | null;
-    rationale: string;
-  };
-}
-
-export interface EvaluationReport {
-  id: string;
-  studentId: string;
-  worksheetId: string;
-  score: number;
-  totalQuestions: number;
-  totalCorrect?: number;
-  wrongCount?: number;
-  conceptMastery: { [topic: string]: 'Strong' | 'Needs Practice' | 'Satisfactory' };
-  narrative: string; // Narrative summary for parent/teacher
-  recommendedLevel: number;
-  recommendedSubLevel?: number;
-  timestamp: string;
-  scanQuality?: ScanQualityResult;
-  /**
-   * Per-wrong-answer root causes from the Python pipeline (`ai-services`,
-   * step 2 `evaluate_child`).
-   *
-   * The pipeline has always produced these; until now the backend read only
-   * `topics_to_focus` out of its JSON and discarded the rest, so the analysis
-   * was recomputed on every diagnostic and then thrown away. Optional because
-   * the worksheet-evaluation path does not run the pipeline.
-   */
-  rootCauses?: Array<{
-    questionId: string;
-    error: string;
-    topic: string;
-    flnLevel: number;
-    /** conceptual = doesn't understand · careless = slip · prerequisite = missing foundation */
-    errorType: 'conceptual' | 'careless' | 'prerequisite' | string;
-    analysis: string;
-  }>;
-  levelsFailed?: number[];
-  prerequisitesToCheck?: string[];
-  performanceByDifficulty?: {
-    [difficulty: string]: { attempted: number; correct: number };
-  };
-  reasoning?: EvaluationReasoning;
-  // Issue #180: per-question breakdown, populated at creation time wherever
-  // the grading logic already has this data. Optional because older reports
-  // (and any evaluation path that doesn't yet populate it) predate this —
-  // the teacher-override endpoint requires it to exist on the report it's
-  // correcting, since a correction is meaningless without knowing which
-  // question is being corrected.
-  questionResults?: { questionId: string; question?: string; correctAnswer?: string; submittedAnswer: string; isCorrect: boolean }[];
-    teacherReviewed?: boolean;
-    reviewedBy?: string; // reviewing teacher's email
-    reviewedAt?: string;
-    // Per-level pass/fail breakdown for diagnostic reports — the diagnostic
-    // intentionally does NOT assign a placement level (we are heading toward
-    // analytics & reports, which read these instead). Populated wherever the
-    // grading code knows the per-question source_level.
-    passedLevels?: number[];
-    failedLevels?: number[];
-    // Skills the student is struggling with — conceptIds of the failed levels
-    // plus any direct prerequisites (so the panel can show "you have gaps in
-    // Number Sense: Counting 6-10"). Drives the status text in the diagnostic
-    // panel instead of the old hardcoded "Verified & Certified".
-    skillGaps?: { conceptId: string; level: number; levelTitle: string; strand: string }[];
-  }
-
-// --- SRS R-7: Certification Engine ---
-
-export type MasteryLevel = 'Strong' | 'Satisfactory' | 'Needs Practice';
-
-export interface CompetencyRequirement {
-  classNumber: number;        // 2-4 (per SRS §3)
-  level: number;              // typically 5
-  topic: string;              // e.g. 'Number Operations'
-  meetsThreshold: MasteryLevel;
-  isMandatory: boolean;
-}
-
-export type CertificationStatus = 'active' | 'review_needed' | 'revoked';
-
-export interface Certification {
-  id: string;
-  studentId: string;
-  classNumber: number;
-  level: number;
-  decisionSnapshot: {
-    outcome: 'eligible' | 'not_eligible' | 'insufficient_evidence';
-    evaluatedAt: string;
-    classNumber: number;
-    level: number;
-    metTopics: string[];
-    missingTopics: string[];
-    unassessedTopics: string[];
-  };
-  status: CertificationStatus;
-  version: number;            // monotonic per (studentId, classNumber, level)
-  certificateId?: string;
-  issuedAt?: string;
-  reviewReason?: string;
+  pageNumber: number;
+  rawText: string;
+  ocrConfidence?: number | null;
+  ocrProvider: string;
+  boundingBox?: ExtractedResponseBoundingBox | null;
+  requiresReview: boolean;
+  reviewState: ExtractedResponseReviewState;
+  correctedAnswer?: string;
   reviewedBy?: string;
   reviewedAt?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface Ticket {
-  id: string;
-  userId: string;
-  userEmail: string;
-  userName: string;
-  userRole: UserRole;
-  type: 'general' | 'curriculum';
-  subject: string;
-  description: string;
-  status: 'Open' | 'Reviewed' | 'Resolved';
-  createdAt: string;
-}
-
-export interface LogEntry {
-  id: string;
-  timestamp: string;
-  schoolId: string;
-  schoolName: string;
-  userId: string;
-  userEmail: string;
-  userRole: UserRole;
-  activityType:
-    | 'download'
-    | 'print'
-    | 'conduct'
-    | 'scan'
-    | 'verify'
-    | 'ticket'
-    // Vault audit actions (the vault is the only writer of these
-    // — see backend/src/modules/vault/audit/logbook-entry.ts). The
-    // `logbook` collection is the single audit sink; there is no
-    // separate `vault_audit_log` table. The Aadhaar vault command
-    // and the surrounding route layer use the existing
-    // `dbStore.addLog` / `dbStore.addLogInSession` path, so these
-    // values are visible in the same `logbook` queries the rest
-    // of the FLN backend already runs.
-    | 'tokenize'
-    | 'detokenize'
-    | 'step_up_request'
-    | 'step_up_approve'
-    | 'mfa_enroll'
-    | 'mfa_verify'
-    // NEW (Wave 2A): account-level MFA enrollment lifecycle
-    // events. The vault command and the FLN route layer both
-    // write rows that carry these activityType values. The
-    // mapping lives in
-    // `backend/src/modules/vault/audit/logbook-entry.ts`.
-    | 'mfa_enrollment_initiated'
-    | 'mfa_enrollment_verified'
-    | 'mfa_enrollment_failed'
-    | 'mfa_enrollment_revoked';
-  status: 'Success' | 'Failed' | 'Delayed';
-  details: string;
-}
-
-export interface Announcement {
-  id: string;
-  title: string;
-  message: string;
-  isUrgent: boolean;
-  authorEmail: string;
-  createdAt: string;
-}
-
-export type InterventionStrategyType = 'small_group' | 'one_on_one' | 'peer_tutoring' | 'visual_aids' | 'manipulatives' | 'worksheets' | 'game_based' | 'other';
-
-export interface Intervention {
-  id: string;
-  studentId: string;
-  studentName: string;
-  teacherId: string;
-  teacherName: string;
-  schoolId: string;
-  classId: string;
-  className: string;
-  section: string;
-  weakCompetencies: string[];
-  currentLevel: number;
-  strategyType: InterventionStrategyType;
-  strategyDescription: string;
-  duration: string;
-  startDate: string;
-  endDate?: string;
-  status: 'active' | 'completed' | 'pending_review';
-  outcome?: {
-    improved: boolean;
-    previousLevel: number;
-    newLevel?: number;
-    improvementDetails?: string;
-    assessmentId?: string;
-    detectedAt?: string;
-  };
-  isPromoted: boolean;
-  promotedAt?: string;
-  createdAt: string;
-}
-
-export interface BestPractice {
-  id: string;
-  interventionId: string;
-  teacherId: string;
-  teacherName: string;
-  schoolId: string;
-  weakCompetencies: string[];
-  strategyType: string;
-  strategyDescription: string;
-  levelBefore: number;
-  levelAfter: number;
-  levelJump: number;
-  duration: string;
-  tags: string[];
-  viewCount: number;
-  createdAt: string;
-}
-export interface MisconceptionCluster {
-  id: string;
-  name: string;
-  description: string;
-  teacherAction: string;
-  forwardRisk: string;
-  studentIds: string[];
-  centroid?: number[];
-  /**
-   * The class this archetype belongs to. Archetypes never span classes: the
-   * same-looking error means something different at each level (an off-by-one
-   * in Class 2 counting is not the off-by-one of Class 4 regrouping), and a
-   * teaching group a teacher can act on has to be one class they actually
-   * teach. Optional only because clusters created before this field existed
-   * carry no class; those are treated as belonging to no class and skipped.
-   */
-  classGroup?: string;
-  /**
-   * Who last renamed this archetype by hand, if anyone.
-   *
-   * Presence marks the name as human-authored, which is what stops automation
-   * from taking it back: the deterministic re-naming pass skips these outright
-   * rather than relying on the name merely not *looking* like a placeholder.
-   *
-   * Worth knowing when reading these: an archetype is scoped by `classGroup`
-   * alone and carries no `schoolId`, so a rename is visible to every school
-   * teaching that class — hence recording who did it.
-   */
-  nameSetBy?: string;
-  nameSetByRole?: UserRole;
-  nameSetAt?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-/**
- * A Superadmin-authored instruction describing *what to ask* at a given level —
- * not a question itself. One logic is the prompt the question-generation
- * pipeline turns into many concrete `Question` rows across many worksheets.
- *
- * Deliberately a separate collection from `questions`: these have different
- * authors (human vs. generator), different consumers (generation pipeline vs.
- * renderer and ICR scanner), and different lifecycles (editable in place vs.
- * immutable once a child has answered them). Folding them together would make
- * one collection carry two incompatible lifecycles.
- */
-export interface QuestionLogic {
-  id: string;
-  /** 1..LEVEL_COUNT, L-notation. Mutable — a logic filed under the wrong level can be re-tagged. */
-  level: number;
-  /** Denormalized for display so the list view needs no join. */
-  levelName: string;
-  /** At least one. Validated server-side against the level's primary+supporting skills. */
-  skills: string[];
-  /** Optional. Empty means "assess the skill at full granularity", which is a valid choice. */
-  subskills: string[];
-  logicText: string;
-  /**
-   * Which relationship taxonomy was in force when this was authored.
-   * The project is moving from the code's 4-type model to the research's
-   * 3-type model; pinning it per-document means both can coexist through the
-   * migration instead of forcing a schema break.
-   */
-  taxonomy: '3-type' | '4-type';
-  createdBy: string;
-  createdByEmail: string;
-  createdAt: string;
-  updatedAt: string;
-  updatedBy: string;
-  updatedByEmail: string;
-  /** Soft delete: the generation pipeline may already hold this id, so the row stays for audit. */
-  deletedAt: string | null;
-  deletedBy: string | null;
-}
-
-/**
- * Approval states for a question template, per #451's propose/approve
- * vocabulary — declared here (rather than only in the workflow issue) because
- * #486's generation gate already needs a closed set to test membership
- * against, and two spellings of the same four states would be a bug nobody
- * notices until a row is stranded between them.
- */
-export const QUESTION_TEMPLATE_STATUSES = ['draft', 'pendingApproval', 'approved', 'rejected'] as const;
-export type QuestionTemplateStatus = (typeof QUESTION_TEMPLATE_STATUSES)[number];
-
-/**
- * A Superadmin-authored question: the stem a child reads, how the answer is
- * recorded, and the constraints that govern the numbers inside it.
- *
- * Distinct from `QuestionLogic`, which described a question in prose and left
- * the generator to interpret it. A template says the same thing in fields that
- * can be validated, compared and bulk-imported, so two authors describing the
- * same variation produce the same row rather than two sentences that only a
- * human can tell apart.
- *
- * Addressed by `conceptId`, never by level number. Levels are insertable and
- * re-orderable; the concept a question assesses is not. See `CurriculumLevel`.
- */
-export interface QuestionTemplate {
-  id: string;
-
-  /** Canonical curriculum identity, e.g. "S3.4". The thing this question assesses. */
-  conceptId: string;
-  /**
-   * Display alias only, resolved from `conceptId` at write time. Never the
-   * identity: it is denormalised so the list view needs no join, and it is
-   * recomputed whenever the concept changes.
-   */
-  levelNumber: number;
-  levelName: string;
-
-  /** At least one. Validated server-side against the level's primary+supporting skills. */
-  skills: string[];
-  /** Optional. Empty means "assess the skill at full granularity", which is a valid choice. */
-  subskills: string[];
-
-  /**
-   * Whether this item is answered on a student worksheet, recorded by a
-   * teacher watching the child, or valid either way. Added 2026-09-19 for
-   * Balvatika's two-sheet decision (PR #517 §4): NCF-FS §6.1.2(a) rules out
-   * written tests at this age for some outcomes (e.g. "counts in any order,
-   * total stays the same" — the order can't be captured on paper, only
-   * observed). Defaults to 'written' for existing rows, since every template
-   * before this field existed was authored for the student worksheet path;
-   * `'observed'`/`'both'` are opt-in on new rows, not inferred.
-   */
-  assessmentMode: 'written' | 'observed' | 'both';
-
-  /**
-   * Approval state for generation. Reuses #451's vocabulary so the
-   * propose/approve workflow lands on this field instead of a second one.
-   *
-   * `undefined` (every row written before this field existed) is read as
-   * `'approved'` by `isApprovedForGeneration` — see that function for why
-   * defaulting to approved is the safe reading rather than an oversight.
-   */
-  status?: QuestionTemplateStatus;
-
-  /**
-   * What the question should make the child do, in the author's words. This is
-   * an instruction to the generator, not a finished question: it names the
-   * learning action, the visual behaviour, and how the answer is given.
-   *
-   * Required for structured records. Deliberately never contains a specific
-   * number or object, so one intent can be rendered across every visual theme
-   * without being re-authored.
-   */
-  generationIntent: string;
-
-  /** Which family of question this intent produces. Governs how it is rendered. */
-  questionFamily: QuestionFamily;
-
-  /**
-   * How this row was authored. `structured` rows carry a generationIntent and
-   * no authored answer. `legacy-free-text` rows predate that and carry a stem.
-   * Kept explicit so a migration never has to guess by sniffing empty strings.
-   */
-  paramMode: 'structured' | 'legacy-free-text' | 'hybrid';
-
-  /**
-   * Visual themes this intent may be drawn with, as ids into the SVG manifest.
-   * Plural because one counting intent should work across fruit, animals and
-   * vehicles; the renderer picks a variant per paper.
-   */
-  svgThemeIds: string[];
-
-  /**
-   * LEGACY. What the child reads, written out by hand. Retained read-only so
-   * rows authored before the intent model are not lost; new structured records
-   * leave it empty. Do not add new writers.
-   */
-  stem: string;
-  /**
-   * LEGACY. A hand-authored answer. Retained for the same reason as `stem`.
-   *
-   * Structured records must not carry one: the answer is produced by the
-   * generator and lives on the generated Question as an internal answer key,
-   * never as something a Superadmin typed into the authoring form.
-   */
-  answerSpec: string;
-
-  // --- Structured parameters. See backend/src/types/questionTemplateParams.ts ---
-  numeralRange: string | null;
-  digitCount: string | null;
-  /** Empty means "not specified", not "any operation". */
-  operations: string[];
-  maxOperandCount: number | null;
-  carryBehavior: string | null;
-  borrowBehavior: string | null;
-  maxSumOrDifference: string | null;
-  answerType: string | null;
-  blankCount: number | null;
-  questionCount: number | null;
-  subjectCategory: string | null;
-
-  /**
-   * Human-readable name for this variation, derived from the parameters at
-   * creation. Editable afterwards, and an edit is preserved: the derivation
-   * runs again only when an author asks for it.
-   */
-  name: string;
-  /**
-   * Fingerprint of (conceptId + parameters). Two templates constraining the
-   * same thing at the same concept share a key, which is what makes duplicate
-   * variations findable. Deliberately not a unique index — two Superadmins may
-   * legitimately author the same variation with different stems.
-   */
-  variantKey: string;
-  /** Free-form author tags, lowercased and de-duplicated on write. */
-  tags: string[];
-  /** Optional canonical Balvatika error tag (Issue #626). */
-  errorTag?: string;
-
-  /** Maps distractor choice text to misconception error tag (#625/#627). */
-  choiceErrorTags?: Record<string, string>;
-
-  /** Where the row came from. Bulk imports are worth being able to find again. */
-  source: 'form' | 'csv';
-
-  createdBy: string;
-  createdByEmail: string;
-  createdAt: string;
-  updatedAt: string;
-  updatedBy: string;
-  updatedByEmail: string;
-  /** Soft delete: a generated paper may already cite this id, so the row stays for audit. */
-  deletedAt: string | null;
-  deletedBy: string | null;
-}
-
-/**
- * One selectable value in the question-authoring form: a number range, an
- * operation, or a visual theme.
- *
- * These live in the database rather than in a TypeScript constant so a
- * Superadmin can add "0 to 500" without a deploy. The catalogue, the server
- * validation and the form all read these same rows, which is what stops a
- * value existing in the dropdown but being rejected on save.
- */
-export interface QuestionOption {
-  id: string;
-  type: 'numeral-range' | 'operation' | 'svg-theme';
-  /** Stable machine key, e.g. "0-500". Unique per type among active rows. */
-  key: string;
-  label: string;
-
-  /** Range bounds. Only meaningful when type is 'numeral-range'. */
-  min?: number;
-  max?: number;
-
-  /**
-   * Whether anything can actually generate with this value yet.
-   *
-   * A label in the database is not an implementation: an author can record
-   * that they want modulo questions, but the option stays out of the
-   * generation catalogue until something can produce one. This is what stops
-   * a Superadmin authoring rows that silently never generate.
-   */
-  implementationStatus: 'ready' | 'not-ready';
-
-  /** Soft delete. Values are deactivated, never removed, because rows reference them. */
-  active: boolean;
-
-  /** Marks a value we intend to retire but have not migrated off yet. */
-  deprecated?: boolean;
-
-  metadata?: Record<string, unknown>;
-
-  createdBy: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-/**
- * One teacher's rating of one student on one observable concept, for one
- * assessment cycle. Added 2026-09-19 for Balvatika's teacher-observation
- * sheet (PR #517 §4/§4b) — the counterpart to `answerSubmissions` for
- * concepts that can't be captured on a written worksheet at all (NCF-FS
- * §6.1.2(a) forbids testing at this age for some outcomes; a teacher watches
- * and records instead).
- *
- * Deliberately a separate collection from `answerSubmissions`, not a variant
- * of it: the author is the teacher, not the child; there is no scanned
- * artefact or answer key; and the rating scale is the three-level Holistic
- * Progress Card scale (PR #517 §4b), not correct/incorrect. Folding this into
- * `answerSubmissions` would force every consumer of that collection to
- * branch on "was this actually answered by a student," which is exactly the
- * kind of two-incompatible-lifecycles problem `QuestionLogic`'s own comment
- * warns against for a different pair of collections.
- *
- * One record = one (studentId, conceptId, cycle) rating. A class-grid sheet
- * and a per-child half-page sheet (PR #517 §4's two supported teacher-sheet
- * layouts) both produce the same shape of record on the backend — the
- * layout is a rendering/scanning choice, not a data-model one.
- */
-export interface TeacherObservationRecord {
-  id: string;
-  studentId: string;
-  /** The concept observed, e.g. "S3.12" (Counts in Any Order). */
-  conceptId: string;
-  teacherId: string;
-  teacherEmail: string;
-  schoolId: string;
-  classId: string;
-  cycle: string; // matches CycleName ('Baseline' | 'Mid-year' | 'End-of-year')
-
-  /**
-   * PR #517 §4/§4b's three-level scale, in both spellings used across the
-   * decision doc: the Holistic Progress Card terms, and "how much help" —
-   * same meaning, kept as one field so a UI can render either without a
-   * second lookup. Proficient = on their own; Progressive = with some help;
-   * Beginner = with a lot of help.
-   */
-  rating: 'Proficient' | 'Progressive' | 'Beginner';
-
-  /**
-   * Explicit absence-of-evidence state, distinct from `rating` entirely —
-   * PR #517 §4: "observation-only nodes show 'not yet assessed', never
-   * 'Beginner', until observation data exists." A record should not exist at
-   * all until a teacher has actually observed the child; this flag exists so
-   * a UI can distinguish "no record" (never observed) from "record exists
-   * but marked not-yet-assessed" (observed, teacher couldn't judge yet) —
-   * the two have different implications for follow-up.
-   */
-  notYetAssessed: boolean;
-
-  observedAt: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-/**
- * One row per FLN level in the canonical 93-level taxonomy.
- *
- * This collection exists to give the curriculum a single queryable home. Before
- * it, the 93 levels lived only as TypeScript in the frontend package, so every
- * backend feature that needed to reason about levels hand-authored its own copy
- * — there were six such copies at last count, in two different id spaces.
- *
- * Seeded (idempotently) by `npm run seed:levels` from
- * `frontend/src/data/skillProgressionMap.ts`. No route writes to it.
- */
-export interface CurriculumLevel {
-  /**
-   * Canonical, immutable identity. Generated once at first insert and never
-   * regenerated — student evidence points here, so renumbering would orphan it.
-   * Every other identifier on this document is an alias of this one.
-   */
-  conceptId: string;
-
-  /** L-notation, 1..93. The alias the platform standardises on. */
-  levelNumber: number;
-  /** Research S-notation, e.g. "S4.3". */
-  sCode: string;
-  /**
-   * The retired 1..59 worksheet-engine id, where one maps.
-   *
-   * Deliberately temporary: it is the bridge that lets 59-keyed content be
-   * re-keyed by lookup rather than by hand, and lets anything still speaking
-   * 59 keep working mid-migration. Null once a level has no 59-space ancestor,
-   * and the field is dropped entirely once nothing reads it.
-   */
-  legacyLevel59: number | null;
-
-  stage: string;
-  capability: string;
-  strand: string;
-
-  /** From the skill map — a level is defined by the skills it assesses. */
-  primarySkills: string[];
-  supportingSkills: string[];
-  subskills: string[];
-
-  /**
-   * Content coverage, recomputed at every seed. These are the honest answer to
-   * "how many of the 93 can we actually render today" — false is a real gap,
-   * not a defect.
-   */
-  hasStaticHtml: boolean;
-  hasBuilder: boolean;
-
-  curriculumVersion: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -1164,6 +211,8 @@ interface DatabaseSchema {
   worksheets: Worksheet[];
   levelWorksheets: LevelWorksheet[];
   levelHtmlTemplates: LevelHtmlTemplate[];
+scanSubmissions: ScanSubmission[];
+extractedResponses: ExtractedResponse[];
   questionBank: QuestionBankEntry[];
   answerSubmissions: AnswerSubmission[];
   evaluationReports: EvaluationReport[];
@@ -1180,16 +229,24 @@ interface DatabaseSchema {
   questionLogics: QuestionLogic[];
   questionTemplates: QuestionTemplate[];
   questionOptions: QuestionOption[];
+  layoutTemplates: LayoutTemplate[];
+  diagnosticPapers: DiagnosticPaper[];
+  scanTests: ScanTest[];
   curriculumLevels: CurriculumLevel[];
   studentCycleLocks: StudentCycleLock[];
   generationWindows: WorksheetGenerationWindow[];
   teacherObservationRecords: TeacherObservationRecord[];
+  observationSheets: ObservationSheetRecord[];
   attemptRecords: AttemptRecord[];
+  candidateSkills: CandidateSkill[];
+  skills: Skill[];
 }
 
 const COLLECTION_NAMES: Record<keyof DatabaseSchema, string> = {
   users: 'users',
   schools: 'schools',
+scanSubmissions: 'scan_submissions',
+extractedResponses: 'extracted_responses',
   classes: 'classes',
   students: 'students',
   questions: 'questions',
@@ -1212,33 +269,18 @@ const COLLECTION_NAMES: Record<keyof DatabaseSchema, string> = {
   questionLogics: 'questionLogics',
   questionTemplates: 'questionTemplates',
   questionOptions: 'questionOptions',
+  layoutTemplates: 'layoutTemplates',
+  diagnosticPapers: 'diagnosticPapers',
+  scanTests: 'scanTests',
   curriculumLevels: 'curriculumLevels',
   studentCycleLocks: 'studentCycleLocks',
   generationWindows: 'generationWindows',
   teacherObservationRecords: 'teacher_observation_records',
+  observationSheets: 'observation_sheets',
   attemptRecords: 'attempt_records',
+  candidateSkills: 'candidate_skills',
+  skills: 'skills',
 };
-
-/**
- * Aadhaar-sensitive fields that may ONLY be written by the tokenized creation
- * path (routes/students.ts → createStudentFromData via addStudent). Every key
- * that could carry a raw number, a vault reference, or the mask is listed so
- * updateStudent()'s generic $set can never reintroduce plaintext or clobber
- * vault references through a future, less careful caller.
- *
- * Deliberately broader than the Student interface: includes legacy/spelling
- * variants (`aadhar`, `aadhaarNumber`) that a well-meaning future contributor
- * might reach for.
- */
-const AADHAAR_PROTECTED_UPDATE_FIELDS: readonly string[] = [
-  'aadhaar',
-  'aadhar',
-  'aadharNumber',
-  'aadhaarNumber',
-  'aadhaarTokenId',
-  'aadhaarIdentityId',
-  'aadharMasked',
-];
 
 /**
  * Collapse multiple `Question` rows that share the same `question_id` into a
@@ -1344,16 +386,7 @@ export class DBStore {
           await studentsColl.createIndex({ id: 1 }, { unique: true });
           await studentsColl.createIndex({ schoolId: 1 });
           await studentsColl.createIndex({ teacherId: 1 });
-          await studentsColl.createIndex({ aadharMasked: 1 });
-          // Phase 2 hardening: layer-2 duplicate detection queries this field
-          // on every registration (routes/students.ts → getExistingAadhaar-
-          // IdentityIds). Deliberately NON-unique for now: legacy records may
-          // predate aadhaarIdentityId or contain duplicate values, and a
-          // unique constraint introduced blind would turn reads/writes of
-          // those rows into errors. Revisit uniqueness only after
-          // scripts/audit-aadhaar-at-rest.ts reports the data is clean.
-          await studentsColl.createIndex({ aadhaarIdentityId: 1 });
-          // Case-insensitive search indexes for the Aadhaar Reveal / admin
+          // Case-insensitive search indexes for the admin
           // student search. The route's $or uses BSON range ({$gte: $lt})
           // on these six fields; the index collation lets the range scan
           // be case-insensitive, and the index OR uses one IXSCAN per
@@ -1369,7 +402,7 @@ export class DBStore {
           // indistinguishable, which is wrong for names. Strength:2 is
           // the standard for "case-insensitive prefix search".
           const searchCollation = { locale: 'en', strength: 2 };
-          for (const f of ['name', 'displayId', 'aadharMasked', 'schoolId', 'classGroup', 'section']) {
+          for (const f of ['name', 'displayId', 'schoolId', 'classGroup', 'section']) {
             await studentsColl.createIndex({ [f]: 1 }, { collation: searchCollation, name: f + '_ci' });
           }
           console.log('Successfully ensured indexes on "students" collection');
@@ -1409,6 +442,20 @@ export class DBStore {
           await templatesColl.createIndex({ subskills: 1, deletedAt: 1 });
           await templatesColl.createIndex({ assessmentMode: 1, deletedAt: 1 });
 
+          // Template Builder layouts: fetched by id, and by level when a
+          // worksheet is generated ("approved layouts for this concept").
+          const layoutsColl = db.collection('layoutTemplates');
+          await layoutsColl.createIndex({ id: 1 }, { unique: true });
+          await layoutsColl.createIndex({ conceptId: 1, status: 1, deletedAt: 1 });
+
+          const papersColl = db.collection('diagnosticPapers');
+          await papersColl.createIndex({ id: 1 }, { unique: true });
+          await papersColl.createIndex({ deletedAt: 1, updatedAt: -1 });
+
+          const scanTestsColl = db.collection('scanTests');
+          await scanTestsColl.createIndex({ id: 1 }, { unique: true });
+          await scanTestsColl.createIndex({ deletedAt: 1, createdAt: -1 });
+
           const optionsColl = db.collection('questionOptions');
           await optionsColl.createIndex({ id: 1 }, { unique: true });
           await optionsColl.createIndex({ type: 1, active: 1 });
@@ -1421,6 +468,11 @@ export class DBStore {
           await obsColl.createIndex({ studentId: 1, conceptId: 1, cycle: 1 }, { unique: true });
           await obsColl.createIndex({ classId: 1, cycle: 1 });
           await obsColl.createIndex({ conceptId: 1 });
+
+          // Printed observation sheets, saved so a scanned sheet can be matched back (#913).
+          const sheetColl = db.collection('observation_sheets');
+          await sheetColl.createIndex({ id: 1 }, { unique: true });
+          await sheetColl.createIndex({ classId: 1, cycle: 1 });
 
           console.log('Successfully ensured indexes on the question authoring collections');
         } catch (e: any) {
@@ -1443,6 +495,22 @@ export class DBStore {
           console.log('Successfully ensured indexes on "attempt_records" collection');
         } catch (e: any) {
           console.warn('Failed to ensure indexes on "attempt_records" collection:', e.message);
+        }
+
+        // Ensure indexes on D1.6 candidate_skills and skills collections (#481)
+        try {
+          const candColl = db.collection('candidate_skills');
+          await candColl.createIndex({ id: 1 }, { unique: true });
+          await candColl.createIndex({ parentSkillId: 1 });
+          await candColl.createIndex({ status: 1 });
+
+          const skillsColl = db.collection('skills');
+          await skillsColl.createIndex({ id: 1 }, { unique: true });
+          await skillsColl.createIndex({ parentSkillId: 1 });
+          await skillsColl.createIndex({ validationStatus: 1 });
+          console.log('Successfully ensured indexes on "candidate_skills" and "skills" collections');
+        } catch (e: any) {
+          console.warn('Failed to ensure indexes on "candidate_skills" and "skills" collections:', e.message);
         }
 
         for (const [key, collName] of Object.entries(COLLECTION_NAMES)) {
@@ -1563,6 +631,11 @@ export class DBStore {
     if (this.mongoDb) return await this.mongoDb.collection<School>('schools').find({}).toArray();
     return this.data?.schools || [];
   }
+  async getSchoolById(id: string): Promise<School | null> {
+    if (!id) return null;
+    if (this.mongoDb) return (await this.mongoDb.collection<School>('schools').findOne({ id })) as School | null;
+    return (this.data?.schools || []).find(sc => sc.id === id) ?? null;
+  }
   async getClasses() {
     if (this.mongoDb) return await this.mongoDb.collection<ClassGroup>('classes').find({}).toArray();
     return this.data?.classes || [];
@@ -1611,7 +684,6 @@ export class DBStore {
         filter.$or = [
           { name:        { $gte: prefix, $lt: upper } },
           { displayId:   { $gte: prefix, $lt: upper } },
-          { aadharMasked:{ $gte: prefix, $lt: upper } },
           { schoolId:    { $gte: prefix, $lt: upper } },
           { classGroup:  { $gte: prefix, $lt: upper } },
           { section:     { $gte: prefix, $lt: upper } },
@@ -1655,7 +727,7 @@ export class DBStore {
       // results but a prod deploy would not, and vice versa.
       result = result.filter(s => {
         const fields = [
-          s.name, s.displayId, s.aadharMasked, s.schoolId, s.classGroup, s.section,
+          s.name, s.displayId, s.schoolId, s.classGroup, s.section,
         ];
         for (const v of fields) {
           if (v != null && String(v).toLowerCase().startsWith(search)) return true;
@@ -1685,7 +757,7 @@ export class DBStore {
     }
     return (this.data?.students || []).find(s => s.id === id) || null;
   }
-  async countStudents(opts?: { schoolId?: string; teacherId?: string; q?: string }) {
+  async countStudents(opts?: { schoolId?: string | string[]; teacherId?: string; q?: string }) {
     // Mirrors getStudents' search semantics so the route's X-Total-Count
     // header reflects the full match count, not the post-pagination
     // page count. The previous version took no `q` and the route fell
@@ -1694,7 +766,7 @@ export class DBStore {
     const search = (opts?.q || '').trim().toLowerCase();
     if (this.mongoDb) {
       const filter: any = {};
-      if (opts?.schoolId) filter.schoolId = opts.schoolId;
+      if (opts?.schoolId) filter.schoolId = Array.isArray(opts.schoolId) ? { $in: opts.schoolId } : opts.schoolId;
       if (opts?.teacherId) filter.teacherId = opts.teacherId;
       if (search) {
         // Mirror the BSON-range + collation pattern from getStudents
@@ -1708,7 +780,6 @@ export class DBStore {
         filter.$or = [
           { name:        { $gte: prefix, $lt: upper } },
           { displayId:   { $gte: prefix, $lt: upper } },
-          { aadharMasked:{ $gte: prefix, $lt: upper } },
           { schoolId:    { $gte: prefix, $lt: upper } },
           { classGroup:  { $gte: prefix, $lt: upper } },
           { section:     { $gte: prefix, $lt: upper } },
@@ -1723,13 +794,13 @@ export class DBStore {
       return await this.mongoDb.collection('students').countDocuments(filter);
     }
     let result = this.data?.students || [];
-    if (opts?.schoolId) result = result.filter(s => s.schoolId === opts.schoolId);
+    if (opts?.schoolId) { const ids = ([] as string[]).concat(opts.schoolId); result = result.filter(s => ids.includes(s.schoolId)); }
     if (opts?.teacherId) result = result.filter(s => s.teacherId === opts.teacherId);
     if (search) {
       // Same prefix-only semantics as getStudents' in-memory path.
       result = result.filter(s => {
         const fields = [
-          s.name, s.displayId, s.aadharMasked, s.schoolId, s.classGroup, s.section,
+          s.name, s.displayId, s.schoolId, s.classGroup, s.section,
         ];
         for (const v of fields) {
           if (v != null && String(v).toLowerCase().startsWith(search)) return true;
@@ -2113,7 +1184,7 @@ export class DBStore {
       if (this.mongoDb) {
         try {
           const docs = await this.mongoDb.collection('questionBank').aggregate([
-            { $match: { level: lvl } },
+            { $match: buildPaperQuestionMatch(lvl) },
             { $sample: { size: 1 } }
           ]).toArray();
           if (docs && docs.length > 0) qDoc = docs[0];
@@ -2172,12 +1243,18 @@ export class DBStore {
   async generateClass2PaperFromAtlas(studentId?: string): Promise<Question[]> {
     return await this.generateClassPaperFromAtlas(studentId, 2);
   }
-  async assignDiagnosticPaperToStudent(studentId: string, questions: Question[]) {
+  /**
+   * Make `questions` the paper printed for this child. `paperId` marks a "next paper"
+   * built from the child's weak levels; any other paper clears the marker.
+   */
+  async assignDiagnosticPaperToStudent(studentId: string, questions: Question[], paperId?: string) {
     if (this.mongoDb) {
       try {
         await this.mongoDb.collection('students').updateOne(
           { id: studentId },
-          { $set: { assignedDiagnosticQuestions: questions } }
+          paperId
+            ? { $set: { assignedDiagnosticQuestions: questions, assignedPaperId: paperId } }
+            : { $set: { assignedDiagnosticQuestions: questions }, $unset: { assignedPaperId: '' } }
         );
       } catch (e) {
         console.warn('Failed to persist assigned paper to MongoDB student:', e);
@@ -2185,7 +1262,10 @@ export class DBStore {
     }
     if (this.data && this.data.students) {
       const st = this.data.students.find(s => s.id === studentId);
-      if (st) st.assignedDiagnosticQuestions = questions;
+      if (st) {
+        st.assignedDiagnosticQuestions = questions;
+        if (paperId) st.assignedPaperId = paperId; else delete st.assignedPaperId;
+      }
     }
   }
 
@@ -2322,7 +1402,12 @@ export class DBStore {
     let schoolIds: string[] | null = null;
     if (schoolFilter && Object.keys(schoolFilter).length > 0) {
       schoolIds = schools.filter(s => {
-        return Object.entries(schoolFilter).every(([k, v]) => (s as any)[k] === v);
+        return Object.entries(schoolFilter).every(([k, v]) => {
+          if (v && typeof v === 'object' && Array.isArray((v as any).$in)) {
+            return (v as any).$in.includes((s as any)[k]);
+          }
+          return (s as any)[k] === v;
+        });
       }).map(s => s.id);
     }
 
@@ -2440,63 +1525,6 @@ export class DBStore {
     await this.mongoDb!.collection('users').updateOne({ id: userId }, { $set: { passwordHash } });
   }
 
-  async getExistingAadhars(aadhars: string[]): Promise<Set<string>> {
-    if (this.mongoDb) {
-      const docs = await this.mongoDb.collection('students')
-        .find({ aadharMasked: { $in: aadhars } }, { projection: { aadharMasked: 1 } })
-        .toArray();
-      return new Set(docs.map(d => d.aadharMasked));
-    }
-    const set = new Set<string>();
-    (this.data?.students || []).forEach(s => {
-      if (aadhars.includes(s.aadharMasked)) set.add(s.aadharMasked);
-    });
-    return set;
-  }
-
-  /**
-   * School-scoped variant of `getExistingAadhars`. Used by the student
-   * registration dup-check so a volunteer's submission is rejected only
-   * when the same Aadhaar already exists at the *same* school — not when
-   * it happens to share a 4-digit suffix with a student in some other
-   * school (which is the common case against the 86,400-student seed,
-   * since 1,440 schools × 60 students covers the 10,000 4-digit suffixes
-   * ~8.6×). The cross-school "is this the same person?" question is
-   * delegated to the vault `getExistingAadhaarIdentityIds` check, which
-   * is deterministic on the input digits and only fires for students
-   * that were actually tokenized through the vault (seed students carry
-   * `aadhaarIdentityId: null`, so the check is a no-op for them).
-   */
-  async getExistingAadharsInSchool(schoolId: string, aadhars: string[]): Promise<Set<string>> {
-    if (this.mongoDb) {
-      const docs = await this.mongoDb.collection('students')
-        .find({ schoolId, aadharMasked: { $in: aadhars } }, { projection: { aadharMasked: 1 } })
-        .toArray();
-      return new Set(docs.map(d => d.aadharMasked));
-    }
-    const set = new Set<string>();
-    (this.data?.students || []).forEach(s => {
-      if (s.schoolId === schoolId && aadhars.includes(s.aadharMasked)) set.add(s.aadharMasked);
-    });
-    return set;
-  }
-
-  async getExistingAadhaarIdentityIds(identityIds: string[]): Promise<Set<string>> {
-    const cleanIds = identityIds.filter(Boolean);
-    if (cleanIds.length === 0) return new Set<string>();
-    if (this.mongoDb) {
-      const docs = await this.mongoDb.collection('students')
-        .find({ aadhaarIdentityId: { $in: cleanIds } }, { projection: { aadhaarIdentityId: 1 } })
-        .toArray();
-      return new Set(docs.map(d => d.aadhaarIdentityId).filter(Boolean));
-    }
-    const set = new Set<string>();
-    (this.data?.students || []).forEach(s => {
-      if (s.aadhaarIdentityId && cleanIds.includes(s.aadhaarIdentityId)) set.add(s.aadhaarIdentityId);
-    });
-    return set;
-  }
-
   async addStudent(student: Student) {
     if (this.mongoDb) {
       await this.mongoDb.collection('students').insertOne(student);
@@ -2576,19 +1604,6 @@ export class DBStore {
   }
 
   async updateStudent(studentId: string, updates: Partial<Student>) {
-    // Defense-in-depth (Phase 2 hardening): routes whitelist their fields
-    // today, but this mutator accepts any Partial<Student>. Aadhaar identity
-    // fields are owned exclusively by the tokenized creation path; refuse
-    // them here so no future caller can overwrite vault references or
-    // reintroduce plaintext through $set. addStudent() is intentionally NOT
-    // restricted — it needs these fields at creation time.
-    const blocked = Object.keys(updates).filter(k => AADHAAR_PROTECTED_UPDATE_FIELDS.includes(k));
-    if (blocked.length > 0) {
-      throw new Error(
-        `updateStudent: refusing to write Aadhaar-sensitive field(s): ${blocked.join(', ')}. `
-        + 'These are owned by the Aadhaar Vault tokenization path (createStudentFromData).',
-      );
-    }
     // Phase 2 hardening fix: support the local file-fallback store the same
     // way addStudent() does. The previous unconditional `this.mongoDb!`
     // crashed every level/profile PATCH when MongoDB was absent.
@@ -2776,7 +1791,7 @@ export class DBStore {
     if (this.mongoDb) {
       const result = await this.mongoDb.collection<Certification>('certifications').findOneAndUpdate(
         { id: certId, version: expectedVersion },
-        { $set: updates },
+        { $set: updates, $inc: { version: 1 } },
         { returnDocument: 'after' }
       );
       return result || null;
@@ -2784,7 +1799,7 @@ export class DBStore {
     if (this.data) {
       const idx = this.data.certifications.findIndex(c => c.id === certId && c.version === expectedVersion);
       if (idx === -1) return null;
-      this.data.certifications[idx] = { ...this.data.certifications[idx], ...updates };
+      this.data.certifications[idx] = { ...this.data.certifications[idx], ...updates, version: this.data.certifications[idx].version + 1 };
       await this.save();
       return this.data.certifications[idx];
     }
@@ -2820,6 +1835,99 @@ export class DBStore {
       if (idx !== -1) {
         this.data.evaluationReports[idx] = { ...this.data.evaluationReports[idx], ...updates };
         return this.data.evaluationReports[idx];
+      }
+    }
+    return undefined;
+  }
+
+  // --- Scan Submission & Extracted Response Methods (Issue #366) ---
+
+  async getScanSubmissions() {
+    if (this.mongoDb) return await this.mongoDb.collection<ScanSubmission>('scan_submissions').find({}).toArray();
+    return (this.data?.scanSubmissions || []);
+  }
+
+  async getScanSubmissionById(id: string) {
+    if (this.mongoDb) return await this.mongoDb.collection<ScanSubmission>('scan_submissions').findOne({ id });
+    return (this.data?.scanSubmissions || []).find(s => s.id === id);
+  }
+
+  async addScanSubmission(submission: ScanSubmission) {
+    if (this.mongoDb) {
+      await this.mongoDb.collection('scan_submissions').insertOne(submission);
+    }
+    if (this.data) {
+      if (!this.data.scanSubmissions) this.data.scanSubmissions = [];
+      this.data.scanSubmissions.push(submission);
+    }
+    return submission;
+  }
+
+  async updateScanSubmission(id: string, updates: Partial<ScanSubmission>) {
+    if (this.mongoDb) {
+      await this.mongoDb.collection('scan_submissions').updateOne({ id }, { $set: updates });
+      return await this.mongoDb.collection<ScanSubmission>('scan_submissions').findOne({ id });
+    }
+    if (this.data) {
+      const list = this.data.scanSubmissions || [];
+      const idx = list.findIndex(s => s.id === id);
+      if (idx !== -1) {
+        list[idx] = { ...list[idx], ...updates };
+        return list[idx];
+      }
+    }
+    return undefined;
+  }
+
+  async getExtractedResponses(filter?: {
+    scanSubmissionId?: string;
+    questionId?: string;
+    reviewState?: ExtractedResponseReviewState;
+    requiresReview?: boolean;
+  }) {
+    if (this.mongoDb) {
+      const query: Record<string, unknown> = {};
+      if (filter?.scanSubmissionId) query.scanSubmissionId = filter.scanSubmissionId;
+      if (filter?.questionId) query.questionId = filter.questionId;
+      if (filter?.reviewState) query.reviewState = filter.reviewState;
+      if (filter?.requiresReview !== undefined) query.requiresReview = filter.requiresReview;
+      return await this.mongoDb.collection<ExtractedResponse>('extracted_responses').find(query).toArray();
+    }
+    let list = this.data?.extractedResponses || [];
+    if (filter?.scanSubmissionId) list = list.filter(r => r.scanSubmissionId === filter.scanSubmissionId);
+    if (filter?.questionId) list = list.filter(r => r.questionId === filter.questionId);
+    if (filter?.reviewState) list = list.filter(r => r.reviewState === filter.reviewState);
+    if (filter?.requiresReview !== undefined) list = list.filter(r => r.requiresReview === filter.requiresReview);
+    return list;
+  }
+
+  async getExtractedResponseById(id: string) {
+    if (this.mongoDb) return await this.mongoDb.collection<ExtractedResponse>('extracted_responses').findOne({ id });
+    return (this.data?.extractedResponses || []).find(r => r.id === id);
+  }
+
+  async addExtractedResponses(items: ExtractedResponse[]) {
+    if (this.mongoDb && items.length > 0) {
+      await this.mongoDb.collection('extracted_responses').insertMany(items);
+    }
+    if (this.data) {
+      if (!this.data.extractedResponses) this.data.extractedResponses = [];
+      this.data.extractedResponses.push(...items);
+    }
+    return items;
+  }
+
+  async updateExtractedResponse(id: string, updates: Partial<ExtractedResponse>) {
+    if (this.mongoDb) {
+      await this.mongoDb.collection('extracted_responses').updateOne({ id }, { $set: updates });
+      return await this.mongoDb.collection<ExtractedResponse>('extracted_responses').findOne({ id });
+    }
+    if (this.data) {
+      const list = this.data.extractedResponses || [];
+      const idx = list.findIndex(r => r.id === id);
+      if (idx !== -1) {
+        list[idx] = { ...list[idx], ...updates };
+        return list[idx];
       }
     }
     return undefined;
@@ -2959,91 +2067,6 @@ export class DBStore {
       if (!this.mongoDb) await this.save();
     }
     return log;
-  }
-
-  /**
-   * Transactional sibling of {@link addLog}. Writes the entry to
-   * the `logbook` collection **inside the supplied MongoDB
-   * session**, so the audit row commits or rolls back atomically
-   * with the caller's other writes (e.g. the `vault_identities`
-   * and `vault_tokens` inserts in the tokenize command).
-   *
-   * **Why this exists.** Issue #406's review asked that the
-   * vault's audit sink be the existing `logbook` collection, not
-   * a separate `vault_audit_log` table. The naive refactor
-   * ("call `addLog()` after the transaction commits") breaks the
-   * identity+token+audit atomicity invariant — a tokenize that
-   * fails after the identity insert would still leave an audit
-   * row, and vice versa. This method carries the session so the
-   * Mongo driver ties the logbook insert to the same
-   * `withTransaction` block as the rest of the unit-of-work.
-   *
-   * **File-fallback path.** The `data.logbook` array is also
-   * updated best-effort. There is no real transaction in the
-   * file mode, so the audit row is NOT atomic with the rest of
-   * the vault write — a crash between the two would leave a
-   * token row without a paired audit row. This matches the
-   * wider pre-existing posture (the file mode has no
-   * cross-collection atomicity at all). Operators running the
-   * vault in production are expected to use a real Mongo
-   * replica set; the JSON file is a dev convenience, not a
-   * secure store.
-   */
-  async addLogInSession(session: ClientSession, log: LogEntry): Promise<LogEntry> {
-    if (this.mongoDb) {
-      await this.mongoDb.collection('logbook').insertOne(log, { session });
-    }
-    if (this.data) {
-      this.data.logbook.unshift(log);
-      if (!this.mongoDb) await this.save();
-    }
-    return log;
-  }
-
-  /**
-   * Read-side counterpart of {@link addLog}. Returns logbook rows
-   * whose `details` field starts with the given prefix, sorted
-   * newest-first, capped at `opts.limit` (default 100, max 1000).
-   *
-   * Used by the vault's read-audit-history command to filter
-   * the `logbook` collection down to vault audit rows (the
-   * `details` prefix is `vault:`, set by the mapping helper at
-   * `backend/src/modules/vault/audit/logbook-entry.ts`).
-   *
-   * The query is a prefix match, not an exact match: the
-   * `details` string is `vault:<action> identity=<id> ...`, so
-   * the same `vault:` prefix covers every vault row regardless
-   * of action. Callers that need to filter further (e.g. by
-   * identityId) do so in application code, parsing the `details`
-   * field — see `parseVaultLogbookEntry` in the audit-log
-   * helper.
-   *
-   * Regex special characters in the prefix are escaped so a
-   * caller passing arbitrary text cannot inject a regex
-   * pattern. The file-fallback path does a plain
-   * `String.prototype.startsWith` check.
-   */
-  async listLogsByDetailsPrefix(
-    prefix: string,
-    opts: { limit?: number } = {},
-  ): Promise<LogEntry[]> {
-    const limit = Math.max(1, Math.min(opts.limit ?? 100, 1000));
-    if (this.mongoDb) {
-      const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      return await this.mongoDb
-        .collection<LogEntry>('logbook')
-        .find({ details: { $regex: '^' + escaped } })
-        .sort({ timestamp: -1 })
-        .limit(limit)
-        .toArray();
-    }
-    const rows = (this.data?.logbook ?? []).filter((l) =>
-      typeof l.details === 'string' && l.details.startsWith(prefix),
-    );
-    rows.sort((a, b) =>
-      a.timestamp < b.timestamp ? 1 : a.timestamp > b.timestamp ? -1 : 0,
-    );
-    return rows.slice(0, limit);
   }
 
   async addAnnouncement(ann: Announcement) {
@@ -3324,6 +2347,28 @@ export class DBStore {
     return record;
   }
 
+  // --- Printed observation sheets (#913) ----------------------------------
+  // One record per printed sheet. The QR code on every page carries the sheet id; the record holds
+  // the children, the concepts and the place of every box, as they were when it was printed.
+
+  async addObservationSheet(record: ObservationSheetRecord) {
+    if (!this.mongoDb) {
+      if (this.data) {
+        if (this.data.observationSheets.some(x => x.id === record.id)) throw new Error(`Observation sheet ${record.id} already exists.`);
+        this.data.observationSheets.push(record);
+        await this.save();
+      }
+      return record;
+    }
+    await this.mongoDb!.collection<ObservationSheetRecord>('observation_sheets').insertOne(record as any);
+    return record;
+  }
+
+  async getObservationSheet(id: string): Promise<ObservationSheetRecord | null> {
+    if (!this.mongoDb) return (this.data?.observationSheets || []).find(x => x.id === id) ?? null;
+    return await this.mongoDb!.collection<ObservationSheetRecord>('observation_sheets').findOne({ id }, { projection: { _id: 0 } });
+  }
+
   // --- Attempt Record Methods (Evidence Model, #479) ----------------------
   // See AttemptRecord's own comment for what this captures and why it's a
   // separate collection from answerSubmissions.
@@ -3386,6 +2431,137 @@ export class DBStore {
       if (idx !== -1) this.data.questionTemplates[idx] = t;
     }
     return t || undefined;
+  }
+
+  // --- Layout Template Methods (Template Builder) --------------------------
+  // How one level's question looks on paper. See types/layoutTemplate.ts.
+
+  async getLayoutTemplates(includeDeleted = false): Promise<LayoutTemplate[]> {
+    if (!this.mongoDb) {
+      const list = this.data?.layoutTemplates || [];
+      return list.filter(t => includeDeleted || t.deletedAt == null);
+    }
+    return await this.mongoDb!.collection<LayoutTemplate>('layoutTemplates')
+      .find(includeDeleted ? {} : { deletedAt: null }, { projection: { _id: 0 } }).toArray() as LayoutTemplate[];
+  }
+
+  async getLayoutTemplateById(id: string): Promise<LayoutTemplate | undefined> {
+    if (!this.mongoDb) return (this.data?.layoutTemplates || []).find(t => t.id === id);
+    return (await this.mongoDb!.collection<LayoutTemplate>('layoutTemplates').findOne({ id }, { projection: { _id: 0 } })) || undefined;
+  }
+
+  /** Approved, not-deleted layouts for a concept: the ones real worksheets may use. */
+  async getApprovedLayoutTemplatesByConcept(conceptId: string): Promise<LayoutTemplate[]> {
+    if (!this.mongoDb) {
+      return (this.data?.layoutTemplates || []).filter(t => t.conceptId === conceptId && t.status === 'approved' && t.deletedAt == null);
+    }
+    return await this.mongoDb!.collection<LayoutTemplate>('layoutTemplates')
+      .find({ conceptId, status: 'approved', deletedAt: null }, { projection: { _id: 0 } }).toArray() as LayoutTemplate[];
+  }
+
+  async addLayoutTemplate(template: LayoutTemplate): Promise<LayoutTemplate> {
+    if (!this.mongoDb) {
+      if (this.data) {
+        (this.data.layoutTemplates ||= []).push(template);
+        await this.save();
+      }
+      return template;
+    }
+    await this.mongoDb!.collection('layoutTemplates').insertOne({ ...template });
+    return template;
+  }
+
+  async updateLayoutTemplate(id: string, updates: Partial<LayoutTemplate>): Promise<LayoutTemplate | undefined> {
+    if (!this.mongoDb) {
+      const list = this.data?.layoutTemplates;
+      if (!list) return undefined;
+      const idx = list.findIndex(x => x.id === id);
+      if (idx === -1) return undefined;
+      list[idx] = { ...list[idx], ...updates, id };
+      await this.save();
+      return list[idx];
+    }
+    const { id: _ignored, ...rest } = updates as any;
+    await this.mongoDb!.collection('layoutTemplates').updateOne({ id }, { $set: rest });
+    return this.getLayoutTemplateById(id);
+  }
+
+  // --- Diagnostic Paper Methods (Template Builder) -------------------------
+  // Deleted papers are never returned. See types/diagnosticPaper.ts.
+
+  /** Newest first. With MongoDB the question content is left out: the list does not need it. */
+  async getDiagnosticPapers(): Promise<DiagnosticPaper[]> {
+    if (!this.mongoDb) {
+      return (this.data?.diagnosticPapers || []).filter(p => p.deletedAt == null)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    }
+    return await this.mongoDb!.collection<DiagnosticPaper>('diagnosticPapers')
+      .find({ deletedAt: null }, { projection: { _id: 0, 'items.content': 0 } }).sort({ updatedAt: -1 }).toArray() as unknown as DiagnosticPaper[];
+  }
+
+  async getDiagnosticPaperById(id: string): Promise<DiagnosticPaper | undefined> {
+    if (!this.mongoDb) return (this.data?.diagnosticPapers || []).find(p => p.id === id && p.deletedAt == null);
+    return (await this.mongoDb!.collection<DiagnosticPaper>('diagnosticPapers').findOne({ id, deletedAt: null }, { projection: { _id: 0 } })) || undefined;
+  }
+
+  async addDiagnosticPaper(paper: DiagnosticPaper): Promise<DiagnosticPaper> {
+    if (!this.mongoDb) {
+      if (this.data) {
+        (this.data.diagnosticPapers ||= []).push(paper);
+        await this.save();
+      }
+      return paper;
+    }
+    await this.mongoDb!.collection('diagnosticPapers').insertOne({ ...paper });
+    return paper;
+  }
+
+  async updateDiagnosticPaper(id: string, updates: Partial<Omit<DiagnosticPaper, 'id'>>): Promise<void> {
+    if (!this.mongoDb) {
+      const paper = this.data?.diagnosticPapers?.find(p => p.id === id);
+      if (!paper) return;
+      Object.assign(paper, updates);
+      await this.save();
+      return;
+    }
+    await this.mongoDb!.collection('diagnosticPapers').updateOne({ id }, { $set: updates });
+  }
+
+  // --- Scan Test Methods (Template Builder) --------------------------------
+  // Deleted tests are never returned. See types/scanTest.ts.
+
+  async getScanTests(): Promise<ScanTest[]> {
+    if (!this.mongoDb) {
+      return (this.data?.scanTests || []).filter(t => t.deletedAt == null).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+    return await this.mongoDb!.collection<ScanTest>('scanTests')
+      .find({ deletedAt: null }, { projection: { _id: 0 } }).sort({ createdAt: -1 }).toArray() as ScanTest[];
+  }
+
+  async getScanTestById(id: string): Promise<ScanTest | undefined> {
+    if (!this.mongoDb) return (this.data?.scanTests || []).find(t => t.id === id && t.deletedAt == null);
+    return (await this.mongoDb!.collection<ScanTest>('scanTests').findOne({ id, deletedAt: null }, { projection: { _id: 0 } })) || undefined;
+  }
+
+  async addScanTest(test: ScanTest): Promise<void> {
+    if (!this.mongoDb) {
+      if (!this.data) return;
+      (this.data.scanTests ||= []).push(test);
+      await this.save();
+      return;
+    }
+    await this.mongoDb!.collection('scanTests').insertOne({ ...test });
+  }
+
+  async updateScanTest(id: string, updates: Partial<Pick<ScanTest, 'rows' | 'deletedAt'>>): Promise<void> {
+    if (!this.mongoDb) {
+      const test = this.data?.scanTests?.find(t => t.id === id);
+      if (!test) return;
+      Object.assign(test, updates);
+      await this.save();
+      return;
+    }
+    await this.mongoDb!.collection('scanTests').updateOne({ id }, { $set: updates });
   }
 
   // --- Question Option Methods -------------------------------------------
@@ -3492,6 +2668,22 @@ export class DBStore {
     limit?: number;
     skip?: number;
   } = {}) {
+    if (!this.mongoDb) {
+      let items = (this.data?.questionBank || []).slice();
+      if (opts.level !== undefined) items = items.filter(e => e.level === opts.level);
+      if (opts.sectionType) items = items.filter(e => e.sectionType === opts.sectionType);
+      if (opts.status) items = items.filter(e => e.reviewStatus === opts.status);
+      if (opts.mappedLevel !== undefined) items = items.filter(e => e.mappedLevel === opts.mappedLevel);
+      const total = items.length;
+      items.sort((a, b) => {
+        if (a.level !== b.level) return a.level - b.level;
+        if (a.section !== b.section) return (a.section < b.section ? -1 : 1);
+        return a.questionNumber - b.questionNumber;
+      });
+      const skip = opts.skip || 0;
+      const limit = opts.limit || 50;
+      return { items: items.slice(skip, skip + limit), total };
+    }
     const filter: any = {};
     if (opts.level !== undefined) filter.level = opts.level;
     if (opts.sectionType) filter.sectionType = opts.sectionType;
@@ -3507,6 +2699,9 @@ export class DBStore {
   }
 
   async getQuestionBankEntry(questionId: string) {
+    if (!this.mongoDb) {
+      return (this.data?.questionBank || []).find(e => e.questionId === questionId);
+    }
     return (await this.mongoDb!.collection<QuestionBankEntry>('questionBank')
       .findOne({ questionId })) || undefined;
   }
@@ -3519,6 +2714,14 @@ export class DBStore {
     reviewedBy: string;
     reviewNote?: string;
   }) {
+    if (!this.mongoDb) {
+      const entry = (this.data?.questionBank || []).find(e => e.questionId === questionId);
+      if (entry) {
+        Object.assign(entry, patch, { reviewedAt: new Date().toISOString() });
+        await this.save();
+      }
+      return entry;
+    }
     const coll = this.mongoDb!.collection<QuestionBankEntry>('questionBank');
     await coll.updateOne({ questionId }, {
       $set: { ...patch, reviewedAt: new Date().toISOString() } as any,
@@ -3533,6 +2736,22 @@ export class DBStore {
     reviewStatus: 'untagged' | 'mapped' | 'retired';
     reviewedBy: string;
   }) {
+    if (!this.mongoDb) {
+      const list = (this.data?.questionBank || []).filter(e => {
+        if (e.level !== filter.level) return false;
+        if (filter.section && e.section !== filter.section) return false;
+        if (filter.sectionType && e.sectionType !== filter.sectionType) return false;
+        return true;
+      });
+      const now = new Date().toISOString();
+      for (const entry of list) {
+        Object.assign(entry, patch, { reviewedAt: now });
+      }
+      if (list.length > 0) {
+        await this.save();
+      }
+      return { matched: list.length, modified: list.length };
+    }
     const q: any = { level: filter.level };
     if (filter.section) q.section = filter.section;
     if (filter.sectionType) q.sectionType = filter.sectionType;
@@ -3550,6 +2769,39 @@ export class DBStore {
    * mapped level-to-level instead.
    */
   async getQuestionBankProgress() {
+    if (!this.mongoDb) {
+      const list = this.data?.questionBank || [];
+      const total = list.length;
+      const mapped = list.filter(e => e.reviewStatus === 'mapped').length;
+      const retired = list.filter(e => e.reviewStatus === 'retired').length;
+      const untagged = list.filter(e => e.reviewStatus === 'untagged').length;
+      const levels = Array.from(new Set(list.map(e => e.level))).sort((a, b) => a - b);
+      const targetLevelsCovered = Array.from(new Set(
+        list
+          .filter(e => e.reviewStatus === 'mapped' && typeof e.mappedLevel === 'number')
+          .map(e => e.mappedLevel as number)
+      )).sort((a, b) => a - b);
+      const byLevelMap = new Map<number, { total: number; mapped: number; retired: number }>();
+      for (const e of list) {
+        let stat = byLevelMap.get(e.level);
+        if (!stat) {
+          stat = { total: 0, mapped: 0, retired: 0 };
+          byLevelMap.set(e.level, stat);
+        }
+        stat.total++;
+        if (e.reviewStatus === 'mapped') stat.mapped++;
+        if (e.reviewStatus === 'retired') stat.retired++;
+      }
+      const byLevel = Array.from(byLevelMap.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([level, stats]) => ({ level, ...stats }));
+      return {
+        total, mapped, retired, untagged,
+        legacyLevelsInBank: levels,
+        targetLevelsCovered,
+        byLevel,
+      };
+    }
     const coll = this.mongoDb!.collection<QuestionBankEntry>('questionBank');
     const [total, mapped, retired, untagged, levels, targets] = await Promise.all([
       coll.countDocuments({}),
@@ -3577,17 +2829,26 @@ export class DBStore {
   }
 
   async getCurriculumLevels() {
+    if (!this.mongoDb) {
+      return [...(this.data?.curriculumLevels || [])].sort((a, b) => a.levelNumber - b.levelNumber);
+    }
     return await this.mongoDb!.collection<CurriculumLevel>('curriculumLevels')
       .find({}).sort({ levelNumber: 1 }).toArray();
   }
 
   async getCurriculumLevel(levelNumber: number) {
+    if (!this.mongoDb) {
+      return (this.data?.curriculumLevels || []).find(l => l.levelNumber === levelNumber);
+    }
     return (await this.mongoDb!.collection<CurriculumLevel>('curriculumLevels')
       .findOne({ levelNumber })) || undefined;
   }
 
   /** Look a level up by its permanent identity rather than by its position. */
   async getCurriculumLevelByConceptId(conceptId: string) {
+    if (!this.mongoDb) {
+      return (this.data?.curriculumLevels || []).find(l => l.conceptId === conceptId);
+    }
     return (await this.mongoDb!.collection<CurriculumLevel>('curriculumLevels')
       .findOne({ conceptId })) || undefined;
   }
@@ -3600,6 +2861,9 @@ export class DBStore {
    * the last such call site is gone, this method and `legacyLevel59` go with it.
    */
   async getCurriculumLevelByLegacy59(legacyLevel59: number) {
+    if (!this.mongoDb) {
+      return (this.data?.curriculumLevels || []).find(l => l.legacyLevel59 === legacyLevel59);
+    }
     return (await this.mongoDb!.collection<CurriculumLevel>('curriculumLevels')
       .findOne({ legacyLevel59 })) || undefined;
   }
@@ -3612,6 +2876,23 @@ export class DBStore {
    * landed.
    */
   async setCurriculumLegacyMapping(levelNumber: number | null, legacyLevel59: number) {
+    if (!this.mongoDb) {
+      const list = this.data?.curriculumLevels || [];
+      for (const l of list) {
+        if (l.legacyLevel59 === legacyLevel59) {
+          l.legacyLevel59 = null;
+        }
+      }
+      if (levelNumber !== null) {
+        const target = list.find(l => l.levelNumber === levelNumber);
+        if (target) {
+          target.legacyLevel59 = legacyLevel59;
+          target.updatedAt = new Date().toISOString();
+        }
+      }
+      await this.save();
+      return;
+    }
     const coll = this.mongoDb!.collection<CurriculumLevel>('curriculumLevels');
     // Only one 93-space level may claim a given legacy id.
     await coll.updateMany({ legacyLevel59 }, { $set: { legacyLevel59: null } });
@@ -3632,6 +2913,88 @@ export class DBStore {
       withAnyContent: levels.filter(l => l.hasStaticHtml || l.hasBuilder).length,
       mappedFromLegacy59: levels.filter(l => l.legacyLevel59 !== null).length,
     };
+  }
+
+  // --- D1.6 Skill Evolution: Candidate Skills & Skills Methods (#481) ---
+
+  async addCandidateSkill(candidate: CandidateSkill): Promise<CandidateSkill> {
+    if (this.mongoDb) {
+      await this.mongoDb.collection<CandidateSkill>('candidate_skills').insertOne(candidate);
+    }
+    if (this.data) {
+      if (!this.data.candidateSkills) this.data.candidateSkills = [];
+      this.data.candidateSkills.push(candidate);
+      if (!this.mongoDb) await this.save();
+    }
+    return candidate;
+  }
+
+  async getCandidateSkills(filter?: { status?: CandidateSkillStatus; parentSkillId?: string }): Promise<CandidateSkill[]> {
+    if (this.mongoDb) {
+      const q: any = {};
+      if (filter?.status) q.status = filter.status;
+      if (filter?.parentSkillId) q.parentSkillId = filter.parentSkillId;
+      return await this.mongoDb.collection<CandidateSkill>('candidate_skills').find(q).sort({ createdAt: -1 }).toArray();
+    }
+    let list = this.data?.candidateSkills || [];
+    if (filter?.status) list = list.filter(c => c.status === filter.status);
+    if (filter?.parentSkillId) list = list.filter(c => c.parentSkillId === filter.parentSkillId);
+    return list;
+  }
+
+  async getCandidateSkillById(id: string): Promise<CandidateSkill | undefined> {
+    if (this.mongoDb) {
+      return (await this.mongoDb.collection<CandidateSkill>('candidate_skills').findOne({ id })) || undefined;
+    }
+    return (this.data?.candidateSkills || []).find(c => c.id === id);
+  }
+
+  async updateCandidateSkill(id: string, updates: Partial<CandidateSkill>): Promise<CandidateSkill | undefined> {
+    const updatedAt = new Date().toISOString();
+    const finalUpdates = { ...updates, updatedAt };
+    if (this.mongoDb) {
+      await this.mongoDb.collection<CandidateSkill>('candidate_skills').updateOne({ id }, { $set: finalUpdates });
+      return (await this.mongoDb.collection<CandidateSkill>('candidate_skills').findOne({ id })) || undefined;
+    }
+    const idx = (this.data?.candidateSkills || []).findIndex(c => c.id === id);
+    if (idx !== -1 && this.data) {
+      this.data.candidateSkills[idx] = { ...this.data.candidateSkills[idx], ...finalUpdates };
+      if (!this.mongoDb) await this.save();
+      return this.data.candidateSkills[idx];
+    }
+    return undefined;
+  }
+
+  async addSkill(skill: Skill): Promise<Skill> {
+    if (this.mongoDb) {
+      await this.mongoDb.collection<Skill>('skills').insertOne(skill);
+    }
+    if (this.data) {
+      if (!this.data.skills) this.data.skills = [];
+      this.data.skills.push(skill);
+      if (!this.mongoDb) await this.save();
+    }
+    return skill;
+  }
+
+  async getSkills(filter?: { parentSkillId?: string; validationStatus?: SkillValidationStatus }): Promise<Skill[]> {
+    if (this.mongoDb) {
+      const q: any = {};
+      if (filter?.parentSkillId) q.parentSkillId = filter.parentSkillId;
+      if (filter?.validationStatus) q.validationStatus = filter.validationStatus;
+      return await this.mongoDb.collection<Skill>('skills').find(q).sort({ id: 1 }).toArray();
+    }
+    let list = this.data?.skills || [];
+    if (filter?.parentSkillId) list = list.filter(s => s.parentSkillId === filter.parentSkillId);
+    if (filter?.validationStatus) list = list.filter(s => s.validationStatus === filter.validationStatus);
+    return list;
+  }
+
+  async getSkillById(id: string): Promise<Skill | undefined> {
+    if (this.mongoDb) {
+      return (await this.mongoDb.collection<Skill>('skills').findOne({ id })) || undefined;
+    }
+    return (this.data?.skills || []).find(s => s.id === id);
   }
 
   // --- Diagnostic Answer Key Methods ---
@@ -3954,7 +3317,6 @@ export class DBStore {
         teacherId: 'u6',
         currentLevel: 2,
         targetLevel: 3,
-        aadharMasked: 'XXXX-XXXX-4521',
         levelHistory: [{ level: 1, date: '2026-04-10', reason: 'Baseline' }],
       },
       {
@@ -3967,7 +3329,6 @@ export class DBStore {
         teacherId: 'u6',
         currentLevel: 3,
         targetLevel: 4,
-        aadharMasked: 'XXXX-XXXX-9874',
         levelHistory: [{ level: 2, date: '2026-04-10', reason: 'Baseline' }],
       },
       {
@@ -3980,7 +3341,6 @@ export class DBStore {
         teacherId: 'u6',
         currentLevel: 4,
         targetLevel: 5,
-        aadharMasked: 'XXXX-XXXX-1122',
         levelHistory: [{ level: 3, date: '2026-04-10', reason: 'Baseline' }],
       },
       {
@@ -3992,7 +3352,6 @@ export class DBStore {
         schoolId: 'gps-vl-002',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-5566',
         levelHistory: [{ level: 1, date: '2026-05-15', reason: 'Baseline' }],
       },
       {
@@ -4004,7 +3363,6 @@ export class DBStore {
         schoolId: 'gps-vl-002',
         currentLevel: 2,
         targetLevel: 3,
-        aadharMasked: 'XXXX-XXXX-8811',
         levelHistory: [{ level: 1, date: '2026-05-20', reason: 'Baseline' }],
       },
       {
@@ -4017,7 +3375,6 @@ export class DBStore {
         teacherId: 'u6_amb',
         currentLevel: 3,
         targetLevel: 4,
-        aadharMasked: 'XXXX-XXXX-7231',
         levelHistory: [{ level: 2, date: '2026-06-01', reason: 'Baseline' }],
       },
       {
@@ -4030,7 +3387,6 @@ export class DBStore {
         teacherId: 'u6_amb',
         currentLevel: 5,
         targetLevel: 6,
-        aadharMasked: 'XXXX-XXXX-1002',
         levelHistory: [{ level: 3, date: '2026-06-01', reason: 'Baseline' }],
       },
       {
@@ -4043,7 +3399,6 @@ export class DBStore {
         teacherId: 'u6_amb',
         currentLevel: 2,
         targetLevel: 3,
-        aadharMasked: 'XXXX-XXXX-3490',
         levelHistory: [{ level: 2, date: '2026-06-01', reason: 'Baseline' }],
       },
       {
@@ -4056,7 +3411,6 @@ export class DBStore {
         teacherId: 'u6_jai',
         currentLevel: 4,
         targetLevel: 5,
-        aadharMasked: 'XXXX-XXXX-1992',
         levelHistory: [{ level: 3, date: '2026-06-15', reason: 'Baseline' }],
       },
       {
@@ -4069,7 +3423,6 @@ export class DBStore {
         teacherId: 'u6_jai',
         currentLevel: 5,
         targetLevel: 6,
-        aadharMasked: 'XXXX-XXXX-8822',
         levelHistory: [{ level: 4, date: '2026-06-15', reason: 'Baseline' }],
       },
       {
@@ -4082,7 +3435,6 @@ export class DBStore {
         teacherId: 'u6_jai',
         currentLevel: 3,
         targetLevel: 4,
-        aadharMasked: 'XXXX-XXXX-3344',
         levelHistory: [{ level: 2, date: '2026-06-15', reason: 'Baseline' }],
       },
       {
@@ -4094,7 +3446,6 @@ export class DBStore {
         schoolId: 'gps-vl-002',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-4545',
         levelHistory: [{ level: 1, date: '2026-06-05', reason: 'Baseline' }],
       },
       {
@@ -4106,7 +3457,6 @@ export class DBStore {
         schoolId: 'gps-vl-002',
         currentLevel: 2,
         targetLevel: 3,
-        aadharMasked: 'XXXX-XXXX-2121',
         levelHistory: [{ level: 1, date: '2026-06-05', reason: 'Baseline' }],
       },
       {
@@ -4119,7 +3469,6 @@ export class DBStore {
         teacherId: 'u6_lko',
         currentLevel: 3,
         targetLevel: 4,
-        aadharMasked: 'XXXX-XXXX-1155',
         levelHistory: [{ level: 2, date: '2026-06-20', reason: 'Baseline' }],
       },
       {
@@ -4132,7 +3481,6 @@ export class DBStore {
         teacherId: 'u6_lko',
         currentLevel: 4,
         targetLevel: 5,
-        aadharMasked: 'XXXX-XXXX-2266',
         levelHistory: [{ level: 3, date: '2026-06-20', reason: 'Baseline' }],
       },
       {
@@ -4145,7 +3493,6 @@ export class DBStore {
         teacherId: 'u6_lko',
         currentLevel: 5,
         targetLevel: 6,
-        aadharMasked: 'XXXX-XXXX-3377',
         levelHistory: [{ level: 4, date: '2026-06-20', reason: 'Baseline' }],
       },
       // ── Unplaced students (empty levelHistory) for Pending Diagnostics ──
@@ -4158,7 +3505,6 @@ export class DBStore {
         schoolId: 'gps-vl-002',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-6677',
         levelHistory: [],
       },
       {
@@ -4170,7 +3516,6 @@ export class DBStore {
         schoolId: 'gps-vl-002',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-7788',
         levelHistory: [],
       },
       {
@@ -4183,7 +3528,6 @@ export class DBStore {
         teacherId: 'u6_amb',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-8899',
         levelHistory: [],
       },
       {
@@ -4196,7 +3540,6 @@ export class DBStore {
         teacherId: 'u6',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-9900',
         levelHistory: [],
       },
       {
@@ -4209,7 +3552,6 @@ export class DBStore {
         teacherId: 'u6_jai',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1100',
         levelHistory: [],
       },
       // ── Additional placed students at Level 8 ──
@@ -4224,7 +3566,6 @@ export class DBStore {
         currentLevel: 8,
         currentSubLevel: 0,
         targetLevel: 9,
-        aadharMasked: 'XXXX-XXXX-1201',
         levelHistory: [{ level: 4, date: '2026-04-15', reason: 'Baseline' }, { level: 6, date: '2026-05-20', reason: 'Mid-year' }, { level: 8, date: '2026-07-01', reason: 'End-of-year' }],
       },
       {
@@ -4238,7 +3579,6 @@ export class DBStore {
         currentLevel: 8,
         currentSubLevel: 1,
         targetLevel: 9,
-        aadharMasked: 'XXXX-XXXX-1202',
         levelHistory: [{ level: 3, date: '2026-05-01', reason: 'Baseline' }, { level: 5, date: '2026-06-10', reason: 'Baseline' }, { level: 8, date: '2026-07-03', reason: 'Mid-year' }],
       },
       {
@@ -4252,7 +3592,6 @@ export class DBStore {
         currentLevel: 8,
         currentSubLevel: 2,
         targetLevel: 9,
-        aadharMasked: 'XXXX-XXXX-1203',
         levelHistory: [{ level: 2, date: '2026-04-20', reason: 'Baseline' }, { level: 8, date: '2026-06-25', reason: 'Remedial intervention' }],
       },
       // ── Students at Level 10 ──
@@ -4267,7 +3606,6 @@ export class DBStore {
         currentLevel: 10,
         currentSubLevel: 0,
         targetLevel: 11,
-        aadharMasked: 'XXXX-XXXX-1204',
         levelHistory: [{ level: 5, date: '2026-04-10', reason: 'Baseline' }, { level: 7, date: '2026-05-15', reason: 'Baseline' }, { level: 10, date: '2026-06-30', reason: 'Mid-year' }],
       },
       {
@@ -4281,7 +3619,6 @@ export class DBStore {
         currentLevel: 10,
         currentSubLevel: 0,
         targetLevel: 11,
-        aadharMasked: 'XXXX-XXXX-1205',
         levelHistory: [{ level: 6, date: '2026-05-05', reason: 'Baseline' }, { level: 8, date: '2026-06-01', reason: 'Baseline' }, { level: 10, date: '2026-07-02', reason: 'Mid-year' }],
       },
       // ── Students at Level 12 ──
@@ -4296,7 +3633,6 @@ export class DBStore {
         currentLevel: 12,
         currentSubLevel: 0,
         targetLevel: 13,
-        aadharMasked: 'XXXX-XXXX-1206',
         levelHistory: [{ level: 7, date: '2026-04-25', reason: 'Baseline' }, { level: 10, date: '2026-06-05', reason: 'Baseline' }, { level: 12, date: '2026-07-04', reason: 'Mid-year' }],
       },
       {
@@ -4310,7 +3646,6 @@ export class DBStore {
         currentLevel: 12,
         currentSubLevel: 0,
         targetLevel: 13,
-        aadharMasked: 'XXXX-XXXX-1207',
         levelHistory: [{ level: 8, date: '2026-05-10', reason: 'Baseline' }, { level: 12, date: '2026-06-28', reason: 'Baseline' }],
       },
       // ── Students at Level 15 ──
@@ -4325,7 +3660,6 @@ export class DBStore {
         currentLevel: 15,
         currentSubLevel: 0,
         targetLevel: 16,
-        aadharMasked: 'XXXX-XXXX-1208',
         levelHistory: [{ level: 8, date: '2026-04-10', reason: 'Baseline' }, { level: 11, date: '2026-05-20', reason: 'Baseline' }, { level: 15, date: '2026-07-01', reason: 'Mid-year' }],
       },
       {
@@ -4339,7 +3673,6 @@ export class DBStore {
         currentLevel: 15,
         currentSubLevel: 1,
         targetLevel: 16,
-        aadharMasked: 'XXXX-XXXX-1209',
         levelHistory: [{ level: 10, date: '2026-05-15', reason: 'Baseline' }, { level: 15, date: '2026-07-02', reason: 'Baseline' }],
       },
       // ── Students at various other levels ──
@@ -4354,7 +3687,6 @@ export class DBStore {
         currentLevel: 5,
         currentSubLevel: 0,
         targetLevel: 6,
-        aadharMasked: 'XXXX-XXXX-1210',
         levelHistory: [{ level: 2, date: '2026-04-10', reason: 'Baseline' }, { level: 5, date: '2026-06-20', reason: 'Baseline' }],
       },
       {
@@ -4367,7 +3699,6 @@ export class DBStore {
         currentLevel: 3,
         currentSubLevel: 0,
         targetLevel: 4,
-        aadharMasked: 'XXXX-XXXX-1211',
         levelHistory: [{ level: 1, date: '2026-05-15', reason: 'Baseline' }, { level: 3, date: '2026-06-25', reason: 'Baseline' }],
       },
       {
@@ -4381,7 +3712,6 @@ export class DBStore {
         currentLevel: 6,
         currentSubLevel: 0,
         targetLevel: 7,
-        aadharMasked: 'XXXX-XXXX-1212',
         levelHistory: [{ level: 2, date: '2026-05-01', reason: 'Baseline' }, { level: 4, date: '2026-06-05', reason: 'Baseline' }, { level: 6, date: '2026-07-01', reason: 'Mid-year' }],
       },
       {
@@ -4395,7 +3725,6 @@ export class DBStore {
         currentLevel: 4,
         currentSubLevel: 1,
         targetLevel: 5,
-        aadharMasked: 'XXXX-XXXX-1213',
         levelHistory: [{ level: 1, date: '2026-05-20', reason: 'Baseline' }, { level: 4, date: '2026-07-02', reason: 'Baseline' }],
       },
       {
@@ -4409,7 +3738,6 @@ export class DBStore {
         currentLevel: 7,
         currentSubLevel: 0,
         targetLevel: 8,
-        aadharMasked: 'XXXX-XXXX-1214',
         levelHistory: [{ level: 3, date: '2026-04-25', reason: 'Baseline' }, { level: 5, date: '2026-06-01', reason: 'Baseline' }, { level: 7, date: '2026-07-03', reason: 'Mid-year' }],
       },
       {
@@ -4423,7 +3751,6 @@ export class DBStore {
         currentLevel: 6,
         currentSubLevel: 2,
         targetLevel: 7,
-        aadharMasked: 'XXXX-XXXX-1215',
         levelHistory: [{ level: 2, date: '2026-04-20', reason: 'Baseline' }, { level: 6, date: '2026-06-18', reason: 'Baseline' }],
       },
       {
@@ -4437,7 +3764,6 @@ export class DBStore {
         currentLevel: 9,
         currentSubLevel: 0,
         targetLevel: 10,
-        aadharMasked: 'XXXX-XXXX-1216',
         levelHistory: [{ level: 5, date: '2026-05-05', reason: 'Baseline' }, { level: 7, date: '2026-06-10', reason: 'Baseline' }, { level: 9, date: '2026-07-02', reason: 'Mid-year' }],
       },
       {
@@ -4451,7 +3777,6 @@ export class DBStore {
         currentLevel: 11,
         currentSubLevel: 0,
         targetLevel: 12,
-        aadharMasked: 'XXXX-XXXX-1217',
         levelHistory: [{ level: 6, date: '2026-05-10', reason: 'Baseline' }, { level: 8, date: '2026-06-15', reason: 'Baseline' }, { level: 11, date: '2026-07-04', reason: 'Mid-year' }],
       },
       {
@@ -4465,7 +3790,6 @@ export class DBStore {
         currentLevel: 7,
         currentSubLevel: 0,
         targetLevel: 8,
-        aadharMasked: 'XXXX-XXXX-1218',
         levelHistory: [{ level: 3, date: '2026-05-20', reason: 'Baseline' }, { level: 7, date: '2026-07-01', reason: 'Baseline' }],
       },
       {
@@ -4479,7 +3803,6 @@ export class DBStore {
         currentLevel: 11,
         currentSubLevel: 1,
         targetLevel: 12,
-        aadharMasked: 'XXXX-XXXX-1219',
         levelHistory: [{ level: 6, date: '2026-05-15', reason: 'Baseline' }, { level: 9, date: '2026-06-20', reason: 'Baseline' }, { level: 11, date: '2026-07-03', reason: 'Mid-year' }],
       },
       {
@@ -4493,7 +3816,6 @@ export class DBStore {
         currentLevel: 13,
         currentSubLevel: 0,
         targetLevel: 14,
-        aadharMasked: 'XXXX-XXXX-1220',
         levelHistory: [{ level: 8, date: '2026-05-01', reason: 'Baseline' }, { level: 11, date: '2026-06-10', reason: 'Baseline' }, { level: 13, date: '2026-07-02', reason: 'Mid-year' }],
       },
       {
@@ -4507,7 +3829,6 @@ export class DBStore {
         currentLevel: 14,
         currentSubLevel: 0,
         targetLevel: 15,
-        aadharMasked: 'XXXX-XXXX-1221',
         levelHistory: [{ level: 9, date: '2026-05-10', reason: 'Baseline' }, { level: 12, date: '2026-06-20', reason: 'Baseline' }, { level: 14, date: '2026-07-04', reason: 'Mid-year' }],
       },
       {
@@ -4521,7 +3842,6 @@ export class DBStore {
         currentLevel: 9,
         currentSubLevel: 2,
         targetLevel: 10,
-        aadharMasked: 'XXXX-XXXX-1222',
         levelHistory: [{ level: 4, date: '2026-04-25', reason: 'Baseline' }, { level: 9, date: '2026-06-28', reason: 'Baseline' }],
       },
       {
@@ -4535,7 +3855,6 @@ export class DBStore {
         currentLevel: 6,
         currentSubLevel: 0,
         targetLevel: 7,
-        aadharMasked: 'XXXX-XXXX-1223',
         levelHistory: [{ level: 2, date: '2026-04-10', reason: 'Baseline' }, { level: 4, date: '2026-05-25', reason: 'Baseline' }, { level: 6, date: '2026-07-01', reason: 'Mid-year' }],
       },
       // ── Students in Bathinda (lagging district) ──
@@ -4550,7 +3869,6 @@ export class DBStore {
         currentLevel: 2,
         currentSubLevel: 2,
         targetLevel: 3,
-        aadharMasked: 'XXXX-XXXX-1224',
         levelHistory: [{ level: 1, date: '2026-05-01', reason: 'Baseline' }, { level: 2, date: '2026-06-20', reason: 'Baseline' }],
       },
       {
@@ -4564,7 +3882,6 @@ export class DBStore {
         currentLevel: 1,
         currentSubLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1225',
         levelHistory: [{ level: 1, date: '2026-06-01', reason: 'Baseline' }],
       },
       {
@@ -4578,7 +3895,6 @@ export class DBStore {
         currentLevel: 3,
         currentSubLevel: 0,
         targetLevel: 4,
-        aadharMasked: 'XXXX-XXXX-1226',
         levelHistory: [{ level: 1, date: '2026-05-10', reason: 'Baseline' }, { level: 3, date: '2026-06-25', reason: 'Baseline' }],
       },
       // ── Students in Amritsar (low-strength school) ──
@@ -4593,7 +3909,6 @@ export class DBStore {
         currentLevel: 1,
         currentSubLevel: 0,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1227',
         levelHistory: [{ level: 1, date: '2026-06-10', reason: 'Baseline' }],
       },
       {
@@ -4607,7 +3922,6 @@ export class DBStore {
         currentLevel: 2,
         currentSubLevel: 0,
         targetLevel: 3,
-        aadharMasked: 'XXXX-XXXX-1228',
         levelHistory: [{ level: 1, date: '2026-06-10', reason: 'Baseline' }, { level: 2, date: '2026-07-01', reason: 'Baseline' }],
       },
       // ── Students in Jaipur Rural North ──
@@ -4622,7 +3936,6 @@ export class DBStore {
         currentLevel: 5,
         currentSubLevel: 0,
         targetLevel: 6,
-        aadharMasked: 'XXXX-XXXX-1229',
         levelHistory: [{ level: 2, date: '2026-05-15', reason: 'Baseline' }, { level: 5, date: '2026-06-28', reason: 'Baseline' }],
       },
       {
@@ -4636,7 +3949,6 @@ export class DBStore {
         currentLevel: 3,
         currentSubLevel: 1,
         targetLevel: 4,
-        aadharMasked: 'XXXX-XXXX-1230',
         levelHistory: [{ level: 1, date: '2026-05-20', reason: 'Baseline' }, { level: 3, date: '2026-07-01', reason: 'Baseline' }],
       },
       // ── Unplaced students needing diagnostics ──
@@ -4650,7 +3962,6 @@ export class DBStore {
         teacherId: 'u6',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1231',
         levelHistory: [],
       },
       {
@@ -4663,7 +3974,6 @@ export class DBStore {
         teacherId: 'u6_pkl_a',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1232',
         levelHistory: [],
       },
       {
@@ -4676,7 +3986,6 @@ export class DBStore {
         teacherId: 'u6_lko2',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1233',
         levelHistory: [],
       },
       {
@@ -4689,7 +3998,6 @@ export class DBStore {
         teacherId: 'u6_uda_a',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1234',
         levelHistory: [],
       },
       {
@@ -4702,7 +4010,6 @@ export class DBStore {
         teacherId: 'u6_knp',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1235',
         levelHistory: [],
       },
       {
@@ -4715,7 +4022,6 @@ export class DBStore {
         teacherId: 'u6_ldh2',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1236',
         levelHistory: [],
       },
       {
@@ -4728,7 +4034,6 @@ export class DBStore {
         teacherId: 'u6_amb2',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1237',
         levelHistory: [],
       },
       {
@@ -4741,7 +4046,6 @@ export class DBStore {
         teacherId: 'u6_lko',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1238',
         levelHistory: [],
       },
       {
@@ -4754,7 +4058,6 @@ export class DBStore {
         teacherId: 'u6_amb',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1239',
         levelHistory: [],
       },
       {
@@ -4767,7 +4070,6 @@ export class DBStore {
         teacherId: 'u6_jai',
         currentLevel: 1,
         targetLevel: 2,
-        aadharMasked: 'XXXX-XXXX-1240',
         levelHistory: [],
       }
     ];
@@ -5196,7 +4498,7 @@ export class DBStore {
         userRole: UserRole.TEACHER,
         activityType: 'verify',
         status: 'Success',
-        details: 'Onboarded and validated Aadhar details for student Sneha Sharma'
+        details: 'Onboarded student Sneha Sharma'
       },
       {
         id: 'log4',
@@ -5244,7 +4546,7 @@ export class DBStore {
         userRole: UserRole.VOLUNTEER,
         activityType: 'verify',
         status: 'Success',
-        details: 'Onboarded and validated Aadhar details for student Neha Agrawal'
+        details: 'Onboarded student Neha Agrawal'
       },
       {
         id: 'log8',
@@ -5541,6 +4843,8 @@ export class DBStore {
       worksheets,
       levelWorksheets: [],
       levelHtmlTemplates: [],
+scanSubmissions: [],
+extractedResponses: [],
       questionBank: [],
       answerSubmissions,
       evaluationReports,
@@ -5560,6 +4864,10 @@ export class DBStore {
       questionLogics: [],
       questionTemplates: [],
             questionOptions: [],
+      // Authored by a real Superadmin in the Template Builder; nothing to seed.
+      layoutTemplates: [],
+      diagnosticPapers: [],
+      scanTests: [],
       // Populated by `npm run seed:levels`, not by the demo seed — the
       // curriculum is real data with one source, not fixture content.
       curriculumLevels: [],
@@ -5570,9 +4878,14 @@ export class DBStore {
       // teacher's observation of a real child is not something to fabricate
       // demo data for.
       teacherObservationRecords: [],
+      // Printed sheets belong to real classes, so nothing is seeded here either.
+      observationSheets: [],
       // Same reasoning again -- a child's actual hints/scaffolding evidence
       // isn't something to fabricate demo data for either.
-      attemptRecords: []
+      attemptRecords: [],
+      // D1.6 Candidate skills and discovered skills (#481)
+      candidateSkills: [],
+      skills: []
     };
   }
 }

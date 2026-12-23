@@ -83,7 +83,7 @@ ai-services/      Python pipeline  → evaluation / level placement
 **❌ Don't**
 - **Don't recreate a `frontend/src/mock/` or any client-side fetch interceptor** — it's deleted, and it stays deleted; if the backend is unreachable, fix the backend.
 - **Don't put business logic in React components** — it's an anti-pattern we're removing, not copying.
-- **Don't ship answer keys or student PII (Aadhaar) in the frontend** — they must stay server-side.
+- **Don't ship answer keys or student PII in the frontend** — they must stay server-side.
 - **Don't add a second auth path or role-synthesis-from-email logic** — auth is already real and hardened (signed JWTs, bcrypt-checked passwords); there's no fallback to reintroduce.
 - **Don't touch `frontend/vite.config.ts` HMR/watch settings** — they're intentional.
 - **Don't split the big files** (`RoleDashboards.tsx`, `PanelViews.tsx`) as a side effect — that's a dedicated later phase.
@@ -103,7 +103,7 @@ ai-services/      Python pipeline  → evaluation / level placement
    ```bash
    npm run lint        # type-check (note: this only checks types, not behavior)
    ```
-   > `lint` passing does **not** mean it works. There are no automated tests at the repo root — you must click through it. (The `backend/` workspace does have its own integration test suite for the Aadhaar vault — see the README's Aadhaar section — but that's a narrow slice, not general coverage.)
+   > `lint` passing does **not** mean it works. There are no automated tests at the repo root — you must click through it. (The `backend/` workspace has its own small test suites — see its README.)
 5. **Push and open a PR** against `main`, referencing the issue it addresses. Describe what changed and how you tested it.
 6. **Review is two stages.** An automated first pass may reject with a comment explaining why — fix and resubmit, don't argue it in the thread. What passes goes to human review; a maintainer merges it once approved. You won't be asked to merge your own PR.
 

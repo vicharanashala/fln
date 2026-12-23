@@ -13,21 +13,27 @@ import {
   QUESTIONS_PER_PAGE_MAX,
   QUESTION_GAP_PT,
   planQuestionPages,
-  answerSpaceFor,
-  CIRCLE_PADDING_PT,
 } from './config/worksheetLayoutRules';
 import { renderBatch } from './worksheetRenderer';
 import { keyRootOf, flatKeyQuestions } from './answerKeyCheck';
 import { mergeAndStamp } from './pdfMerge';
 import { drawQrCode } from './qrCode';
-import { drawSimpleSvg, parseSimpleSvg, ParsedSvg } from './svgPdf';
-import { readVariantSvg } from './svgAssetCatalog';
+import { createArtworkLoader, printableText, questionBlock, wrapTextToWidth } from './questionBlockPdf';
+import { layoutQuestion } from './layoutTemplatePdf';
+
 import type { ResolvedQuestion } from './services/worksheetContent';
 import JSZip from 'jszip';
+
+import fontkit from '@pdf-lib/fontkit';
+
+export { pointToPictures, wrapTextToWidth } from './questionBlockPdf';
 
 // Resolve __dirname in ES Modules
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const FONT_DIR = path.resolve(__dirname, '../assets/fonts');
+const hasDevanagari = (text: string) => /[ऀ-ॿ]/.test(text);
 
 const OUTPUT_DIR = path.join(__dirname, '..', 'output');
 if (!fs.existsSync(OUTPUT_DIR)) {
@@ -38,64 +44,6 @@ const PAGE_WIDTH = 595.28;
 const PAGE_HEIGHT = 841.89;
 /** Distance from the top of the page to the first question line. */
 const FIRST_QUESTION_TOP_OFFSET = 220;
-
-export function wrapTextToWidth(
-  text: string,
-  font: PDFFont,
-  fontSize: number,
-  maxWidth: number
-): string[] {
-  if (!Number.isFinite(maxWidth) || maxWidth <= 0) {
-    throw new RangeError('maxWidth must be a positive number');
-  }
-
-  const words = text.trim().split(/\s+/).filter(Boolean);
-  const lines: string[] = [];
-  let currentLine = '';
-
-  const splitWord = (word: string): string[] => {
-    const segments: string[] = [];
-    let segment = '';
-
-    for (const character of Array.from(word)) {
-      const candidate = `${segment}${character}`;
-      if (font.widthOfTextAtSize(candidate, fontSize) <= maxWidth) {
-        segment = candidate;
-        continue;
-      }
-
-      if (!segment) {
-        throw new RangeError('maxWidth is narrower than a single character');
-      }
-
-      segments.push(segment);
-      segment = character;
-    }
-
-    if (segment) segments.push(segment);
-    return segments;
-  };
-
-  for (const word of words) {
-    const candidate = currentLine ? `${currentLine} ${word}` : word;
-    if (font.widthOfTextAtSize(candidate, fontSize) <= maxWidth) {
-      currentLine = candidate;
-      continue;
-    }
-
-    if (currentLine) {
-      lines.push(currentLine);
-      currentLine = '';
-    }
-
-    const wordSegments = splitWord(word);
-    lines.push(...wordSegments.slice(0, -1));
-    currentLine = wordSegments.at(-1) ?? '';
-  }
-
-  if (currentLine) lines.push(currentLine);
-  return lines;
-}
 
 /**
  * Convert an answer (scalar, array, or object) to the string the
@@ -722,8 +670,12 @@ export async function renderWorksheetPdf({
   }>;
 }): Promise<WorksheetPdfResult> {
   const merged = await PDFDocument.create();
+  merged.registerFontkit(fontkit);
   const font = await merged.embedFont(StandardFonts.Helvetica);
   const boldFont = await merged.embedFont(StandardFonts.HelveticaBold);
+  const devaFont = await merged.embedFont(fs.readFileSync(path.join(FONT_DIR, 'NotoSansDevanagari-Regular.ttf')), { subset: true });
+  const devaBold = await merged.embedFont(fs.readFileSync(path.join(FONT_DIR, 'NotoSansDevanagari-Bold.ttf')), { subset: true });
+  const fontFor = (text: string, bold = false) => hasDevanagari(text) ? (bold ? devaBold : devaFont) : (bold ? boldFont : font);
 
   const defaultQuestionsPerPage = 7;
   const defaultQuestionFontSize = 10.5;
@@ -741,14 +693,23 @@ export async function renderWorksheetPdf({
     // count then flexes with the content (OVERFLOW_POLICY): a question that
     // does not fit in the space left goes to the next page instead of
     // running past the footer.
+    const layoutFonts = { fontFor };
     const blocks = swq.questions.map((q, index) => {
+      // A question built in the Template Builder is drawn whole, with its own
+      // number and answer spaces, exactly as on a diagnostic paper.
+      if (q.layout) {
+        const question = layoutQuestion(q.layout, index + 1, maxQuestionWidth, layoutFonts);
+        return { q, lines: [] as string[], font: fontFor('', true), question, height: question.height };
+      }
+      const qText = `Q${index + 1}. [${q.topic}] ${q.question}`;
+      const qFont = fontFor(qText, true);
       const lines = wrapTextToWidth(
-        `Q${index + 1}. [${q.topic}] ${q.question}`,
-        boldFont,
+        qText,
+        qFont,
         questionFontSize,
         maxQuestionWidth
       );
-      return { q, lines, height: lines.length * lineHeight + answerBoxHeight };
+      return { q, lines, font: qFont, question: null, height: lines.length * lineHeight + answerBoxHeight };
     });
     const pagePlan = planQuestionPages(blocks.map(b => b.height), {
       maxPerPage: questionsPerPage,
@@ -800,7 +761,7 @@ export async function renderWorksheetPdf({
         x: 65,
         y: height - 125,
         size: 10,
-        font: boldFont,
+        font: fontFor(swq.name, true),
         color: rgb(0.05, 0.2, 0.15),
       });
 
@@ -837,12 +798,18 @@ export async function renderWorksheetPdf({
       pageBlocks.forEach(block => {
         const questionLines = block.lines;
 
+        if (block.question) {
+          block.question.draw(page, 50, currentY);
+          currentY -= block.height + QUESTION_GAP_PT;
+          return;
+        }
+
         questionLines.forEach((line, lineIndex) => {
           page.drawText(line, {
             x: 50,
             y: currentY - lineIndex * lineHeight,
             size: questionFontSize,
-            font: boldFont,
+            font: block.font,
             color: rgb(0.15, 0.15, 0.15),
           });
         });
@@ -894,29 +861,7 @@ export interface ConceptWorksheetLayout {
 }
 
 const CONCEPT_SHEET_FIRST_QUESTION_OFFSET = 165;
-const CONCEPT_SHEET_PICTURE_PT = 34;
-const CONCEPT_SHEET_PICTURE_GAP_PT = 6;
 const CONCEPT_SHEET_HEADING_PT = 26;
-
-/**
- * A counting question's text shows its objects as asterisks ("Count the apples:
- * * * *. How many..."). On the printed sheet the pictures stand in for them, so
- * the asterisk run is replaced by a pointer to the pictures.
- */
-export function pointToPictures(text: string): string {
-  return text.replace(/\s*:?\s*(?:\*\s*)+\./, ' (look at the pictures).');
-}
-
-/** Replace anything the standard PDF font cannot draw, so one odd character never stops the whole sheet. */
-function printableText(allowed: Set<number>, text: string): string {
-  let out = '';
-  for (const ch of text.normalize('NFC')) {
-    const cp = ch.codePointAt(0)!;
-    if (cp === 9 || cp === 10 || cp === 13) out += ' ';
-    else out += allowed.has(cp) ? ch : '?';
-  }
-  return out;
-}
 
 /**
  * Print questions that were already resolved from templates (see
@@ -947,7 +892,6 @@ export async function renderConceptWorksheet({
   }
   const fontSize = Math.max(layoutRules?.fontSizePt ?? MIN_FONT_SIZE_PT, MIN_FONT_SIZE_PT);
   const perPage = Math.min(Math.max(1, Math.floor(layoutRules?.maxQuestionsPerPage ?? QUESTIONS_PER_PAGE_MAX)), QUESTIONS_PER_PAGE_MAX);
-  const lineHeight = fontSize * 1.3;
   const maxWidth = PAGE_WIDTH - 100;
 
   const doc = await PDFDocument.create();
@@ -956,51 +900,20 @@ export async function renderConceptWorksheet({
   const allowed = new Set(font.getCharacterSet());
   const safe = (text: string) => printableText(allowed, text);
 
-  // Artwork is parsed once per file. A picture that cannot be drawn stops the
-  // sheet with a clear error rather than printing a question with no picture.
-  const artwork = new Map<string, ParsedSvg>();
-  const artFor = (q: ResolvedQuestion): ParsedSvg | undefined => {
-    if (!q.svgVariant) return undefined;
-    const cached = artwork.get(q.svgVariant.file);
-    if (cached) return cached;
-    const markup = readVariantSvg(q.svgVariant);
-    if (!markup) throw new Error(`Artwork file ${q.svgVariant.file} for ${q.questionId} cannot be read.`);
-    try {
-      const parsed = parseSimpleSvg(markup);
-      artwork.set(q.svgVariant.file, parsed);
-      return parsed;
-    } catch (err: any) {
-      throw new Error(`Artwork file ${q.svgVariant.file} for ${q.questionId} cannot be drawn: ${err.message}`);
-    }
+  const artFor = createArtworkLoader();
+  const style = {
+    fontSize, maxWidth, minAnswerBoxHeightPt: layoutRules?.answerBoxHeightPt ?? 0,
+    fonts: { fontFor: (_text: string, isBold = false) => (isBold ? bold : font), safe },
   };
 
   let previousConcept: string | null = null;
   const blocks = resolvedQuestions.map((q, index) => {
-    const art = q.svgCount && q.svgCount > 0 ? artFor(q) : undefined;
-    const rawText = art ? pointToPictures(q.question) : q.question;
-    const textLines = wrapTextToWidth(safe(`Q${index + 1}. ${rawText}`), bold, fontSize, maxWidth);
-    const choiceLines = (q.choices ?? []).flatMap((choice, i) =>
-      wrapTextToWidth(safe(`${String.fromCharCode(65 + i)}. ${choice}`), font, fontSize, maxWidth - 20));
-    // Pictures the child circles get room on every side (#590).
-    const pictureCell = CONCEPT_SHEET_PICTURE_PT + CONCEPT_SHEET_PICTURE_GAP_PT + (q.circleAnswer ? 2 * CIRCLE_PADDING_PT : 0);
-    const picturesPerRow = Math.max(1, Math.floor(maxWidth / pictureCell));
-    const pictureRows = art ? Math.ceil(q.svgCount! / picturesPerRow) : 0;
-    // How much answer space this answer type gets. A drawn box is never below
-    // the minimum, and a caller may ask for a taller one.
-    const rule = answerSpaceFor(q.answerType);
-    const answerHeight = rule.style === 'none'
-      ? rule.heightPt
-      : Math.max(rule.heightPt, MIN_ANSWER_BOX_HEIGHT_PT, layoutRules?.answerBoxHeightPt ?? 0);
+    const block = questionBlock(q, index + 1, artFor, style);
     const heading = q.conceptId !== previousConcept
       ? safe(`${q.conceptId}${getLevelForConcept(q.conceptId)?.levelTitle ? ': ' + getLevelForConcept(q.conceptId)!.levelTitle : ''}`)
       : undefined;
     previousConcept = q.conceptId;
-    const height = (heading ? CONCEPT_SHEET_HEADING_PT : 0)
-      + textLines.length * lineHeight
-      + (choiceLines.length ? choiceLines.length * lineHeight + 4 : 0)
-      + pictureRows * pictureCell
-      + answerHeight;
-    return { q, art, textLines, choiceLines, pictureRows, pictureCell, picturesPerRow, rule, answerHeight, heading, height };
+    return { block, heading, height: (heading ? CONCEPT_SHEET_HEADING_PT : 0) + block.height };
   });
 
   const plan = planQuestionPages(blocks.map(b => b.height), {
@@ -1028,47 +941,8 @@ export async function renderConceptWorksheet({
         page.drawText(b.heading, { x: 50, y: y - 12, size: 11, font: bold, color: rgb(0.06, 0.5, 0.35) });
         y -= CONCEPT_SHEET_HEADING_PT;
       }
-      b.textLines.forEach((line, k) => {
-        page.drawText(line, { x: 50, y: y - fontSize - k * lineHeight, size: fontSize, font: bold, color: rgb(0.15, 0.15, 0.15) });
-      });
-      y -= b.textLines.length * lineHeight;
-      if (b.choiceLines.length) {
-        b.choiceLines.forEach((line, k) => {
-          page.drawText(line, { x: 70, y: y - fontSize - k * lineHeight, size: fontSize, font, color: rgb(0.2, 0.2, 0.2) });
-        });
-        y -= b.choiceLines.length * lineHeight + 4;
-      }
-      if (b.art) {
-        for (let c = 0; c < b.q.svgCount!; c++) {
-          const row = Math.floor(c / b.picturesPerRow);
-          const col = c % b.picturesPerRow;
-          const pad = b.q.circleAnswer ? CIRCLE_PADDING_PT : 0;
-          drawSimpleSvg(
-            page, b.art,
-            50 + pad + col * b.pictureCell,
-            y - pad - row * b.pictureCell,
-            CONCEPT_SHEET_PICTURE_PT,
-          );
-        }
-        y -= b.pictureRows * b.pictureCell;
-      }
-      const grey = rgb(0.8, 0.8, 0.8);
-      if (b.rule.style === 'box') {
-        page.drawRectangle({
-          x: 50, y: y - b.answerHeight, width: b.rule.widthPt, height: b.answerHeight,
-          color: rgb(1, 1, 1), borderColor: grey, borderWidth: 1,
-          ...(b.rule.dashed ? { borderDashArray: [4, 3] } : {}),
-        });
-      } else if (b.rule.style === 'line') {
-        page.drawLine({ start: { x: 50, y: y - b.answerHeight + 6 }, end: { x: 50 + b.rule.widthPt, y: y - b.answerHeight + 6 }, thickness: 1, color: grey });
-      } else if (b.rule.style === 'true-false') {
-        ['True', 'False'].forEach((label, k) => {
-          const x = 50 + k * (b.rule.widthPt / 2);
-          page.drawRectangle({ x, y: y - b.answerHeight, width: b.rule.widthPt / 2 - 10, height: b.answerHeight, borderColor: grey, borderWidth: 1, color: rgb(1, 1, 1) });
-          page.drawText(label, { x: x + 8, y: y - b.answerHeight / 2 - 4, size: 11, font, color: rgb(0.45, 0.45, 0.45) });
-        });
-      }
-      y -= b.answerHeight + QUESTION_GAP_PT;
+      b.block.draw(page, 50, y);
+      y -= b.block.height + QUESTION_GAP_PT;
     }
     page.drawText(safe(`Worksheet ID: ${worksheetId} - Page ${pageIndex + 1} of ${totalPages}`), {
       x: 50, y: 40, size: 7.5, font, color: rgb(0.6, 0.6, 0.6),

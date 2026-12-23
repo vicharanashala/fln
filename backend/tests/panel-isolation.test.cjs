@@ -1,26 +1,14 @@
 /**
- * REGRESSION: Aadhaar Reveal panel must NOT trigger /api/students?all=1
+ * REGRESSION: panels that never read the `students` variable must NOT trigger
+ * /api/students?all=1
  *
- * The 1.5 GB / 68k-row firehose reported by the user was caused by
- * `usePanelData` firing `/api/students?all=1` on every panel mount for
- * SUPERADMIN / ADMIN / DISTRICT_ADMIN / BLOCK_ADMIN. The Aadhaar
- * Reveal panel discards the resulting `students` prop on first paint
- * and issues its own paged fetch, so the `?all=1` firehose was always
- * dead weight for that panel — burning the admin's bandwidth and
- * saturating the response for the page they actually needed.
+ * `usePanelData` fires `/api/students?all=1` on panel mount for SUPERADMIN /
+ * ADMIN / DISTRICT_ADMIN / BLOCK_ADMIN. Panels that show no student data skip
+ * that fetch through STUDENTS_NOT_NEEDED_PANELS in
+ * `frontend/src/components/panels/usePanelData.ts`. This test locks the set
+ * and its gate in, so a refactor that drops either fails loud.
  *
- * The fix was a one-line addition to STUDENTS_NOT_NEEDED_PANELS in
- * `frontend/src/components/panels/usePanelData.ts`. This test locks
- * that in. If a future change removes 'aadhaar_reveal' from the set
- * (e.g. someone refactors usePanelData and forgets this panel does
- * its own fetch), the test fails loud.
- *
- * This is a static source-level check, not a behavioral test. The
- * frontend has no test framework installed (see CLAUDE.md), and
- * adding vitest to the frontend is out of scope for this PR. The
- * behavioral verification is the manual DevTools Network repro
- * (see the "Manual repro" section of the plan) and the post-fix
- * curl/Node evidence captured in `backend/explain-postfix.cjs`.
+ * This is a static source-level check, not a behavioral test.
  */
 'use strict';
 const test = require('node:test');
@@ -56,7 +44,6 @@ function extractSetMembers(src) {
   // Match the set declaration, then capture the array literal that
   // follows. The declaration looks like:
   //   const STUDENTS_NOT_NEEDED_PANELS = new Set([
-  //     'aadhaar_reveal',
   //     'users',
   //     ...
   //   ]);
@@ -83,17 +70,6 @@ test('REGRESSION: usePanelData.ts source declares STUDENTS_NOT_NEEDED_PANELS as 
   );
 });
 
-test('REGRESSION: STUDENTS_NOT_NEEDED_PANELS includes aadhaar_reveal', () => {
-  const src = readSource();
-  const members = extractSetMembers(src);
-  assert.ok(members, 'could not parse STUDENTS_NOT_NEEDED_PANELS set literal');
-  assert.ok(
-    members.includes('aadhaar_reveal'),
-    `STUDENTS_NOT_NEEDED_PANELS must include 'aadhaar_reveal' to skip the /api/students?all=1 firehose on the Aadhaar Reveal panel. ` +
-    `Found: [${members.join(', ')}]`,
-  );
-});
-
 test('REGRESSION: STUDENTS_NOT_NEEDED_PANELS retains the original 4 entries (no regression)', () => {
   // The pre-fix set was:
   //   new Set(['users', 'worksheet_templates', 'content', 'system_settings'])
@@ -114,7 +90,7 @@ test('REGRESSION: STUDENTS_NOT_NEEDED_PANELS retains the original 4 entries (no 
 test('REGRESSION: usePanelData.ts gate checks STUDENTS_NOT_NEEDED_PANELS before fetching', () => {
   // The hook's useEffect should bail out when the active panel is in
   // the set. If a future refactor moves the gate (or removes it), the
-  // 'aadhaar_reveal' entry above becomes useless. Lock the call site.
+  // set becomes useless. Lock the call site.
   const src = readSource();
   assert.match(
     src,

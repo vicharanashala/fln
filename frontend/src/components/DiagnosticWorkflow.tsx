@@ -154,7 +154,7 @@ export const DiagnosticWorkflow: React.FC<DiagnosticWorkflowProps> = ({ student,
               <div className="grid grid-cols-3 gap-2 pt-4 text-left text-xs font-mono text-zinc-700 dark:text-zinc-200 border-t border-zinc-200 dark:border-zinc-700 mt-4">
                 <div>Student Name: <strong className="text-zinc-900 dark:text-white">{student.name}</strong></div>
                 <div>Class: <strong>{student.classGroup}</strong></div>
-                <div>Aadhar ID: <strong>{student.aadharMasked}</strong></div>
+                <div>Student ID: <strong>{student.displayId ?? student.id}</strong></div>
               </div>
             </div>
 

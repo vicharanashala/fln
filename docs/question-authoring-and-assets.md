@@ -49,8 +49,7 @@ Extract the ZIP to find:
 Adapt the example to the intended concept; it illustrates the CSV format, not
 pedagogically reviewed question content. Separate multiple values with `|`.
 **Upload only `questions.csv`**, not the ZIP or reference/example files, and use
-**Check the file** before importing. The importer and its existing validation
-are unchanged. Download again after updated curriculum/catalog data is deployed.
+**Check the file** before importing. Rows identical to an existing template (sharing the same variant key, normalized generation intent, skills, subskills, question family, and SVG themes) or repeated within the same file are skipped on import instead of being stored again. Download again after updated curriculum/catalog data is deployed.
 
 The authenticated ZIP endpoint accepts an optional `?stage=Balvatika` (or raw
 stage name). An omitted or empty stage returns all stages; an unknown stage
@@ -68,12 +67,25 @@ Three separate things exist today, and it is worth knowing which is which:
 |---|---|---|
 | Question-bank drawings | `questionBank.svgHtml`, SVG markup as a text string | 1,202 rows, ~1.3 MB |
 | Worksheet pages | `levelHtmlTemplates.htmlContent`, whole HTML pages as strings, each with ~48 inline `<svg>` tags | 38 rows, ~1.4 MB |
-| **Authoring themes (new)** | **files** under `frontend/public/assets/svg/questions/`, listed in `manifest.json` | 11 themes, 2 variants each |
+| **Picture library** | **files** under `svg-library/<category>/<drawing>.svg`, listed in the generated `svg-library/manifest.json` | 17 categories, 276 approved drawings |
 
-The new themes are the only one of the three that keeps artwork **out** of the
-database. The database stores **ids** and nothing else: `svgThemeIds` on the
-template, and `svgAsset` on a generated question — the one theme id the
-renderer picked from `svgThemeIds` for that draw.
+The picture library is the only one of the three that keeps artwork **out** of
+the database. The database stores **ids** and nothing else: `svgThemeIds` on a
+question template, `themeIds` (plus optional `excludedDrawingIds`) on a layout
+template's picture variable, and `svgAsset` on a generated question — the one id
+the renderer picked for that draw.
+
+An id is one of three kinds: a category (`fruits`), a single drawing
+(`fruits/apple`), or one of the eleven theme ids used before the library
+(`vehicles`, `pets`, `mixed`, ...), which are kept as aliases for library
+drawings so stored templates still work. The alias table is
+`LEGACY_THEME_ALIASES` in `backend/src/svgAssetCatalog.ts`.
+
+To add a drawing, put the approved SVG in its category folder and run
+`npm run build:svg-catalog`, then commit the SVG and the updated manifest. The
+script refuses to write the manifest if any drawing is unsafe or cannot be
+printed, and CI fails if the manifest is out of date. The authoring screens load
+drawings from `GET /api/svg-library/<category>/<drawing>.svg`.
 
 That was deliberate. SVG markup already sits in Mongo in two places; a third
 copy would mean the same drawing could disagree with itself depending on which
@@ -84,7 +96,7 @@ without a single stored row changing.
 regenerating a child's paper produces the same artwork. A different picture on a
 reprint would confuse both the child and the scanner.
 
-Any SVG entering the catalogue is checked by `validateSvgMarkup()`: it must be a
+Any SVG entering the library is checked by `validateSvgMarkup()`: it must be a
 real SVG with a `viewBox`, and must not contain a script, an event-handler
 attribute, an external URL, or a `foreignObject`. An SVG is executable markup, so
 anything unsafe is refused on the way in rather than filtered at render time.

@@ -1,4 +1,4 @@
-import { dbStore } from '../db';
+import { dbStore, CycleName } from '../db';
 import { isBalvatikaStage } from '../config/curriculumMap';
 
 /**
@@ -21,8 +21,45 @@ export interface ConceptMasteryResult {
   evidenceCount: number;
 }
 
+/**
+ * Applies the provisional 2-of-3 written mastery rule to a list of attempt booleans.
+ */
+export function rateConceptAttempts(attempts: boolean[]): ConceptMasteryResult {
+  const total = attempts.length;
+  if (total === 0) {
+    return {
+      rating: 'not_yet_assessed',
+      ruleVersion: null,
+      evidenceCount: 0
+    };
+  }
+
+  const correctCount = attempts.filter(Boolean).length;
+  let rating: ConceptRating;
+
+  if (total >= 2 && correctCount / total >= 0.6) {
+    rating = 'Proficient';
+  } else if (correctCount > 0) {
+    rating = 'Progressive';
+  } else {
+    rating = 'Beginner';
+  }
+
+  return {
+    rating,
+    ruleVersion: MASTERY_RULE_VERSION,
+    evidenceCount: total
+  };
+}
+
+/**
+ * `cycle` is optional. When given, only the evaluation reports of that cycle
+ * count; a report with no cycle (older and diagnostic reports) counts as the
+ * Baseline. When it is not given, every report counts, as before.
+ */
 export async function computeConceptMastery(
-  studentId: string
+  studentId: string,
+  cycle?: CycleName
 ): Promise<Record<string, ConceptMasteryResult> | null> {
   const student = await dbStore.getStudentById(studentId);
   if (!student) return null;
@@ -33,7 +70,9 @@ export async function computeConceptMastery(
   }
 
   const reports = await dbStore.getEvaluationReports();
-  const studentReports = reports.filter(r => r.studentId === studentId);
+  const studentReports = reports.filter(
+    r => r.studentId === studentId && (!cycle || (r.cycle ?? 'Baseline') === cycle)
+  );
 
   const attemptsByConcept = new Map<string, boolean[]>();
 
@@ -57,33 +96,7 @@ export async function computeConceptMastery(
 
   for (const conceptId of allConceptIds) {
     const attempts = attemptsByConcept.get(conceptId) || [];
-    const total = attempts.length;
-
-    if (total === 0) {
-      results[conceptId] = {
-        rating: 'not_yet_assessed',
-        ruleVersion: null,
-        evidenceCount: 0
-      };
-      continue;
-    }
-
-    const correctCount = attempts.filter(Boolean).length;
-    let rating: ConceptRating;
-
-    if (total >= 2 && correctCount / total >= 0.6) {
-      rating = 'Proficient';
-    } else if (correctCount > 0) {
-      rating = 'Progressive';
-    } else {
-      rating = 'Beginner';
-    }
-
-    results[conceptId] = {
-      rating,
-      ruleVersion: MASTERY_RULE_VERSION,
-      evidenceCount: total
-    };
+    results[conceptId] = rateConceptAttempts(attempts);
   }
 
   return results;

@@ -85,7 +85,6 @@ export interface Student {
   currentLevel: number | null;
   currentSubLevel?: number | null;
   targetLevel: number | null;
-  aadharMasked: string;
   // Clean numeric ID for teacher-facing display — use this instead of `id`
   // anywhere a teacher/principal/admin sees a student ID (roster, profile,
   // printed worksheets). Falls back to `id` only for older records that
@@ -412,6 +411,7 @@ export interface QuestionTemplate {
   levelName: string;
   skills: string[];
   subskills: string[];
+  status?: 'draft' | 'pendingApproval' | 'approved' | 'rejected';
   assessmentMode?: 'written' | 'observed' | 'both';
   /** What the question should make the child do. An instruction, not a finished question. */
   generationIntent: string;
@@ -486,6 +486,8 @@ export interface SvgTheme {
   supportedAnswerShapes: string[];
   printSafe: boolean;
   viewBox: string;
+  /** An old theme id kept so stored templates still work; offered only where already chosen. */
+  legacy?: boolean;
 }
 
 export interface QuestionOption {
@@ -527,6 +529,8 @@ export interface ImportResult {
   imported: number;
   rowsRead: number;
   wouldImport?: number;
+  wouldSkip?: number;
+  skippedIdentical?: number;
   errors: Array<{ row: number; error: string }>;
   error?: string;
   repeatedInFile?: Array<{ variantKey: string; count: number }>;
