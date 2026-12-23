@@ -10,8 +10,8 @@ context: |
   - One file per commit (package.json may travel with package-lock.json), at most 10 commits per pull request.
   - Commit message: "area: what changed", at most 72 characters. The test commit comes first or last.
   - Pull requests go to rebuild/v2 and name a board task as "Task: P2-06". The board, not OpenSpec, records who does what and whether it is done.
-  - Only Jinal mam merges and deploys. Never force-push.
-  - Content and curriculum decisions belong to Jinal mam and Amrita ma'am. Do not settle them in a spec.
+  - Only Jinal ma'am merges and deploys. Never force-push.
+  - Content and curriculum decisions belong to Jinal ma'am and Amrita ma'am. Do not settle them in a spec.
   - MongoDB, Express, React and Node only. No lint suppressions.
   - Never write a password, key, connection string or child's personal data in any file.
 

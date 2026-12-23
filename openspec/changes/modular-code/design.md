@@ -7,11 +7,11 @@ See proposal.md for why. The API is already split into routes and services, and 
 ## Goals / Non-Goals
 
 **Goals:**
-- Remove the five wrong links with small moves.
+- Remove the four wrong links with small moves.
 - Make the rule automatic, so that it does not depend on memory.
 
 **Non-Goals:**
-- Feature folders. The parity work of phase P2 uses today's paths, so moving every file now adds risk and fixes none of the five problems.
+- Feature folders. The parity work of phase P2 uses today's paths, so moving every file now adds risk and fixes none of the four problems.
 - A ban on one screen using another. `TopicSelect` and `LegacyNote` are shared pieces of screens, and board task P2-07 names the path of `LegacyNote`. A circle between screens is still caught.
 
 ## Decisions
@@ -32,7 +32,6 @@ The check fails on today's code. The fixes are merged first, so `rebuild/v2` sta
 |---|---|---|
 | Circle through `App.tsx` | `go` to `apps/web/src/navigation.ts` | `App.tsx`, `Classes`, `ImportCard`, `Mark`, `PrintSheets` |
 | Text size in `csv.ts` | `nextFontSize` to `apps/web/src/textSize.ts` | `App.tsx`, `csv.test.ts` |
-| Import depends on a route | `readFields`, its type and `svgProblem` to `apps/api/src/services/questionFields.ts` | `routes/content.ts`, `importQuestions.ts` |
 | Print screen reaches inside the package | public entry `@fln/domain/printedSheet` | `PrintSheets` |
 | Band rule written twice | public entry `@fln/domain/bands` | `lib.ts`, which `Mark` and `lib.test.ts` use |
 
@@ -49,4 +48,4 @@ The main entry of `packages/domain` also loads Node-only image code, so the web 
 
 ## Migration Plan
 
-Five pull requests, in the order of tasks.md. Each can be undone alone with a revert, newest first. There is no data to migrate.
+Four pull requests, in the order of tasks.md. Each can be undone alone with a revert, newest first. There is no data to migrate.

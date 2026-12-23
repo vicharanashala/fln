@@ -21,24 +21,17 @@ Each numbered group is one pull request. Each box is one commit, except the boxe
 - [ ] 2.5 Add the moved test as `textSize.test.ts`, and confirm it passes
 - [ ] 2.6 Verify: `npm run check` passes, and A−, A and A+ work in Chrome
 
-## 3. API: free the question import from the route
+## 3. Packages: one band rule, and a public way in
 
-- [ ] 3.1 Create `services/questionFields.ts` with `readFields`, its type and `svgProblem`, and confirm the type check passes
-- [ ] 3.2 Use it in `routes/content.ts` and remove the old copy, and confirm the admin tests pass
-- [ ] 3.3 Use it in `importQuestions.ts`, and confirm the import tests pass
-- [ ] 3.4 Verify: `npm run check` and the API build pass
+- [ ] 3.1 Add the `exports` list to `packages/domain/package.json`, and confirm the domain and API tests pass
+- [ ] 3.2 Add `@fln/domain` to `apps/web/package.json` with the lock file, and confirm `npm ci` passes
+- [ ] 3.3 Import `@fln/domain/printedSheet` in `screens/PrintSheets.tsx`, and confirm the web build passes
+- [ ] 3.4 Use `bandFromScore` for `bandOf` in `lib.ts`, and confirm `lib.test.ts` passes unchanged
+- [ ] 3.5 Verify: `npm run check` and both builds pass, and the printed QR code and the live band look the same in Chrome
 
-## 4. Packages: one band rule, and a public way in
+## 4. Tooling: check modularity every time
 
-- [ ] 4.1 Add the `exports` list to `packages/domain/package.json`, and confirm the domain and API tests pass
-- [ ] 4.2 Add `@fln/domain` to `apps/web/package.json` with the lock file, and confirm `npm ci` passes
-- [ ] 4.3 Import `@fln/domain/printedSheet` in `screens/PrintSheets.tsx`, and confirm the web build passes
-- [ ] 4.4 Use `bandFromScore` for `bandOf` in `lib.ts`, and confirm `lib.test.ts` passes unchanged
-- [ ] 4.5 Verify: `npm run check` and both builds pass, and the printed QR code and the live band look the same in Chrome
-
-## 5. Tooling: check modularity every time
-
-- [ ] 5.1 Write `scripts/check-modules.ts` for every rule in the spec, and confirm it passes on the code
-- [ ] 5.2 Add it and its test to `check` in the root `package.json`, and confirm the module check runs
-- [ ] 5.3 Write `scripts/check-modules.test.ts` with a passing and a failing example of every rule, and confirm it passes
-- [ ] 5.4 Verify: `npm run check` passes, and a deliberate bad import makes it fail with a clear message
+- [ ] 4.1 Write `scripts/check-modules.ts` for every rule in the spec, and confirm it passes on the code
+- [ ] 4.2 Add it and its test to `check` in the root `package.json`, and confirm the module check runs
+- [ ] 4.3 Write `scripts/check-modules.test.ts` with a passing and a failing example of every rule, and confirm it passes
+- [ ] 4.4 Verify: `npm run check` passes, and a deliberate bad import makes it fail with a clear message
