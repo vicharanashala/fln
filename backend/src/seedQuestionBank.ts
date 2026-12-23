@@ -5,8 +5,7 @@ import { fileURLToPath } from 'url';
 import { MongoClient } from 'mongodb';
 import { questionBankId } from './db';
 import { escapeStraySvgText } from './utils/svgEscape';
-import { getCrosswalkForLegacyLevel, validateCrosswalkInvariants } from './config/legacy59Crosswalk';
-import { CURRICULUM_MAPPING } from './config/curriculumMap';
+import { seedTagsForLegacyLevel, validateCrosswalkInvariants } from './config/legacy59Crosswalk';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const QUESTION_BANK_PATH = path.join(__dirname, '../../data/questionBank.json');
@@ -90,51 +89,55 @@ async function seed() {
   await collection.createIndex({ level: 1, sectionType: 1 });
   await collection.createIndex({ reviewStatus: 1 });
 
-  const ops = [...seen.entries()].map(([questionId, q]) => {
-    const legacyLevel = Number(q.level);
-    const crosswalk = getCrosswalkForLegacyLevel(legacyLevel);
-    const mappedLevel = q.mappedLevel ?? crosswalk?.mappedLevel ?? legacyLevel;
-    const conceptId = q.conceptId ?? crosswalk?.conceptId ?? CURRICULUM_MAPPING[mappedLevel]?.conceptId ?? null;
+  // Content is refreshed from the JSON file on every run. The tags (mappedLevel, conceptId) and
+  // the review status are written on INSERT only, so re-running never overwrites a person's
+  // decision. A legacy level that is not in the crosswalk is left untagged (null), never given
+  // its own number as a level.
+  const entries = [...seen.entries()].map(([questionId, q]) => ({
+    questionId,
+    q,
+    legacyLevel: Number(q.level),
+    tags: seedTagsForLegacyLevel(Number(q.level)),
+  }));
 
-    // Fail loudly if question concept label and mapped level disagree
-    if (conceptId) {
-      const expectedCfg = CURRICULUM_MAPPING[mappedLevel];
-      if (expectedCfg && expectedCfg.conceptId !== conceptId) {
-        console.error(
-          `ABORT: Question ${questionId} concept mismatch! ` +
-          `Claims conceptId '${conceptId}', but CURRICULUM_MAPPING for level ${mappedLevel} is '${expectedCfg.conceptId}'.`
-        );
-        process.exit(1);
-      }
-    }
-
-    return {
-      updateOne: {
-        filter: { questionId },
-        update: {
-          $set: {
-            level: legacyLevel,
-            mappedLevel,
-            conceptId,
-            levelTitle: q.levelTitle,
-            section: q.section,
-            sectionType: q.sectionType,
-            questionNumber: Number(q.questionNumber),
-            questionText: q.questionText,
-            answer: q.answer,
-            svgHtml: escapeStraySvgText(q.svgHtml),
-          },
-          $setOnInsert: {
-            questionId,
-            reviewStatus: 'untagged',
-          },
+  const ops = entries.map(({ questionId, q, legacyLevel, tags }) => ({
+    updateOne: {
+      filter: { questionId },
+      update: {
+        $set: {
+          level: legacyLevel,
+          levelTitle: q.levelTitle,
+          section: q.section,
+          sectionType: q.sectionType,
+          questionNumber: Number(q.questionNumber),
+          questionText: q.questionText,
+          answer: q.answer,
+          svgHtml: escapeStraySvgText(q.svgHtml),
         },
-        upsert: true,
+        $setOnInsert: {
+          questionId,
+          mappedLevel: tags.mappedLevel,
+          conceptId: tags.conceptId,
+          reviewStatus: 'untagged',
+        },
       },
-    };
-  });
+      upsert: true,
+    },
+  }));
 
   const result = await collection.bulkWrite(ops, { ordered: false });
+
+  // Rows nobody has reviewed yet (still 'untagged') follow the crosswalk, so a row seeded earlier
+  // gets the current tags. Rows a person mapped or retired are not in this filter.
+  await collection.bulkWrite(
+    entries.map(({ questionId, tags }) => ({
+      updateOne: {
+        filter: { questionId, reviewStatus: 'untagged' },
+        update: { $set: { mappedLevel: tags.mappedLevel, conceptId: tags.conceptId } },
+      },
+    })),
+    { ordered: false },
+  );
   const inserted = result.upsertedCount;
   const updated = result.modifiedCount;
 

@@ -10,6 +10,7 @@
     "build": "esbuild src/index.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs --banner:js=\"const __im_url = require('url').pathToFileURL(__filename).href;\" --define:import.meta.url=__im_url",
     "start": "node dist/server.cjs",
     "lint": "tsc --noEmit",
+    "test:crosswalk": "tsx --test src/config/legacy59Crosswalk.test.ts",
     "test:fingerprint": "tsx src/misconceptionFingerprint.test.ts",
     "test:misconceptions-compare": "tsx --test tests/misconceptions-compare.test.ts",
     "test:question-template-download": "tsx --test tests/question-template-download.test.ts",

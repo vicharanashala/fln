@@ -1,82 +1,112 @@
-import assert from 'node:assert';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   LEGACY_59_TO_CONCEPT_MAP,
+  UNMAPPED_LEGACY_LEVELS,
   getCrosswalkForLegacyLevel,
+  seedTagsForLegacyLevel,
+  buildPaperQuestionMatch,
   validateCrosswalkInvariants,
 } from './legacy59Crosswalk';
 import { CURRICULUM_MAPPING } from './curriculumMap';
 
-console.log('Running legacy59Crosswalk tests...');
-
-// 1. Check every 59-to-93 mapping row
-for (const [legacyStr, entry] of Object.entries(LEGACY_59_TO_CONCEPT_MAP)) {
-  const legacyLvl = Number(legacyStr);
-  const resolved = getCrosswalkForLegacyLevel(legacyLvl);
-
-  assert.ok(resolved, `Failed to resolve crosswalk for legacy level ${legacyLvl}`);
-
-  const expectedCfg = CURRICULUM_MAPPING[entry.mappedLevel];
-  assert.ok(expectedCfg, `No CURRICULUM_MAPPING entry for level ${entry.mappedLevel}`);
-  assert.strictEqual(
-    expectedCfg.conceptId,
-    entry.conceptId,
-    `ConceptId mismatch on level ${entry.mappedLevel}: expected ${entry.conceptId}, got ${expectedCfg.conceptId}`
-  );
-}
-
-// 2. Validate invariant check executes without throwing
-validateCrosswalkInvariants();
-
-// 3. Explicit rows from Issue #465
-// Legacy 26 -> Carry Addition -> S5.4 (level 64)
-const entry26 = getCrosswalkForLegacyLevel(26);
-assert.ok(entry26, 'Legacy level 26 must exist in crosswalk');
-assert.strictEqual(entry26.conceptId, 'S5.4', 'Legacy 26 must map to concept S5.4');
-assert.strictEqual(entry26.mappedLevel, 64, 'Legacy 26 must map to 93-scheme level 64');
-
-// Legacy 27 -> Carry Addition with 3-digit -> S5.5 (level 65)
-const entry27 = getCrosswalkForLegacyLevel(27);
-assert.ok(entry27, 'Legacy level 27 must exist in crosswalk');
-assert.strictEqual(entry27.conceptId, 'S5.5', 'Legacy 27 must map to concept S5.5');
-assert.strictEqual(entry27.mappedLevel, 65, 'Legacy 27 must map to 93-scheme level 65');
-
-// Legacy 33 -> 2-digit Borrow Subtraction -> S5.6 (level 66)
-const entry33 = getCrosswalkForLegacyLevel(33);
-assert.ok(entry33, 'Legacy level 33 must exist in crosswalk');
-assert.strictEqual(entry33.conceptId, 'S5.6', 'Legacy 33 must map to concept S5.6');
-assert.strictEqual(entry33.mappedLevel, 66, 'Legacy 33 must map to 93-scheme level 66');
-
-// 4. Test that requesting backend level 43 does NOT return legacy level 43 questions
-// Backend level 43 is "Concept of Zero" (S4.12)
-const backendLvl43Concept = CURRICULUM_MAPPING[43]?.conceptId;
-assert.strictEqual(backendLvl43Concept, 'S4.12', 'Backend level 43 conceptId should be S4.12');
-
-// Legacy level 43 is "Standard Measurement & Conversions", mapped to level 85 (S6.8)
-const legacy43 = getCrosswalkForLegacyLevel(43);
-assert.ok(legacy43, 'Legacy level 43 must exist in crosswalk');
-assert.strictEqual(legacy43.conceptId, 'S6.8', 'Legacy 43 belongs to concept S6.8');
-assert.strictEqual(legacy43.mappedLevel, 85, 'Legacy 43 belongs to 93-scheme level 85');
-
-// Simulate the query filter: { $or: [{ mappedLevel: lvl }, ...(targetConceptId ? [{ conceptId: targetConceptId }] : [])] }
-// When querying for backend level 43:
-const queryLvl = 43;
-const targetConceptId = CURRICULUM_MAPPING[queryLvl]?.conceptId; // 'S4.12'
-
-// A legacy level 43 question seeded with crosswalk:
-const legacy43QuestionDoc = {
-  level: 43, // legacy level
-  mappedLevel: legacy43.mappedLevel, // 85
-  conceptId: legacy43.conceptId, // 'S6.8'
-};
-
-const matchesQuery =
-  legacy43QuestionDoc.mappedLevel === queryLvl ||
-  (targetConceptId && legacy43QuestionDoc.conceptId === targetConceptId);
-
-assert.strictEqual(
-  matchesQuery,
-  false,
-  'Query for backend level 43 must NOT match legacy level 43 questions (belong to S6.8 / level 85)'
+const here = path.dirname(fileURLToPath(import.meta.url));
+const questionBank: Array<{ level: number }> = JSON.parse(
+  fs.readFileSync(path.join(here, '../../../data/questionBank.json'), 'utf8'),
 );
 
-console.log('PASS: legacy59Crosswalk tests completed successfully.');
+// A tiny evaluator for the only two operators the paper filter uses (equality and $ne),
+// so the real filter from buildPaperQuestionMatch can be run against sample documents.
+function matches(doc: Record<string, any>, filter: Record<string, any>): boolean {
+  return Object.entries(filter).every(([key, cond]) => {
+    if (cond && typeof cond === 'object' && '$ne' in cond) return doc[key] !== cond.$ne;
+    return doc[key] === cond;
+  });
+}
+
+test('every crosswalk row agrees with CURRICULUM_MAPPING', () => {
+  validateCrosswalkInvariants();
+  for (const [legacy, entry] of Object.entries(LEGACY_59_TO_CONCEPT_MAP)) {
+    assert.equal(CURRICULUM_MAPPING[entry.mappedLevel]?.conceptId, entry.conceptId, `legacy ${legacy}`);
+  }
+});
+
+test('rows named in issue #465 map to the expected concepts', () => {
+  assert.deepEqual(getCrosswalkForLegacyLevel(26), { mappedLevel: 64, conceptId: 'S5.4' });
+  assert.deepEqual(getCrosswalkForLegacyLevel(27), { mappedLevel: 65, conceptId: 'S5.5' });
+  assert.deepEqual(getCrosswalkForLegacyLevel(33), { mappedLevel: 66, conceptId: 'S5.6' });
+  assert.equal(getCrosswalkForLegacyLevel(43)?.conceptId, 'S6.8');
+});
+
+test('the four mixed-review levels and Fractions (45) are not in the crosswalk', () => {
+  assert.deepEqual([...UNMAPPED_LEGACY_LEVELS].sort((a, b) => a - b), [23, 35, 45, 48, 59]);
+  for (const level of UNMAPPED_LEGACY_LEVELS) {
+    assert.equal(getCrosswalkForLegacyLevel(level), null, `legacy ${level} must stay unmapped`);
+    assert.deepEqual(seedTagsForLegacyLevel(level), { mappedLevel: null, conceptId: null }, `legacy ${level} must seed untagged`);
+  }
+});
+
+test('every level in the question bank is either mapped or deliberately unmapped', () => {
+  const levels = [...new Set(questionBank.map(q => Number(q.level)))];
+  for (const level of levels) {
+    const mapped = getCrosswalkForLegacyLevel(level) !== null;
+    const unmapped = UNMAPPED_LEGACY_LEVELS.includes(level);
+    assert.ok(mapped !== unmapped, `legacy level ${level} must be in exactly one of the crosswalk or UNMAPPED_LEGACY_LEVELS`);
+  }
+});
+
+test('seeded tags never give a question a level taken from the legacy number', () => {
+  for (const q of questionBank) {
+    const tags = seedTagsForLegacyLevel(Number(q.level));
+    if (UNMAPPED_LEGACY_LEVELS.includes(Number(q.level))) {
+      assert.equal(tags.conceptId, null);
+      assert.equal(tags.mappedLevel, null);
+    } else {
+      assert.equal(tags.conceptId, CURRICULUM_MAPPING[tags.mappedLevel as number]?.conceptId);
+    }
+  }
+});
+
+test('the paper filter matches on the concept first', () => {
+  // Backend level 43 is "Concept of Zero" (S4.12).
+  assert.equal(CURRICULUM_MAPPING[43]?.conceptId, 'S4.12');
+  assert.deepEqual(buildPaperQuestionMatch(43), { conceptId: 'S4.12', reviewStatus: { $ne: 'retired' } });
+  // A level with no concept falls back to the mapped level.
+  const noConcept = 100000;
+  assert.deepEqual(buildPaperQuestionMatch(noConcept), { mappedLevel: noConcept, reviewStatus: { $ne: 'retired' } });
+});
+
+test('backend level 43 does not return legacy level 43 questions', () => {
+  const legacy43 = { level: 43, ...seedTagsForLegacyLevel(43), reviewStatus: 'untagged' };
+  assert.equal(matches(legacy43, buildPaperQuestionMatch(43)), false);
+  const conceptZero = { level: 90, mappedLevel: 43, conceptId: 'S4.12', reviewStatus: 'mapped' };
+  assert.equal(matches(conceptZero, buildPaperQuestionMatch(43)), true);
+});
+
+test('a question with no tags, from an unmapped level, is never served', () => {
+  const doc = { level: 23, ...seedTagsForLegacyLevel(23), reviewStatus: 'untagged' };
+  for (let lvl = 1; lvl <= 109; lvl++) {
+    assert.equal(matches(doc, buildPaperQuestionMatch(lvl)), false, `served for level ${lvl}`);
+  }
+});
+
+test('a retired question is skipped even when its concept matches', () => {
+  const retired = { level: 33, mappedLevel: 66, conceptId: 'S5.6', reviewStatus: 'retired' };
+  const live = { ...retired, reviewStatus: 'mapped' };
+  assert.equal(matches(retired, buildPaperQuestionMatch(66)), false);
+  assert.equal(matches(live, buildPaperQuestionMatch(66)), true);
+});
+
+test('the paper generator and the seeder use these helpers', () => {
+  const db = fs.readFileSync(path.join(here, '../db.ts'), 'utf8');
+  const seed = fs.readFileSync(path.join(here, '../seedQuestionBank.ts'), 'utf8');
+  assert.match(db, /\$match:\s*buildPaperQuestionMatch\(lvl\)/);
+  assert.match(seed, /seedTagsForLegacyLevel\(/);
+  // Tags are written on insert, or later only to rows still 'untagged', so a person's decision
+  // (mapped or retired) is never overwritten.
+  assert.match(seed, /\$setOnInsert:\s*\{[^}]*mappedLevel/);
+  assert.match(seed, /filter:\s*\{\s*questionId,\s*reviewStatus:\s*'untagged'\s*\}/);
+});
