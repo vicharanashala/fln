@@ -1,5 +1,5 @@
 /**
- * Core concept lists used by the skill-certificate view.
+ * Core concept lists used by certificate and feedback views.
  *
  * Source: the class-wise table in issue #836. Balvatika's six entries are
  * confirmed in that issue; Class 1–3 entries are explicitly provisional

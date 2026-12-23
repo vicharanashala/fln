@@ -19,9 +19,12 @@ import { randomUUID } from 'crypto';
 import { dbStore, Certification, CertificationStatus, UserRole, Student } from '../db';
 import { getAuthUser, canAccessStudent } from '../auth';
 import { CURRICULUM_MAPPING } from '../config/curriculumMap';
-import { CORE_CONCEPT_IDS_BY_CLASS } from '../config/certificationRequirements';
-import { getCompetencyName } from '../config/ncfCompetencyLabels';
-import { getCompetencyForConcept } from '../config/ncfCompetencies';
+import { NCF_COMPETENCY_NAME_BY_CODE } from '../config/ncfCompetencyLabels';
+import { getCompetencyForConcept, type NcfCompetencyCode } from '../config/ncfCompetencies';
+import {
+  CLASS_TOP_LEVEL,
+  getCoreConceptIds,
+} from '../services/certificationCompetencyRequirements';
 import {
   runCertificationEligibility,
   getCertificationEligibilityForStudent,
@@ -35,26 +38,51 @@ const QUEUE_VIEW_ROLES = [UserRole.SUPERADMIN, UserRole.ADMIN];
 const CERTIFICATE_VIEW_ROLES = [UserRole.TEACHER, UserRole.VOLUNTEER];
 const VALID_STATUSES: CertificationStatus[] = ['active', 'review_needed', 'revoked'];
 
+/**
+ * Certificate-only display grouping for NIPUN / data-handling concepts that
+ * intentionally remain `null` in NCF_COMPETENCY_BY_CONCEPT (#849 / #846).
+ * This keeps NCF-FS compliance and #846 "Other" grouping intact while giving
+ * Class 2/3 certificate skills readable domain headings per PR #940 review.
+ */
+const CERTIFICATE_DISPLAY_GROUP_BY_CONCEPT: Readonly<Record<string, NcfCompetencyCode>> = {
+  'S5.1': 'C-8.5',
+  'S5.8': 'C-8.7',
+  'S5.15': 'C-8.13',
+  'S6.4': 'C-8.5',
+  'S6.5': 'C-8.6',
+  'S6.6': 'C-8.7',
+  'S6.7': 'C-8.7',
+  'S6.8': 'C-8.9',
+  'S6.12': 'C-8.3',
+  'S6.14': 'C-8.13',
+};
 
 export function canViewStudentCertificate(role: UserRole): boolean {
   return CERTIFICATE_VIEW_ROLES.includes(role);
 }
 
 export function getCertificateConceptsForClass(classNumber: number) {
-  if (!Object.prototype.hasOwnProperty.call(CORE_CONCEPT_IDS_BY_CLASS, classNumber)) {
+  if (!Object.prototype.hasOwnProperty.call(CLASS_TOP_LEVEL, classNumber)) {
     throw new RangeError('classNumber must be 0 (Balvatika) or 1, 2, or 3.');
   }
 
   const stage = classNumber + 3;
+  const coreIds = new Set(getCoreConceptIds(classNumber, CLASS_TOP_LEVEL[classNumber]));
   return Object.values(CURRICULUM_MAPPING)
     .filter((concept) => concept.stage === stage)
-    .map((concept) => ({
-      id: concept.conceptId,
-      title: concept.levelTitle,
-      competency: getCompetencyName(concept.conceptId),
-      competencyCode: getCompetencyForConcept(concept.conceptId) ?? null,
-      core: CORE_CONCEPT_IDS_BY_CLASS[classNumber].has(concept.conceptId),
-    }));
+    .map((concept) => {
+      const competencyCode =
+        getCompetencyForConcept(concept.conceptId) ??
+        CERTIFICATE_DISPLAY_GROUP_BY_CONCEPT[concept.conceptId] ??
+        null;
+      return {
+        id: concept.conceptId,
+        title: concept.levelTitle,
+        competency: competencyCode ? NCF_COMPETENCY_NAME_BY_CODE[competencyCode] : null,
+        competencyCode,
+        core: coreIds.has(concept.conceptId),
+      };
+    });
 }
 
 export function registerCertificationRoutes(app: express.Express) {
