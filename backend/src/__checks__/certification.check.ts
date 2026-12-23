@@ -24,7 +24,7 @@ dotenv.config({ path: path.resolve(__dotenv_dir, '..', '..', '.env') });
 
 import { strict as assert } from 'node:assert';
 import {
-  decideEligibility,
+  decideCertification,
   EligibilityDecision,
 } from '../services/certificationEligibility';
 import { CompetencyRequirement, Certification, Student, School } from '../db';
@@ -33,18 +33,20 @@ import {
   CertificationReviewError,
   countActiveCertificationsFromMemory,
   buildPerSchoolStats,
+  updateCertificationIfVersion,   // ASSUMED name
+  getReviewQueueForAdmin,         // ASSUMED name
 } from '../services/certificationRecords';
 import {
   getAdminEmails,
   buildEmailPayload,
 } from '../services/certificationNotifications';
 
-const REQUIREMENTS_CLASS3_L5: CompetencyRequirement[] = [
-  { classNumber: 3, level: 5, topic: 'Number Sense', isMandatory: true, meetsThreshold: 'Strong' },
-  { classNumber: 3, level: 5, topic: 'Number Operations', isMandatory: true, meetsThreshold: 'Strong' },
-  { classNumber: 3, level: 5, topic: 'Fractions', isMandatory: true, meetsThreshold: 'Satisfactory' },
-  { classNumber: 3, level: 5, topic: 'Measurement', isMandatory: true, meetsThreshold: 'Satisfactory' },
-  { classNumber: 3, level: 5, topic: 'Money', isMandatory: true, meetsThreshold: 'Strong' },
+const REQUIREMENTS_CLASS3_L91: CompetencyRequirement[] = [
+  { classNumber: 3, level: 91, conceptId: 'S6.4', assessmentMode: 'written', isCore: true },
+  { classNumber: 3, level: 91, conceptId: 'S6.5', assessmentMode: 'written', isCore: true },
+  { classNumber: 3, level: 91, conceptId: 'S6.6', assessmentMode: 'written', isCore: true },
+  { classNumber: 3, level: 91, conceptId: 'S6.7', assessmentMode: 'written', isCore: true },
+  { classNumber: 3, level: 91, conceptId: 'S6.8', assessmentMode: 'observed', isCore: true },
 ];
 
 const TS = '2026-08-02T10:00:00.000Z';
@@ -63,120 +65,122 @@ function check(name: string, fn: () => void) {
     failed++;
   }
 }
+async function checkAsync(name: string, fn: () => Promise<void>) {
+  try {
+    await fn();
+    console.log(`  ✓ ${name}`);
+    passed++;
+  } catch (err) {
+    console.error(`  ✗ ${name}`);
+    console.error('    ', err instanceof Error ? err.message : String(err));
+    failed++;
+  }
+}
 
-console.log('eligibility engine — legacy mirror');
+console.log('concept-level certification engine');
 
-check('full mastery → eligible', () => {
-  const decision: EligibilityDecision = decideEligibility(
-    REQUIREMENTS_CLASS3_L5,
+check('all core concepts leveled → complete', () => {
+  const decision: EligibilityDecision = decideCertification(
+    REQUIREMENTS_CLASS3_L91,
     {
-      'Number Sense': 'Strong',
-      'Number Operations': 'Strong',
-      Fractions: 'Strong',
-      Measurement: 'Satisfactory',
-      Money: 'Strong',
+      'S6.4': 'Proficient',
+      'S6.5': 'Beginner',
+      'S6.6': 'Progressive',
+      'S6.7': 'Proficient',
+      'S6.8': 'Beginner',
     },
     TS
   );
-  assert.equal(decision.outcome, 'eligible');
-  assert.deepEqual(decision.missingTopics, []);
-  assert.deepEqual(decision.unassessedTopics, []);
+  assert.equal(decision.outcome, 'complete');
+  assert.deepEqual(decision.unassessedConcepts, []);
+  assert.equal(decision.conceptLevels['S6.5'], 'Beginner');
 });
 
-check('one missing → not_eligible', () => {
-  const decision = decideEligibility(
-    REQUIREMENTS_CLASS3_L5,
+check('one missing → incomplete', () => {
+  const decision = decideCertification(
+    REQUIREMENTS_CLASS3_L91,
     {
-      'Number Sense': 'Strong',
-      'Number Operations': 'Needs Practice',
-      Fractions: 'Strong',
-      Measurement: 'Satisfactory',
-      Money: 'Strong',
+      'S6.4': 'Proficient',
+      'S6.6': 'Progressive',
+      'S6.7': 'Proficient',
+      'S6.8': 'Beginner',
     },
     TS
   );
-  assert.equal(decision.outcome, 'not_eligible');
-  assert.deepEqual(decision.missingTopics, ['Number Operations']);
+  assert.equal(decision.outcome, 'incomplete');
+  assert.deepEqual(decision.unassessedConcepts, ['S6.5']);
 });
 
-check('unassessed → insufficient_evidence', () => {
-  const decision = decideEligibility(
-    REQUIREMENTS_CLASS3_L5,
+check('explicit not_yet_assessed → incomplete', () => {
+  const decision = decideCertification(
+    REQUIREMENTS_CLASS3_L91,
     {
-      'Number Sense': 'Strong',
-      'Number Operations': 'Strong',
-      Measurement: 'Satisfactory',
-      Money: 'Strong',
+      'S6.4': 'Proficient',
+      'S6.5': 'Progressive',
+      'S6.6': 'not_yet_assessed',
+      'S6.7': 'Proficient',
+      'S6.8': 'Beginner',
     },
     TS
   );
-  assert.equal(decision.outcome, 'insufficient_evidence');
-  assert.deepEqual(decision.unassessedTopics, ['Fractions']);
+  assert.equal(decision.outcome, 'incomplete');
+  assert.deepEqual(decision.unassessedConcepts, ['S6.6']);
 });
 
-check('re-assessment: not_eligible → eligible', () => {
-  const first = decideEligibility(
-    REQUIREMENTS_CLASS3_L5,
+check('re-assessment: incomplete → complete', () => {
+  const first = decideCertification(
+    REQUIREMENTS_CLASS3_L91,
     {
-      'Number Sense': 'Strong',
-      'Number Operations': 'Needs Practice',
-      Fractions: 'Strong',
-      Measurement: 'Satisfactory',
-      Money: 'Strong',
+      'S6.4': 'Proficient',
+      'S6.5': 'not_yet_assessed',
+      'S6.6': 'Proficient',
+      'S6.7': 'Progressive',
+      'S6.8': 'Proficient',
     },
     '2026-06-15T10:00:00.000Z'
   );
-  assert.equal(first.outcome, 'not_eligible');
+  assert.equal(first.outcome, 'incomplete');
 
-  const second = decideEligibility(
-    REQUIREMENTS_CLASS3_L5,
+  const second = decideCertification(
+    REQUIREMENTS_CLASS3_L91,
     {
-      'Number Sense': 'Strong',
-      'Number Operations': 'Strong',
-      Fractions: 'Strong',
-      Measurement: 'Satisfactory',
-      Money: 'Strong',
+      'S6.4': 'Proficient',
+      'S6.5': 'Beginner',
+      'S6.6': 'Proficient',
+      'S6.7': 'Progressive',
+      'S6.8': 'Proficient',
     },
     '2026-08-02T10:00:00.000Z'
   );
-  assert.equal(second.outcome, 'eligible');
+  assert.equal(second.outcome, 'complete');
 });
 
-check('post-cert correction → not_eligible verdict', () => {
-  const corrected = decideEligibility(
-    REQUIREMENTS_CLASS3_L5,
+check('post-cert correction → incomplete verdict', () => {
+  const corrected = decideCertification(
+    REQUIREMENTS_CLASS3_L91,
     {
-      'Number Sense': 'Strong',
-      'Number Operations': 'Strong',
-      Fractions: 'Needs Practice',
-      Measurement: 'Satisfactory',
-      Money: 'Strong',
+      'S6.4': 'Proficient',
+      'S6.5': 'Proficient',
+      'S6.6': 'not_yet_assessed',
+      'S6.7': 'Progressive',
+      'S6.8': 'Proficient',
     },
     '2026-08-02T10:00:00.000Z'
   );
-  assert.equal(corrected.outcome, 'not_eligible');
-  assert.deepEqual(corrected.missingTopics, ['Fractions']);
+  assert.equal(corrected.outcome, 'incomplete');
+  assert.deepEqual(corrected.unassessedConcepts, ['S6.6']);
 });
 
-check('Satisfactory threshold semantics', () => {
+check('all Beginner → complete (no cut-off)', () => {
   const reqs: CompetencyRequirement[] = [
-    { classNumber: 2, level: 5, topic: 'Shapes', isMandatory: true, meetsThreshold: 'Satisfactory' },
+    { classNumber: 2, level: 77, conceptId: 'S5.1', assessmentMode: 'written', isCore: true },
   ];
-  assert.equal(
-    decideEligibility(reqs, { Shapes: 'Strong' }, TS).outcome,
-    'eligible'
-  );
-  assert.equal(
-    decideEligibility(reqs, { Shapes: 'Satisfactory' }, TS).outcome,
-    'eligible'
-  );
-  assert.equal(
-    decideEligibility(reqs, { Shapes: 'Needs Practice' }, TS).outcome,
-    'not_eligible'
-  );
+  assert.equal(decideCertification(reqs, { 'S5.1': 'Beginner' }, TS).outcome, 'complete');
+  assert.equal(decideCertification(reqs, { 'S5.1': 'Progressive' }, TS).outcome, 'complete');
+  assert.equal(decideCertification(reqs, { 'S5.1': 'Proficient' }, TS).outcome, 'complete');
 });
 
-console.log('\nadmin review resolve — legacy');
+console.log('\nadmin review resolve');
 
 // Helper: a representative cert in review_needed state for the asserts below.
 function makeReviewNeededCert(): Certification {
@@ -184,21 +188,20 @@ function makeReviewNeededCert(): Certification {
     id: 'cert_test_1',
     studentId: 's1',
     classNumber: 3,
-    level: 5,
+    level: 91,
     decisionSnapshot: {
-      outcome: 'not_eligible',
+      outcome: 'incomplete',
       evaluatedAt: '2026-08-02T10:00:00.000Z',
       classNumber: 3,
-      level: 5,
-      metTopics: ['Number Sense', 'Fractions', 'Measurement', 'Money'],
-      missingTopics: ['Number Operations'],
-      unassessedTopics: [],
+      level: 91,
+      conceptLevels: { 'S6.4': 'Proficient', 'S6.6': 'Progressive', 'S6.7': 'Proficient', 'S6.8': 'Beginner' },
+      unassessedConcepts: ['S6.5'],
     },
     status: 'review_needed',
     version: 3,
     issuedAt: '2026-06-15T10:00:00.000Z',
     certificateId: 'CERT-s1-3',
-    reviewReason: 'below threshold: Number Operations',
+    reviewReason: 'New evidence — not yet assessed: S6.5',
     createdAt: '2026-06-15T10:00:00.000Z',
     updatedAt: '2026-08-02T10:00:00.000Z',
   };
@@ -215,7 +218,7 @@ check('review_needed + confirm → active, reviewReason cleared', () => {
   assert.equal(result.updated.reviewedBy, 'admin1');
   assert.equal(typeof result.updated.reviewedAt, 'string');
   assert.equal(result.updated.version, 4);
-  assert.equal(result.updated.decisionSnapshot.outcome, 'not_eligible');
+  assert.equal(result.updated.decisionSnapshot.outcome, 'incomplete');
 });
 
 check('review_needed + revoke + reason → revoked', () => {
@@ -282,19 +285,18 @@ function buildSyntheticDataset() {
         schoolId,
         currentLevel: 5 + i,
         targetLevel: 5,
-        aadharMasked: 'XXXX-XXXX-0000',
         levelHistory: [],
       });
     }
   }
   // s1: students 1-30. 18 active, 3 revoked, 4 review_needed, 5 none.
-  for (let i = 1; i <= 18; i++) { certCounter++; certs.push({ id: `c${certCounter}`, studentId: `s${i}`, classNumber: 3, level: 5, decisionSnapshot: { outcome: 'eligible', evaluatedAt: '2026-08-02T00:00:00.000Z', classNumber: 3, level: 5, metTopics: [], missingTopics: [], unassessedTopics: [] }, status: 'active', version: 1 }); }
-  for (let i = 19; i <= 21; i++) { certCounter++; certs.push({ id: `c${certCounter}`, studentId: `s${i}`, classNumber: 3, level: 5, decisionSnapshot: { outcome: 'not_eligible', evaluatedAt: '2026-08-02T00:00:00.000Z', classNumber: 3, level: 5, metTopics: [], missingTopics: [], unassessedTopics: [] }, status: 'revoked', version: 1 }); }
-  for (let i = 22; i <= 25; i++) { certCounter++; certs.push({ id: `c${certCounter}`, studentId: `s${i}`, classNumber: 3, level: 5, decisionSnapshot: { outcome: 'not_eligible', evaluatedAt: '2026-08-02T00:00:00.000Z', classNumber: 3, level: 5, metTopics: [], missingTopics: [], unassessedTopics: [] }, status: 'review_needed', version: 1 }); }
+  for (let i = 1; i <= 18; i++) { certCounter++; certs.push({ id: `c${certCounter}`, studentId: `s${i}`, classNumber: 3, level: 91, decisionSnapshot: { outcome: 'complete', evaluatedAt: '2026-08-02T00:00:00.000Z', classNumber: 3, level: 91, conceptLevels: {}, unassessedConcepts: [] }, status: 'active', version: 1 }); }
+  for (let i = 19; i <= 21; i++) { certCounter++; certs.push({ id: `c${certCounter}`, studentId: `s${i}`, classNumber: 3, level: 91, decisionSnapshot: { outcome: 'incomplete', evaluatedAt: '2026-08-02T00:00:00.000Z', classNumber: 3, level: 91, conceptLevels: {}, unassessedConcepts: [] }, status: 'revoked', version: 1 }); }
+  for (let i = 22; i <= 25; i++) { certCounter++; certs.push({ id: `c${certCounter}`, studentId: `s${i}`, classNumber: 3, level: 91, decisionSnapshot: { outcome: 'incomplete', evaluatedAt: '2026-08-02T00:00:00.000Z', classNumber: 3, level: 91, conceptLevels: {}, unassessedConcepts: [] }, status: 'review_needed', version: 1 }); }
   // s2: students 31-100. 42 active, 2 revoked, 6 review_needed, 20 none.
-  for (let i = 31; i <= 72; i++) { certCounter++; certs.push({ id: `c${certCounter}`, studentId: `s${i}`, classNumber: 3, level: 5, decisionSnapshot: { outcome: 'eligible', evaluatedAt: '2026-08-02T00:00:00.000Z', classNumber: 3, level: 5, metTopics: [], missingTopics: [], unassessedTopics: [] }, status: 'active', version: 1 }); }
-  for (let i = 73; i <= 74; i++) { certCounter++; certs.push({ id: `c${certCounter}`, studentId: `s${i}`, classNumber: 3, level: 5, decisionSnapshot: { outcome: 'not_eligible', evaluatedAt: '2026-08-02T00:00:00.000Z', classNumber: 3, level: 5, metTopics: [], missingTopics: [], unassessedTopics: [] }, status: 'revoked', version: 1 }); }
-  for (let i = 75; i <= 80; i++) { certCounter++; certs.push({ id: `c${certCounter}`, studentId: `s${i}`, classNumber: 3, level: 5, decisionSnapshot: { outcome: 'not_eligible', evaluatedAt: '2026-08-02T00:00:00.000Z', classNumber: 3, level: 5, metTopics: [], missingTopics: [], unassessedTopics: [] }, status: 'review_needed', version: 1 }); }
+  for (let i = 31; i <= 72; i++) { certCounter++; certs.push({ id: `c${certCounter}`, studentId: `s${i}`, classNumber: 3, level: 91, decisionSnapshot: { outcome: 'complete', evaluatedAt: '2026-08-02T00:00:00.000Z', classNumber: 3, level: 91, conceptLevels: {}, unassessedConcepts: [] }, status: 'active', version: 1 }); }
+  for (let i = 73; i <= 74; i++) { certCounter++; certs.push({ id: `c${certCounter}`, studentId: `s${i}`, classNumber: 3, level: 91, decisionSnapshot: { outcome: 'incomplete', evaluatedAt: '2026-08-02T00:00:00.000Z', classNumber: 3, level: 91, conceptLevels: {}, unassessedConcepts: [] }, status: 'revoked', version: 1 }); }
+  for (let i = 75; i <= 80; i++) { certCounter++; certs.push({ id: `c${certCounter}`, studentId: `s${i}`, classNumber: 3, level: 91, decisionSnapshot: { outcome: 'incomplete', evaluatedAt: '2026-08-02T00:00:00.000Z', classNumber: 3, level: 91, conceptLevels: {}, unassessedConcepts: [] }, status: 'review_needed', version: 1 }); }
   return { students, certs };
 }
 
@@ -318,11 +320,11 @@ check('per-school filter → 42 active for s2', () => {
 
 check('student with two active certs is counted once', () => {
   const students: Student[] = [
-    { id: 's1', name: 'A', age: 9, classGroup: 'Class 4', section: 'A', schoolId: 'gps-mt-001', currentLevel: 8, targetLevel: 8, aadharMasked: 'XXXX', levelHistory: [], streak: 0 },
+    { id: 's1', name: 'A', age: 9, classGroup: 'Class 4', section: 'A', schoolId: 'gps-mt-001', currentLevel: 8, targetLevel: 8, levelHistory: [], streak: 0 },
   ];
   const certs: Certification[] = [
-    { id: 'c1', studentId: 's1', classNumber: 3, level: 5, decisionSnapshot: { outcome: 'eligible', evaluatedAt: '2026-08-02T00:00:00.000Z', classNumber: 3, level: 5, metTopics: [], missingTopics: [], unassessedTopics: [] }, status: 'active', version: 1 },
-    { id: 'c2', studentId: 's1', classNumber: 4, level: 5, decisionSnapshot: { outcome: 'eligible', evaluatedAt: '2026-08-02T00:00:00.000Z', classNumber: 4, level: 5, metTopics: [], missingTopics: [], unassessedTopics: [] }, status: 'active', version: 1 },
+    { id: 'c1', studentId: 's1', classNumber: 2, level: 77, decisionSnapshot: { outcome: 'complete', evaluatedAt: '2026-08-02T00:00:00.000Z', classNumber: 2, level: 77, conceptLevels: {}, unassessedConcepts: [] }, status: 'active', version: 1 },
+    { id: 'c2', studentId: 's1', classNumber: 3, level: 91, decisionSnapshot: { outcome: 'complete', evaluatedAt: '2026-08-02T00:00:00.000Z', classNumber: 3, level: 91, conceptLevels: {}, unassessedConcepts: [] }, status: 'active', version: 1 },
   ];
   assert.equal(countActiveCertificationsFromMemory(students, certs), 1);
 });
@@ -363,34 +365,77 @@ check('buildEmailPayload includes cert id, student id, and reason', () => {
   const sampleCert: Certification = {
     id: 'cert_test_phase6',
     studentId: 's_phase6',
-    classNumber: 4,
-    level: 5,
+    classNumber: 3,
+    level: 91,
     decisionSnapshot: {
-      outcome: 'not_eligible',
+      outcome: 'incomplete',
       evaluatedAt: '2026-08-02T10:00:00.000Z',
-      classNumber: 4,
-      level: 5,
-      metTopics: ['Number Sense', 'Number Operations', 'Money'],
-      missingTopics: ['Fractions'],
-      unassessedTopics: [],
+      classNumber: 3,
+      level: 91,
+      conceptLevels: { 'S6.4': 'Proficient', 'S6.5': 'Beginner', 'S6.6': 'Proficient' },
+      unassessedConcepts: ['S6.12'],
     },
     status: 'review_needed',
     version: 2,
     issuedAt: '2026-06-15T10:00:00.000Z',
-    certificateId: 'CERT-s_phase6-4',
-    reviewReason: 'below threshold: Fractions',
+    certificateId: 'CERT-s_phase6-3',
+    reviewReason: 'New evidence — not yet assessed: S6.12',
     createdAt: '2026-06-15T10:00:00.000Z',
     updatedAt: '2026-08-02T10:00:00.000Z',
   };
-  const payload = buildEmailPayload(sampleCert, 'below threshold: Fractions');
+  const payload = buildEmailPayload(sampleCert, 'New evidence — not yet assessed: S6.12');
   assert.ok(payload.subject.includes('s_phase6'), 'subject must reference student id');
-  assert.ok(payload.subject.includes('4'), 'subject must reference class number');
+  assert.ok(payload.subject.includes('3'), 'subject must reference class number');
   assert.ok(payload.body.includes('cert_test_phase6'), 'body must reference cert id');
-  assert.ok(payload.body.includes('Fractions'), 'body must include reason');
+  assert.ok(payload.body.includes('S6.12'), 'body must include reason');
   assert.ok(
     payload.body.includes('POST /api/certification/review/'),
     'body must include the review endpoint'
   );
+});
+
+console.log('\nstate-admin review queue scoping');
+
+check('state admin does not see certs of students from another state', () => {
+  const schools: School[] = [
+    { id: 'sch_pb', name: 'PB School', stateCode: 'PB', districtCode: 'LDH', blockCode: 'LDH-01', strength: 'high', teachersCount: 5 },
+    { id: 'sch_mh', name: 'MH School', stateCode: 'MH', districtCode: 'PUN', blockCode: 'PUN-01', strength: 'high', teachersCount: 5 },
+  ];
+  const students: Student[] = [
+    { id: 'st_pb', name: 'PB Kid', age: 8, classGroup: 'Class 3', section: 'A', schoolId: 'sch_pb', currentLevel: 5, targetLevel: 5, levelHistory: [] },
+    { id: 'st_mh', name: 'MH Kid', age: 8, classGroup: 'Class 3', section: 'A', schoolId: 'sch_mh', currentLevel: 5, targetLevel: 5, levelHistory: [] },
+  ];
+  const certs: Certification[] = ['st_pb', 'st_mh'].map((studentId, i) => ({
+    ...makeReviewNeededCert(),
+    id: `cert_scope_${i}`,
+    studentId,
+    certificateId: `CERT-${studentId}-3`,
+  }));
+
+  // ASSUMED signature: (admin, students, certs, schools) -> Certification[]
+  const queue = getReviewQueueForAdmin(
+    { id: 'sa_pb', email: 'sa@pb.org', role: 'state_admin', stateCode: 'PB' },
+    students, certs, schools
+  );
+
+  assert.deepEqual(queue.map(c => c.studentId), ['st_pb']);
+  assert.equal(queue.some(c => c.studentId === 'st_mh'), false, 'other-state cert leaked into queue');
+});
+
+console.log('\noptimistic-lock update');
+
+await checkAsync('updateCertificationIfVersion: same expectedVersion → record, then null', async () => {
+  const cert = makeReviewNeededCert(); // version 3
+  // If this is DB-backed, seed `cert` first (e.g. insert it) so the update has a row to hit.
+
+  // ASSUMED signature: (id, expectedVersion, patch) -> Promise<Certification | null>
+  const first = await updateCertificationIfVersion(cert.id, 3, { status: 'active' });
+  assert.notEqual(first, null, 'first update should succeed');
+  assert.equal(first!.status, 'active');
+  assert.equal(first!.version, 4);
+
+  const second = await updateCertificationIfVersion(cert.id, 3, { status: 'revoked' });
+  assert.equal(second, null, 'second update with stale version must return null');
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

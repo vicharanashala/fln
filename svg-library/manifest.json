@@ -1,0 +1,1487 @@
+{
+  "version": 1,
+  "categories": [
+    {
+      "id": "animals",
+      "label": "Animals",
+      "drawings": [
+        {
+          "id": "animals/ant",
+          "label": "Ant",
+          "file": "animals/ant.svg"
+        },
+        {
+          "id": "animals/bee",
+          "label": "Bee",
+          "file": "animals/bee.svg"
+        },
+        {
+          "id": "animals/butterfly",
+          "label": "Butterfly",
+          "file": "animals/butterfly.svg"
+        },
+        {
+          "id": "animals/cat",
+          "label": "Cat",
+          "file": "animals/cat.svg"
+        },
+        {
+          "id": "animals/caterpillar",
+          "label": "Caterpillar",
+          "file": "animals/caterpillar.svg"
+        },
+        {
+          "id": "animals/cow",
+          "label": "Cow",
+          "file": "animals/cow.svg"
+        },
+        {
+          "id": "animals/crab",
+          "label": "Crab",
+          "file": "animals/crab.svg"
+        },
+        {
+          "id": "animals/elephant",
+          "label": "Elephant",
+          "file": "animals/elephant.svg"
+        },
+        {
+          "id": "animals/fish",
+          "label": "Fish",
+          "file": "animals/fish.svg"
+        },
+        {
+          "id": "animals/frog",
+          "label": "Frog",
+          "file": "animals/frog.svg"
+        },
+        {
+          "id": "animals/goat",
+          "label": "Goat",
+          "file": "animals/goat.svg"
+        },
+        {
+          "id": "animals/jellyfish",
+          "label": "Jellyfish",
+          "file": "animals/jellyfish.svg"
+        },
+        {
+          "id": "animals/ladybug",
+          "label": "Ladybug",
+          "file": "animals/ladybug.svg"
+        },
+        {
+          "id": "animals/monkey",
+          "label": "Monkey",
+          "file": "animals/monkey.svg"
+        },
+        {
+          "id": "animals/octopus",
+          "label": "Octopus",
+          "file": "animals/octopus.svg"
+        },
+        {
+          "id": "animals/panda",
+          "label": "Panda",
+          "file": "animals/panda.svg"
+        },
+        {
+          "id": "animals/pig",
+          "label": "Pig",
+          "file": "animals/pig.svg"
+        },
+        {
+          "id": "animals/seahorse",
+          "label": "Seahorse",
+          "file": "animals/seahorse.svg"
+        },
+        {
+          "id": "animals/shark",
+          "label": "Shark",
+          "file": "animals/shark.svg"
+        },
+        {
+          "id": "animals/sheep",
+          "label": "Sheep",
+          "file": "animals/sheep.svg"
+        },
+        {
+          "id": "animals/snail",
+          "label": "Snail",
+          "file": "animals/snail.svg"
+        },
+        {
+          "id": "animals/starfish",
+          "label": "Starfish",
+          "file": "animals/starfish.svg"
+        },
+        {
+          "id": "animals/whale",
+          "label": "Whale",
+          "file": "animals/whale.svg"
+        }
+      ]
+    },
+    {
+      "id": "birds",
+      "label": "Birds",
+      "drawings": [
+        {
+          "id": "birds/chick",
+          "label": "Chick",
+          "file": "birds/chick.svg"
+        },
+        {
+          "id": "birds/duck",
+          "label": "Duck",
+          "file": "birds/duck.svg"
+        },
+        {
+          "id": "birds/flamingo",
+          "label": "Flamingo",
+          "file": "birds/flamingo.svg"
+        },
+        {
+          "id": "birds/hen",
+          "label": "Hen",
+          "file": "birds/hen.svg"
+        },
+        {
+          "id": "birds/nest",
+          "label": "Bird's nest",
+          "file": "birds/nest.svg"
+        },
+        {
+          "id": "birds/owl",
+          "label": "Owl",
+          "file": "birds/owl.svg"
+        },
+        {
+          "id": "birds/parrot",
+          "label": "Parrot",
+          "file": "birds/parrot.svg"
+        },
+        {
+          "id": "birds/peacock",
+          "label": "Peacock",
+          "file": "birds/peacock.svg"
+        },
+        {
+          "id": "birds/penguin",
+          "label": "Penguin",
+          "file": "birds/penguin.svg"
+        },
+        {
+          "id": "birds/swan",
+          "label": "Swan",
+          "file": "birds/swan.svg"
+        },
+        {
+          "id": "birds/woodpecker",
+          "label": "Woodpecker",
+          "file": "birds/woodpecker.svg"
+        }
+      ]
+    },
+    {
+      "id": "body-parts",
+      "label": "Body parts",
+      "drawings": [
+        {
+          "id": "body-parts/eye",
+          "label": "Eye",
+          "file": "body-parts/eye.svg"
+        },
+        {
+          "id": "body-parts/face",
+          "label": "Face",
+          "file": "body-parts/face.svg"
+        },
+        {
+          "id": "body-parts/mouth",
+          "label": "Mouth",
+          "file": "body-parts/mouth.svg"
+        },
+        {
+          "id": "body-parts/tooth",
+          "label": "Tooth",
+          "file": "body-parts/tooth.svg"
+        }
+      ]
+    },
+    {
+      "id": "clothing",
+      "label": "Clothing",
+      "drawings": [
+        {
+          "id": "clothing/boots",
+          "label": "Boots",
+          "file": "clothing/boots.svg"
+        },
+        {
+          "id": "clothing/cap",
+          "label": "Cap",
+          "file": "clothing/cap.svg"
+        },
+        {
+          "id": "clothing/crown",
+          "label": "Crown",
+          "file": "clothing/crown.svg"
+        },
+        {
+          "id": "clothing/frock",
+          "label": "Frock",
+          "file": "clothing/frock.svg"
+        },
+        {
+          "id": "clothing/gloves",
+          "label": "Gloves",
+          "file": "clothing/gloves.svg"
+        },
+        {
+          "id": "clothing/hat",
+          "label": "Hat",
+          "file": "clothing/hat.svg"
+        },
+        {
+          "id": "clothing/jacket",
+          "label": "Jacket",
+          "file": "clothing/jacket.svg"
+        },
+        {
+          "id": "clothing/necktie",
+          "label": "Necktie",
+          "file": "clothing/necktie.svg"
+        },
+        {
+          "id": "clothing/shirt",
+          "label": "Shirt",
+          "file": "clothing/shirt.svg"
+        },
+        {
+          "id": "clothing/shoe",
+          "label": "Shoe",
+          "file": "clothing/shoe.svg"
+        },
+        {
+          "id": "clothing/shorts",
+          "label": "Shorts",
+          "file": "clothing/shorts.svg"
+        },
+        {
+          "id": "clothing/skirt",
+          "label": "Skirt",
+          "file": "clothing/skirt.svg"
+        },
+        {
+          "id": "clothing/slippers",
+          "label": "Slippers",
+          "file": "clothing/slippers.svg"
+        },
+        {
+          "id": "clothing/socks",
+          "label": "Socks",
+          "file": "clothing/socks.svg"
+        },
+        {
+          "id": "clothing/sweater",
+          "label": "Sweater",
+          "file": "clothing/sweater.svg"
+        },
+        {
+          "id": "clothing/t-shirt",
+          "label": "T-shirt",
+          "file": "clothing/t-shirt.svg"
+        },
+        {
+          "id": "clothing/trousers",
+          "label": "Trousers",
+          "file": "clothing/trousers.svg"
+        },
+        {
+          "id": "clothing/wrist-watch",
+          "label": "Wrist watch",
+          "file": "clothing/wrist-watch.svg"
+        }
+      ]
+    },
+    {
+      "id": "flowers-plants",
+      "label": "Flowers & plants",
+      "drawings": [
+        {
+          "id": "flowers-plants/cactus",
+          "label": "Cactus",
+          "file": "flowers-plants/cactus.svg"
+        },
+        {
+          "id": "flowers-plants/daisy",
+          "label": "Daisy",
+          "file": "flowers-plants/daisy.svg"
+        },
+        {
+          "id": "flowers-plants/leaf",
+          "label": "Leaf",
+          "file": "flowers-plants/leaf.svg"
+        },
+        {
+          "id": "flowers-plants/palm-tree",
+          "label": "Palm tree",
+          "file": "flowers-plants/palm-tree.svg"
+        },
+        {
+          "id": "flowers-plants/potted-plant",
+          "label": "Potted plant",
+          "file": "flowers-plants/potted-plant.svg"
+        },
+        {
+          "id": "flowers-plants/sunflower",
+          "label": "Sunflower",
+          "file": "flowers-plants/sunflower.svg"
+        },
+        {
+          "id": "flowers-plants/tree",
+          "label": "Tree",
+          "file": "flowers-plants/tree.svg"
+        },
+        {
+          "id": "flowers-plants/tulip",
+          "label": "Tulip",
+          "file": "flowers-plants/tulip.svg"
+        }
+      ]
+    },
+    {
+      "id": "food",
+      "label": "Food",
+      "drawings": [
+        {
+          "id": "food/birthday-cake",
+          "label": "Birthday cake",
+          "file": "food/birthday-cake.svg"
+        },
+        {
+          "id": "food/burger",
+          "label": "Burger",
+          "file": "food/burger.svg"
+        },
+        {
+          "id": "food/candy",
+          "label": "Candy",
+          "file": "food/candy.svg"
+        },
+        {
+          "id": "food/cheese",
+          "label": "Cheese",
+          "file": "food/cheese.svg"
+        },
+        {
+          "id": "food/chocolate",
+          "label": "Chocolate",
+          "file": "food/chocolate.svg"
+        },
+        {
+          "id": "food/cupcake",
+          "label": "Cupcake",
+          "file": "food/cupcake.svg"
+        },
+        {
+          "id": "food/glass-of-milk",
+          "label": "Glass of milk",
+          "file": "food/glass-of-milk.svg"
+        },
+        {
+          "id": "food/honey-jar",
+          "label": "Honey jar",
+          "file": "food/honey-jar.svg"
+        },
+        {
+          "id": "food/ice-cream",
+          "label": "Ice cream",
+          "file": "food/ice-cream.svg"
+        },
+        {
+          "id": "food/laddoo",
+          "label": "Laddoo",
+          "file": "food/laddoo.svg"
+        },
+        {
+          "id": "food/lollipop",
+          "label": "Lollipop",
+          "file": "food/lollipop.svg"
+        },
+        {
+          "id": "food/noodles",
+          "label": "Noodles",
+          "file": "food/noodles.svg"
+        },
+        {
+          "id": "food/pizza",
+          "label": "Pizza",
+          "file": "food/pizza.svg"
+        },
+        {
+          "id": "food/popcorn",
+          "label": "Popcorn",
+          "file": "food/popcorn.svg"
+        }
+      ]
+    },
+    {
+      "id": "fruits",
+      "label": "Fruits",
+      "drawings": [
+        {
+          "id": "fruits/apple",
+          "label": "Apple",
+          "file": "fruits/apple.svg"
+        },
+        {
+          "id": "fruits/cherries",
+          "label": "Cherries",
+          "file": "fruits/cherries.svg"
+        },
+        {
+          "id": "fruits/coconut",
+          "label": "Coconut",
+          "file": "fruits/coconut.svg"
+        },
+        {
+          "id": "fruits/grapes",
+          "label": "Grapes",
+          "file": "fruits/grapes.svg"
+        },
+        {
+          "id": "fruits/kiwi",
+          "label": "Kiwi",
+          "file": "fruits/kiwi.svg"
+        },
+        {
+          "id": "fruits/mango",
+          "label": "Mango",
+          "file": "fruits/mango.svg"
+        },
+        {
+          "id": "fruits/orange",
+          "label": "Orange",
+          "file": "fruits/orange.svg"
+        },
+        {
+          "id": "fruits/pear",
+          "label": "Pear",
+          "file": "fruits/pear.svg"
+        },
+        {
+          "id": "fruits/pineapple",
+          "label": "Pineapple",
+          "file": "fruits/pineapple.svg"
+        },
+        {
+          "id": "fruits/strawberry",
+          "label": "Strawberry",
+          "file": "fruits/strawberry.svg"
+        },
+        {
+          "id": "fruits/watermelon",
+          "label": "Watermelon",
+          "file": "fruits/watermelon.svg"
+        }
+      ]
+    },
+    {
+      "id": "household",
+      "label": "Household",
+      "drawings": [
+        {
+          "id": "household/basket",
+          "label": "Basket",
+          "file": "household/basket.svg"
+        },
+        {
+          "id": "household/broom",
+          "label": "Broom",
+          "file": "household/broom.svg"
+        },
+        {
+          "id": "household/bucket",
+          "label": "Bucket",
+          "file": "household/bucket.svg"
+        },
+        {
+          "id": "household/candle",
+          "label": "Candle",
+          "file": "household/candle.svg"
+        },
+        {
+          "id": "household/chair",
+          "label": "Chair",
+          "file": "household/chair.svg"
+        },
+        {
+          "id": "household/clock",
+          "label": "Clock",
+          "file": "household/clock.svg"
+        },
+        {
+          "id": "household/comb",
+          "label": "Comb",
+          "file": "household/comb.svg"
+        },
+        {
+          "id": "household/computer",
+          "label": "Computer",
+          "file": "household/computer.svg"
+        },
+        {
+          "id": "household/cooking-pot",
+          "label": "Cooking pot",
+          "file": "household/cooking-pot.svg"
+        },
+        {
+          "id": "household/cup",
+          "label": "Cup",
+          "file": "household/cup.svg"
+        },
+        {
+          "id": "household/diya",
+          "label": "Diya",
+          "file": "household/diya.svg"
+        },
+        {
+          "id": "household/door",
+          "label": "Door",
+          "file": "household/door.svg"
+        },
+        {
+          "id": "household/first-aid-box",
+          "label": "First-aid box",
+          "file": "household/first-aid-box.svg"
+        },
+        {
+          "id": "household/fork",
+          "label": "Fork",
+          "file": "household/fork.svg"
+        },
+        {
+          "id": "household/hammer",
+          "label": "Hammer",
+          "file": "household/hammer.svg"
+        },
+        {
+          "id": "household/hanger",
+          "label": "Hanger",
+          "file": "household/hanger.svg"
+        },
+        {
+          "id": "household/house",
+          "label": "House",
+          "file": "household/house.svg"
+        },
+        {
+          "id": "household/hut",
+          "label": "Hut",
+          "file": "household/hut.svg"
+        },
+        {
+          "id": "household/igloo",
+          "label": "Igloo",
+          "file": "household/igloo.svg"
+        },
+        {
+          "id": "household/jug",
+          "label": "Jug",
+          "file": "household/jug.svg"
+        },
+        {
+          "id": "household/kettle",
+          "label": "Kettle",
+          "file": "household/kettle.svg"
+        },
+        {
+          "id": "household/key",
+          "label": "Key",
+          "file": "household/key.svg"
+        },
+        {
+          "id": "household/ladder",
+          "label": "Ladder",
+          "file": "household/ladder.svg"
+        },
+        {
+          "id": "household/lamp",
+          "label": "Lamp",
+          "file": "household/lamp.svg"
+        },
+        {
+          "id": "household/laptop",
+          "label": "Laptop",
+          "file": "household/laptop.svg"
+        },
+        {
+          "id": "household/light-bulb",
+          "label": "Light bulb",
+          "file": "household/light-bulb.svg"
+        },
+        {
+          "id": "household/lock",
+          "label": "Lock",
+          "file": "household/lock.svg"
+        },
+        {
+          "id": "household/matka",
+          "label": "Matka",
+          "file": "household/matka.svg"
+        },
+        {
+          "id": "household/mirror",
+          "label": "Mirror",
+          "file": "household/mirror.svg"
+        },
+        {
+          "id": "household/mobile-phone",
+          "label": "Mobile phone",
+          "file": "household/mobile-phone.svg"
+        },
+        {
+          "id": "household/mortar-and-pestle",
+          "label": "Mortar and pestle",
+          "file": "household/mortar-and-pestle.svg"
+        },
+        {
+          "id": "household/plate",
+          "label": "Plate",
+          "file": "household/plate.svg"
+        },
+        {
+          "id": "household/refrigerator",
+          "label": "Refrigerator",
+          "file": "household/refrigerator.svg"
+        },
+        {
+          "id": "household/rolling-pin",
+          "label": "Rolling pin",
+          "file": "household/rolling-pin.svg"
+        },
+        {
+          "id": "household/soap",
+          "label": "Soap",
+          "file": "household/soap.svg"
+        },
+        {
+          "id": "household/sofa",
+          "label": "Sofa",
+          "file": "household/sofa.svg"
+        },
+        {
+          "id": "household/spoon",
+          "label": "Spoon",
+          "file": "household/spoon.svg"
+        },
+        {
+          "id": "household/stethoscope",
+          "label": "Stethoscope",
+          "file": "household/stethoscope.svg"
+        },
+        {
+          "id": "household/stool",
+          "label": "Stool",
+          "file": "household/stool.svg"
+        },
+        {
+          "id": "household/table-fan",
+          "label": "Table fan",
+          "file": "household/table-fan.svg"
+        },
+        {
+          "id": "household/table",
+          "label": "Table",
+          "file": "household/table.svg"
+        },
+        {
+          "id": "household/tap",
+          "label": "Tap",
+          "file": "household/tap.svg"
+        },
+        {
+          "id": "household/telephone",
+          "label": "Telephone",
+          "file": "household/telephone.svg"
+        },
+        {
+          "id": "household/television",
+          "label": "Television",
+          "file": "household/television.svg"
+        },
+        {
+          "id": "household/tent",
+          "label": "Tent",
+          "file": "household/tent.svg"
+        },
+        {
+          "id": "household/toothbrush",
+          "label": "Toothbrush",
+          "file": "household/toothbrush.svg"
+        },
+        {
+          "id": "household/torch",
+          "label": "Torch",
+          "file": "household/torch.svg"
+        },
+        {
+          "id": "household/umbrella",
+          "label": "Umbrella",
+          "file": "household/umbrella.svg"
+        },
+        {
+          "id": "household/window",
+          "label": "Window",
+          "file": "household/window.svg"
+        }
+      ]
+    },
+    {
+      "id": "nature-environment",
+      "label": "Nature & environment",
+      "drawings": [
+        {
+          "id": "nature-environment/campfire",
+          "label": "Campfire",
+          "file": "nature-environment/campfire.svg"
+        },
+        {
+          "id": "nature-environment/cloud",
+          "label": "Cloud",
+          "file": "nature-environment/cloud.svg"
+        },
+        {
+          "id": "nature-environment/island",
+          "label": "Island",
+          "file": "nature-environment/island.svg"
+        },
+        {
+          "id": "nature-environment/moon",
+          "label": "Moon",
+          "file": "nature-environment/moon.svg"
+        },
+        {
+          "id": "nature-environment/mountains",
+          "label": "Mountains",
+          "file": "nature-environment/mountains.svg"
+        },
+        {
+          "id": "nature-environment/rain-cloud",
+          "label": "Rain cloud",
+          "file": "nature-environment/rain-cloud.svg"
+        },
+        {
+          "id": "nature-environment/rainbow",
+          "label": "Rainbow",
+          "file": "nature-environment/rainbow.svg"
+        },
+        {
+          "id": "nature-environment/snowflake",
+          "label": "Snowflake",
+          "file": "nature-environment/snowflake.svg"
+        },
+        {
+          "id": "nature-environment/sun",
+          "label": "Sun",
+          "file": "nature-environment/sun.svg"
+        },
+        {
+          "id": "nature-environment/sunrise",
+          "label": "Sunrise",
+          "file": "nature-environment/sunrise.svg"
+        },
+        {
+          "id": "nature-environment/thunderstorm",
+          "label": "Thunderstorm",
+          "file": "nature-environment/thunderstorm.svg"
+        },
+        {
+          "id": "nature-environment/well",
+          "label": "Well",
+          "file": "nature-environment/well.svg"
+        },
+        {
+          "id": "nature-environment/windmill",
+          "label": "Windmill",
+          "file": "nature-environment/windmill.svg"
+        }
+      ]
+    },
+    {
+      "id": "numbers-counting",
+      "label": "Numbers & counting",
+      "drawings": [
+        {
+          "id": "numbers-counting/abacus",
+          "label": "Abacus",
+          "file": "numbers-counting/abacus.svg"
+        },
+        {
+          "id": "numbers-counting/balance-scale",
+          "label": "Balance scale",
+          "file": "numbers-counting/balance-scale.svg"
+        },
+        {
+          "id": "numbers-counting/base-ten-blocks",
+          "label": "Base-ten blocks",
+          "file": "numbers-counting/base-ten-blocks.svg"
+        },
+        {
+          "id": "numbers-counting/calendar",
+          "label": "Calendar",
+          "file": "numbers-counting/calendar.svg"
+        },
+        {
+          "id": "numbers-counting/coins",
+          "label": "Coins",
+          "file": "numbers-counting/coins.svg"
+        },
+        {
+          "id": "numbers-counting/dice",
+          "label": "Dice",
+          "file": "numbers-counting/dice.svg"
+        },
+        {
+          "id": "numbers-counting/domino",
+          "label": "Domino",
+          "file": "numbers-counting/domino.svg"
+        },
+        {
+          "id": "numbers-counting/measuring-tape",
+          "label": "Measuring tape",
+          "file": "numbers-counting/measuring-tape.svg"
+        },
+        {
+          "id": "numbers-counting/number-line",
+          "label": "Number line",
+          "file": "numbers-counting/number-line.svg"
+        },
+        {
+          "id": "numbers-counting/piggy-bank",
+          "label": "Piggy bank",
+          "file": "numbers-counting/piggy-bank.svg"
+        },
+        {
+          "id": "numbers-counting/stopwatch",
+          "label": "Stopwatch",
+          "file": "numbers-counting/stopwatch.svg"
+        },
+        {
+          "id": "numbers-counting/tally-marks",
+          "label": "Tally marks",
+          "file": "numbers-counting/tally-marks.svg"
+        },
+        {
+          "id": "numbers-counting/ten-frame",
+          "label": "Ten frame",
+          "file": "numbers-counting/ten-frame.svg"
+        },
+        {
+          "id": "numbers-counting/thermometer",
+          "label": "Thermometer",
+          "file": "numbers-counting/thermometer.svg"
+        },
+        {
+          "id": "numbers-counting/weighing-scale",
+          "label": "Weighing scale",
+          "file": "numbers-counting/weighing-scale.svg"
+        }
+      ]
+    },
+    {
+      "id": "school",
+      "label": "School",
+      "drawings": [
+        {
+          "id": "school/blackboard",
+          "label": "Blackboard",
+          "file": "school/blackboard.svg"
+        },
+        {
+          "id": "school/book",
+          "label": "Book",
+          "file": "school/book.svg"
+        },
+        {
+          "id": "school/chalk",
+          "label": "Chalk",
+          "file": "school/chalk.svg"
+        },
+        {
+          "id": "school/globe",
+          "label": "Globe",
+          "file": "school/globe.svg"
+        },
+        {
+          "id": "school/pencil-box",
+          "label": "Pencil box",
+          "file": "school/pencil-box.svg"
+        },
+        {
+          "id": "school/school-bag",
+          "label": "School bag",
+          "file": "school/school-bag.svg"
+        },
+        {
+          "id": "school/school-bell",
+          "label": "School bell",
+          "file": "school/school-bell.svg"
+        },
+        {
+          "id": "school/school-building",
+          "label": "School",
+          "file": "school/school-building.svg"
+        },
+        {
+          "id": "school/slate",
+          "label": "Slate",
+          "file": "school/slate.svg"
+        },
+        {
+          "id": "school/water-bottle",
+          "label": "Water bottle",
+          "file": "school/water-bottle.svg"
+        }
+      ]
+    },
+    {
+      "id": "shapes-colors",
+      "label": "Shapes & colours",
+      "drawings": [
+        {
+          "id": "shapes-colors/arrow",
+          "label": "Arrow",
+          "file": "shapes-colors/arrow.svg"
+        },
+        {
+          "id": "shapes-colors/circle",
+          "label": "Circle",
+          "file": "shapes-colors/circle.svg"
+        },
+        {
+          "id": "shapes-colors/cone",
+          "label": "Cone",
+          "file": "shapes-colors/cone.svg"
+        },
+        {
+          "id": "shapes-colors/cube",
+          "label": "Cube",
+          "file": "shapes-colors/cube.svg"
+        },
+        {
+          "id": "shapes-colors/cuboid",
+          "label": "Cuboid",
+          "file": "shapes-colors/cuboid.svg"
+        },
+        {
+          "id": "shapes-colors/cylinder",
+          "label": "Cylinder",
+          "file": "shapes-colors/cylinder.svg"
+        },
+        {
+          "id": "shapes-colors/diamond",
+          "label": "Diamond",
+          "file": "shapes-colors/diamond.svg"
+        },
+        {
+          "id": "shapes-colors/heart",
+          "label": "Heart",
+          "file": "shapes-colors/heart.svg"
+        },
+        {
+          "id": "shapes-colors/hemisphere",
+          "label": "Hemisphere",
+          "file": "shapes-colors/hemisphere.svg"
+        },
+        {
+          "id": "shapes-colors/hexagon",
+          "label": "Hexagon",
+          "file": "shapes-colors/hexagon.svg"
+        },
+        {
+          "id": "shapes-colors/octagon",
+          "label": "Octagon",
+          "file": "shapes-colors/octagon.svg"
+        },
+        {
+          "id": "shapes-colors/oval",
+          "label": "Oval",
+          "file": "shapes-colors/oval.svg"
+        },
+        {
+          "id": "shapes-colors/parallelogram",
+          "label": "Parallelogram",
+          "file": "shapes-colors/parallelogram.svg"
+        },
+        {
+          "id": "shapes-colors/pentagon",
+          "label": "Pentagon",
+          "file": "shapes-colors/pentagon.svg"
+        },
+        {
+          "id": "shapes-colors/pyramid",
+          "label": "Pyramid",
+          "file": "shapes-colors/pyramid.svg"
+        },
+        {
+          "id": "shapes-colors/rectangle",
+          "label": "Rectangle",
+          "file": "shapes-colors/rectangle.svg"
+        },
+        {
+          "id": "shapes-colors/semicircle",
+          "label": "Semicircle",
+          "file": "shapes-colors/semicircle.svg"
+        },
+        {
+          "id": "shapes-colors/sphere",
+          "label": "Sphere",
+          "file": "shapes-colors/sphere.svg"
+        },
+        {
+          "id": "shapes-colors/square",
+          "label": "Square",
+          "file": "shapes-colors/square.svg"
+        },
+        {
+          "id": "shapes-colors/star",
+          "label": "Star",
+          "file": "shapes-colors/star.svg"
+        },
+        {
+          "id": "shapes-colors/trapezium",
+          "label": "Trapezium",
+          "file": "shapes-colors/trapezium.svg"
+        },
+        {
+          "id": "shapes-colors/triangle",
+          "label": "Triangle",
+          "file": "shapes-colors/triangle.svg"
+        },
+        {
+          "id": "shapes-colors/triangular-prism",
+          "label": "Triangular prism",
+          "file": "shapes-colors/triangular-prism.svg"
+        }
+      ]
+    },
+    {
+      "id": "sports",
+      "label": "Sports",
+      "drawings": [
+        {
+          "id": "sports/badminton",
+          "label": "Badminton",
+          "file": "sports/badminton.svg"
+        },
+        {
+          "id": "sports/basketball",
+          "label": "Basketball",
+          "file": "sports/basketball.svg"
+        },
+        {
+          "id": "sports/carrom",
+          "label": "Carrom",
+          "file": "sports/carrom.svg"
+        },
+        {
+          "id": "sports/cricket-bat",
+          "label": "Cricket bat and ball",
+          "file": "sports/cricket-bat.svg"
+        },
+        {
+          "id": "sports/cricket-stumps",
+          "label": "Cricket stumps",
+          "file": "sports/cricket-stumps.svg"
+        },
+        {
+          "id": "sports/dumbbell",
+          "label": "Dumbbell",
+          "file": "sports/dumbbell.svg"
+        },
+        {
+          "id": "sports/football",
+          "label": "Football",
+          "file": "sports/football.svg"
+        },
+        {
+          "id": "sports/hockey",
+          "label": "Hockey",
+          "file": "sports/hockey.svg"
+        },
+        {
+          "id": "sports/kite",
+          "label": "Kite",
+          "file": "sports/kite.svg"
+        },
+        {
+          "id": "sports/medal",
+          "label": "Medal",
+          "file": "sports/medal.svg"
+        },
+        {
+          "id": "sports/shuttlecock",
+          "label": "Shuttlecock",
+          "file": "sports/shuttlecock.svg"
+        },
+        {
+          "id": "sports/skipping-rope",
+          "label": "Skipping rope",
+          "file": "sports/skipping-rope.svg"
+        },
+        {
+          "id": "sports/tennis",
+          "label": "Tennis",
+          "file": "sports/tennis.svg"
+        },
+        {
+          "id": "sports/trophy",
+          "label": "Trophy",
+          "file": "sports/trophy.svg"
+        },
+        {
+          "id": "sports/volleyball",
+          "label": "Volleyball",
+          "file": "sports/volleyball.svg"
+        }
+      ]
+    },
+    {
+      "id": "stationery",
+      "label": "Stationery",
+      "drawings": [
+        {
+          "id": "stationery/calculator",
+          "label": "Calculator",
+          "file": "stationery/calculator.svg"
+        },
+        {
+          "id": "stationery/compass",
+          "label": "Compass",
+          "file": "stationery/compass.svg"
+        },
+        {
+          "id": "stationery/crayon",
+          "label": "Crayon",
+          "file": "stationery/crayon.svg"
+        },
+        {
+          "id": "stationery/envelope",
+          "label": "Envelope",
+          "file": "stationery/envelope.svg"
+        },
+        {
+          "id": "stationery/eraser",
+          "label": "Eraser",
+          "file": "stationery/eraser.svg"
+        },
+        {
+          "id": "stationery/glue",
+          "label": "Glue",
+          "file": "stationery/glue.svg"
+        },
+        {
+          "id": "stationery/ink-pot",
+          "label": "Ink pot",
+          "file": "stationery/ink-pot.svg"
+        },
+        {
+          "id": "stationery/notebook",
+          "label": "Notebook",
+          "file": "stationery/notebook.svg"
+        },
+        {
+          "id": "stationery/paintbrush",
+          "label": "Paintbrush",
+          "file": "stationery/paintbrush.svg"
+        },
+        {
+          "id": "stationery/paper-clip",
+          "label": "Paper clip",
+          "file": "stationery/paper-clip.svg"
+        },
+        {
+          "id": "stationery/pen",
+          "label": "Pen",
+          "file": "stationery/pen.svg"
+        },
+        {
+          "id": "stationery/pencil",
+          "label": "Pencil",
+          "file": "stationery/pencil.svg"
+        },
+        {
+          "id": "stationery/pushpin",
+          "label": "Pushpin",
+          "file": "stationery/pushpin.svg"
+        },
+        {
+          "id": "stationery/ruler",
+          "label": "Ruler",
+          "file": "stationery/ruler.svg"
+        },
+        {
+          "id": "stationery/scissors",
+          "label": "Scissors",
+          "file": "stationery/scissors.svg"
+        },
+        {
+          "id": "stationery/sharpener",
+          "label": "Sharpener",
+          "file": "stationery/sharpener.svg"
+        }
+      ]
+    },
+    {
+      "id": "toys",
+      "label": "Toys",
+      "drawings": [
+        {
+          "id": "toys/balloons",
+          "label": "Balloons",
+          "file": "toys/balloons.svg"
+        },
+        {
+          "id": "toys/beach-ball",
+          "label": "Beach ball",
+          "file": "toys/beach-ball.svg"
+        },
+        {
+          "id": "toys/bow-and-arrow",
+          "label": "Bow and arrow",
+          "file": "toys/bow-and-arrow.svg"
+        },
+        {
+          "id": "toys/damru",
+          "label": "Damru",
+          "file": "toys/damru.svg"
+        },
+        {
+          "id": "toys/dhol",
+          "label": "Dhol",
+          "file": "toys/dhol.svg"
+        },
+        {
+          "id": "toys/drum",
+          "label": "Drum",
+          "file": "toys/drum.svg"
+        },
+        {
+          "id": "toys/guitar",
+          "label": "Guitar",
+          "file": "toys/guitar.svg"
+        },
+        {
+          "id": "toys/pinwheel",
+          "label": "Pinwheel",
+          "file": "toys/pinwheel.svg"
+        },
+        {
+          "id": "toys/robot",
+          "label": "Robot",
+          "file": "toys/robot.svg"
+        },
+        {
+          "id": "toys/see-saw",
+          "label": "See-saw",
+          "file": "toys/see-saw.svg"
+        },
+        {
+          "id": "toys/spinning-top",
+          "label": "Spinning top",
+          "file": "toys/spinning-top.svg"
+        },
+        {
+          "id": "toys/tabla",
+          "label": "Tabla",
+          "file": "toys/tabla.svg"
+        },
+        {
+          "id": "toys/toy-blocks",
+          "label": "Toy blocks",
+          "file": "toys/toy-blocks.svg"
+        },
+        {
+          "id": "toys/trumpet",
+          "label": "Trumpet",
+          "file": "toys/trumpet.svg"
+        },
+        {
+          "id": "toys/violin",
+          "label": "Violin",
+          "file": "toys/violin.svg"
+        },
+        {
+          "id": "toys/xylophone",
+          "label": "Xylophone",
+          "file": "toys/xylophone.svg"
+        },
+        {
+          "id": "toys/yo-yo",
+          "label": "Yo-yo",
+          "file": "toys/yo-yo.svg"
+        }
+      ]
+    },
+    {
+      "id": "transport",
+      "label": "Transport",
+      "drawings": [
+        {
+          "id": "transport/aeroplane",
+          "label": "Aeroplane",
+          "file": "transport/aeroplane.svg"
+        },
+        {
+          "id": "transport/ambulance",
+          "label": "Ambulance",
+          "file": "transport/ambulance.svg"
+        },
+        {
+          "id": "transport/bicycle",
+          "label": "Bicycle",
+          "file": "transport/bicycle.svg"
+        },
+        {
+          "id": "transport/boat",
+          "label": "Boat",
+          "file": "transport/boat.svg"
+        },
+        {
+          "id": "transport/bulldozer",
+          "label": "Bulldozer",
+          "file": "transport/bulldozer.svg"
+        },
+        {
+          "id": "transport/bus",
+          "label": "Bus",
+          "file": "transport/bus.svg"
+        },
+        {
+          "id": "transport/car",
+          "label": "Car",
+          "file": "transport/car.svg"
+        },
+        {
+          "id": "transport/fire-engine",
+          "label": "Fire engine",
+          "file": "transport/fire-engine.svg"
+        },
+        {
+          "id": "transport/helicopter",
+          "label": "Helicopter",
+          "file": "transport/helicopter.svg"
+        },
+        {
+          "id": "transport/hot-air-balloon",
+          "label": "Hot air balloon",
+          "file": "transport/hot-air-balloon.svg"
+        },
+        {
+          "id": "transport/jeep",
+          "label": "Jeep",
+          "file": "transport/jeep.svg"
+        },
+        {
+          "id": "transport/motorcycle",
+          "label": "Motorcycle",
+          "file": "transport/motorcycle.svg"
+        },
+        {
+          "id": "transport/rocket",
+          "label": "Rocket",
+          "file": "transport/rocket.svg"
+        },
+        {
+          "id": "transport/school-bus",
+          "label": "School bus",
+          "file": "transport/school-bus.svg"
+        },
+        {
+          "id": "transport/scooter",
+          "label": "Scooter",
+          "file": "transport/scooter.svg"
+        },
+        {
+          "id": "transport/ship",
+          "label": "Ship",
+          "file": "transport/ship.svg"
+        },
+        {
+          "id": "transport/tractor",
+          "label": "Tractor",
+          "file": "transport/tractor.svg"
+        },
+        {
+          "id": "transport/train",
+          "label": "Train",
+          "file": "transport/train.svg"
+        },
+        {
+          "id": "transport/truck",
+          "label": "Truck",
+          "file": "transport/truck.svg"
+        }
+      ]
+    },
+    {
+      "id": "vegetables",
+      "label": "Vegetables",
+      "drawings": [
+        {
+          "id": "vegetables/beetroot",
+          "label": "Beetroot",
+          "file": "vegetables/beetroot.svg"
+        },
+        {
+          "id": "vegetables/bitter-gourd",
+          "label": "Bitter gourd",
+          "file": "vegetables/bitter-gourd.svg"
+        },
+        {
+          "id": "vegetables/brinjal",
+          "label": "Brinjal",
+          "file": "vegetables/brinjal.svg"
+        },
+        {
+          "id": "vegetables/capsicum",
+          "label": "Capsicum",
+          "file": "vegetables/capsicum.svg"
+        },
+        {
+          "id": "vegetables/carrot",
+          "label": "Carrot",
+          "file": "vegetables/carrot.svg"
+        },
+        {
+          "id": "vegetables/corn",
+          "label": "Corn",
+          "file": "vegetables/corn.svg"
+        },
+        {
+          "id": "vegetables/onion",
+          "label": "Onion",
+          "file": "vegetables/onion.svg"
+        },
+        {
+          "id": "vegetables/pumpkin",
+          "label": "Pumpkin",
+          "file": "vegetables/pumpkin.svg"
+        },
+        {
+          "id": "vegetables/radish",
+          "label": "Radish",
+          "file": "vegetables/radish.svg"
+        },
+        {
+          "id": "vegetables/tomato",
+          "label": "Tomato",
+          "file": "vegetables/tomato.svg"
+        }
+      ]
+    }
+  ]
+}

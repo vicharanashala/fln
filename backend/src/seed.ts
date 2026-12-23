@@ -4,6 +4,7 @@ import bcrypt from 'bcrypt';
 import { UserRole } from './db';
 import { STATES_UTS } from './geoData';
 import { computeStudentDisplayId } from './displayId';
+import { LEVEL_COUNT } from './config/skillLevelMap';
 import questionBankSeed from './data/question_bank_seed.json';
 import {
   generateAdminId,
@@ -266,11 +267,6 @@ function randomAge(classIndex: number): number {
   return base + Math.floor(Math.random() * 2);
 }
 
-function generateAadhaar(): string {
-  const last4 = String(Math.floor(Math.random() * 9000) + 1000);
-  return `XXXX-XXXX-${last4}`;
-}
-
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
@@ -464,8 +460,7 @@ async function main() {
                 teacherId: teacherIds[cIdx],
                 currentLevel: currentLevel,
                 currentSubLevel: randomSubLevel(),
-                targetLevel: Math.min(currentLevel + 1, 108),
-                aadharMasked: generateAadhaar(),
+                targetLevel: Math.min(currentLevel + 1, LEVEL_COUNT),
                 levelHistory: [
                   {
                     level: currentLevel,

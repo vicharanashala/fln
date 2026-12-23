@@ -2,21 +2,48 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
+import type { PDFFont } from 'pdf-lib';
 import { randomUUID } from 'crypto';
 import { Question, dbStore } from './db';
+import { getLevelForConcept, isBalvatikaStage } from './config/curriculumMap';
+import {
+  MIN_ANSWER_BOX_HEIGHT_PT,
+  MIN_FONT_SIZE_PT,
+  PAGE_BOTTOM_MARGIN_PT,
+  QUESTIONS_PER_PAGE_MAX,
+  QUESTION_GAP_PT,
+  planQuestionPages,
+} from './config/worksheetLayoutRules';
 import { renderBatch } from './worksheetRenderer';
+import { keyRootOf, flatKeyQuestions } from './answerKeyCheck';
 import { mergeAndStamp } from './pdfMerge';
 import { drawQrCode } from './qrCode';
+import { createArtworkLoader, printableText, questionBlock, wrapTextToWidth } from './questionBlockPdf';
+import { layoutQuestion } from './layoutTemplatePdf';
+
+import type { ResolvedQuestion } from './services/worksheetContent';
 import JSZip from 'jszip';
+
+import fontkit from '@pdf-lib/fontkit';
+
+export { pointToPictures, wrapTextToWidth } from './questionBlockPdf';
 
 // Resolve __dirname in ES Modules
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const FONT_DIR = path.resolve(__dirname, '../assets/fonts');
+const hasDevanagari = (text: string) => /[ऀ-ॿ]/.test(text);
+
 const OUTPUT_DIR = path.join(__dirname, '..', 'output');
 if (!fs.existsSync(OUTPUT_DIR)) {
   fs.mkdirSync(OUTPUT_DIR, { recursive: true });
 }
+
+const PAGE_WIDTH = 595.28;
+const PAGE_HEIGHT = 841.89;
+/** Distance from the top of the page to the first question line. */
+const FIRST_QUESTION_TOP_OFFSET = 220;
 
 /**
  * Convert an answer (scalar, array, or object) to the string the
@@ -157,8 +184,21 @@ export async function generateDiagnosticPaper({
   if (classNumber === 2 && students[0] && (students[0].studentId || (students[0] as any).id)) {
     const sId = students[0].studentId || (students[0] as any).id;
     questions = await dbStore.getStudentAssignedQuestions(sId, 2);
-  } else if (results && results[0] && results[0].masterJson && results[0].masterJson.sections) {
-    const sections = results[0].masterJson.sections;
+  } else if (results && results[0] && keyRootOf(results[0].masterJson)) {
+    const root = keyRootOf(results[0].masterJson);
+    flatKeyQuestions(root).forEach(fq => {
+      questions.push({
+        question_id: fq.question_id,
+        question: fq.question,
+        answer: fq.answer,
+        answer_type: 'number',
+        topic: fq.topic,
+        subtopic: fq.topic,
+        difficulty: 'medium',
+        source_level: classNumber * 10
+      });
+    });
+    const sections: any[] = Array.isArray(root.sections) ? root.sections : [];
     sections.forEach((sec: any, secIdx: number) => {
       if (Array.isArray(sec.items)) {
         sec.items.forEach((item: any, itemIdx: number) => {
@@ -301,8 +341,24 @@ export async function generateDiagnosticPaper({
       });
     };
 
-    if (r.masterJson && Array.isArray(r.masterJson.sections)) {
-      r.masterJson.sections.forEach((sec: any, secIdx: number) => {
+    const keyRoot = keyRootOf(r.masterJson);
+    // Class 4 style key: one flat entry per answer field, keyed by its own id.
+    flatKeyQuestions(keyRoot).forEach(fq => {
+      studentQuestions.push({
+        question_id: fq.question_id,
+        question: fq.question,
+        answer: fq.answer,
+        answer_type: 'number',
+        topic: fq.topic,
+        subtopic: fq.topic,
+        difficulty: 'medium',
+        source_level: classNumber * 10
+      });
+      flatAnswerKey.push({ qid: fq.question_id, question_id: fq.question_id, answer: fq.answer, type: 'graded' });
+    });
+
+    if (keyRoot && Array.isArray(keyRoot.sections)) {
+      keyRoot.sections.forEach((sec: any, secIdx: number) => {
         if (Array.isArray(sec.items)) {
           sec.items.forEach((item: any, itemIdx: number) => {
             // Resolve the answer from multiple possible locations:
@@ -614,17 +670,56 @@ export async function renderWorksheetPdf({
   }>;
 }): Promise<WorksheetPdfResult> {
   const merged = await PDFDocument.create();
+  merged.registerFontkit(fontkit);
   const font = await merged.embedFont(StandardFonts.Helvetica);
   const boldFont = await merged.embedFont(StandardFonts.HelveticaBold);
+  const devaFont = await merged.embedFont(fs.readFileSync(path.join(FONT_DIR, 'NotoSansDevanagari-Regular.ttf')), { subset: true });
+  const devaBold = await merged.embedFont(fs.readFileSync(path.join(FONT_DIR, 'NotoSansDevanagari-Bold.ttf')), { subset: true });
+  const fontFor = (text: string, bold = false) => hasDevanagari(text) ? (bold ? devaBold : devaFont) : (bold ? boldFont : font);
 
-  const QUESTIONS_PER_PAGE = 7;
+  const defaultQuestionsPerPage = 7;
+  const defaultQuestionFontSize = 10.5;
+  const defaultAnswerBoxHeight = 24;
 
   for (let i = 0; i < studentsWithQuestions.length; i++) {
     const swq = studentsWithQuestions[i];
-    const totalPages = Math.max(1, Math.ceil(swq.questions.length / QUESTIONS_PER_PAGE));
+    const usesBalvatikaLayout = isBalvatikaStage(swq.currentLevel);
+    const questionsPerPage = usesBalvatikaLayout ? QUESTIONS_PER_PAGE_MAX : defaultQuestionsPerPage;
+    const questionFontSize = usesBalvatikaLayout ? MIN_FONT_SIZE_PT : defaultQuestionFontSize;
+    const answerBoxHeight = usesBalvatikaLayout ? MIN_ANSWER_BOX_HEIGHT_PT : defaultAnswerBoxHeight;
+    const maxQuestionWidth = PAGE_WIDTH - 100;
+    const lineHeight = questionFontSize * 1.3;
+    // Wrap every question first so each block's height is known. The page
+    // count then flexes with the content (OVERFLOW_POLICY): a question that
+    // does not fit in the space left goes to the next page instead of
+    // running past the footer.
+    const layoutFonts = { fontFor };
+    const blocks = swq.questions.map((q, index) => {
+      // A question built in the Template Builder is drawn whole, with its own
+      // number and answer spaces, exactly as on a diagnostic paper.
+      if (q.layout) {
+        const question = layoutQuestion(q.layout, index + 1, maxQuestionWidth, layoutFonts);
+        return { q, lines: [] as string[], font: fontFor('', true), question, height: question.height };
+      }
+      const qText = `Q${index + 1}. [${q.topic}] ${q.question}`;
+      const qFont = fontFor(qText, true);
+      const lines = wrapTextToWidth(
+        qText,
+        qFont,
+        questionFontSize,
+        maxQuestionWidth
+      );
+      return { q, lines, font: qFont, question: null, height: lines.length * lineHeight + answerBoxHeight };
+    });
+    const pagePlan = planQuestionPages(blocks.map(b => b.height), {
+      maxPerPage: questionsPerPage,
+      availableHeight: PAGE_HEIGHT - FIRST_QUESTION_TOP_OFFSET - PAGE_BOTTOM_MARGIN_PT,
+      gap: QUESTION_GAP_PT,
+    });
+    const totalPages = Math.max(1, pagePlan.length);
 
     for (let pageIndex = 0; pageIndex < totalPages; pageIndex++) {
-      const page = merged.addPage([595.28, 841.89]);
+      const page = merged.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
       const { width, height } = page.getSize();
 
       page.drawRectangle({
@@ -666,7 +761,7 @@ export async function renderWorksheetPdf({
         x: 65,
         y: height - 125,
         size: 10,
-        font: boldFont,
+        font: fontFor(swq.name, true),
         color: rgb(0.05, 0.2, 0.15),
       });
 
@@ -697,32 +792,41 @@ export async function renderWorksheetPdf({
       }, width - 105, height - 150, 45);
 
       // Draw student-specific personalized questions
-      let currentY = height - 220;
-      const startQuestion = pageIndex * QUESTIONS_PER_PAGE;
-      const pageQuestions = swq.questions.slice(startQuestion, startQuestion + QUESTIONS_PER_PAGE);
+      let currentY = height - FIRST_QUESTION_TOP_OFFSET;
+      const pageBlocks = (pagePlan[pageIndex] ?? []).map(i => blocks[i]);
 
-      pageQuestions.forEach((q, idx) => {
-        const questionNumber = startQuestion + idx + 1;
+      pageBlocks.forEach(block => {
+        const questionLines = block.lines;
 
-        page.drawText(`Q${questionNumber}. [${q.topic}] ${q.question}`, {
-          x: 50,
-          y: currentY,
-          size: 10.5,
-          font: boldFont,
-          color: rgb(0.15, 0.15, 0.15),
+        if (block.question) {
+          block.question.draw(page, 50, currentY);
+          currentY -= block.height + QUESTION_GAP_PT;
+          return;
+        }
+
+        questionLines.forEach((line, lineIndex) => {
+          page.drawText(line, {
+            x: 50,
+            y: currentY - lineIndex * lineHeight,
+            size: questionFontSize,
+            font: block.font,
+            color: rgb(0.15, 0.15, 0.15),
+          });
         });
 
+        const textBlockHeight = questionLines.length * lineHeight;
+        const answerBoxY = currentY - textBlockHeight - answerBoxHeight;
         page.drawRectangle({
           x: 50,
-          y: currentY - 45,
+          y: answerBoxY,
           width: 150,
-          height: 24,
+          height: answerBoxHeight,
           color: rgb(1, 1, 1),
           borderColor: rgb(0.8, 0.8, 0.8),
           borderWidth: 1,
         });
 
-        currentY -= 80;
+        currentY -= textBlockHeight + answerBoxHeight + QUESTION_GAP_PT;
       });
 
       page.drawText(`Worksheet ID: ${worksheetId} - Page ${pageIndex + 1} of ${totalPages}`, {
@@ -744,4 +848,109 @@ export async function renderWorksheetPdf({
     filePath,
     pdfUrl: `/output/${fileName}`
   };
+}
+
+// ---------------------------------------------------------------------------
+// Concept worksheets (#602)
+// ---------------------------------------------------------------------------
+
+export interface ConceptWorksheetLayout {
+  fontSizePt?: number;
+  answerBoxHeightPt?: number;
+  maxQuestionsPerPage?: number;
+}
+
+const CONCEPT_SHEET_FIRST_QUESTION_OFFSET = 165;
+const CONCEPT_SHEET_HEADING_PT = 26;
+
+/**
+ * Print questions that were already resolved from templates (see
+ * `resolveWorksheetContent`), as a worksheet for a class.
+ *
+ * Takes finished content and touches no database, so it can be tested with
+ * made-up questions. Every question is printed: the page count follows the
+ * content and nothing is cut (see OVERFLOW_POLICY). The layout rules can ask
+ * for more than the Balvatika minimums but never for less.
+ */
+export async function renderConceptWorksheet({
+  worksheetId,
+  className,
+  section,
+  conceptIds,
+  resolvedQuestions,
+  layoutRules,
+}: {
+  worksheetId: string;
+  className: string;
+  section: string;
+  conceptIds: string[];
+  resolvedQuestions: ResolvedQuestion[];
+  layoutRules?: ConceptWorksheetLayout;
+}): Promise<WorksheetPdfResult> {
+  if (!Array.isArray(resolvedQuestions) || resolvedQuestions.length === 0) {
+    throw new RangeError('A concept worksheet needs at least one question.');
+  }
+  const fontSize = Math.max(layoutRules?.fontSizePt ?? MIN_FONT_SIZE_PT, MIN_FONT_SIZE_PT);
+  const perPage = Math.min(Math.max(1, Math.floor(layoutRules?.maxQuestionsPerPage ?? QUESTIONS_PER_PAGE_MAX)), QUESTIONS_PER_PAGE_MAX);
+  const maxWidth = PAGE_WIDTH - 100;
+
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const allowed = new Set(font.getCharacterSet());
+  const safe = (text: string) => printableText(allowed, text);
+
+  const artFor = createArtworkLoader();
+  const style = {
+    fontSize, maxWidth, minAnswerBoxHeightPt: layoutRules?.answerBoxHeightPt ?? 0,
+    fonts: { fontFor: (_text: string, isBold = false) => (isBold ? bold : font), safe },
+  };
+
+  let previousConcept: string | null = null;
+  const blocks = resolvedQuestions.map((q, index) => {
+    const block = questionBlock(q, index + 1, artFor, style);
+    const heading = q.conceptId !== previousConcept
+      ? safe(`${q.conceptId}${getLevelForConcept(q.conceptId)?.levelTitle ? ': ' + getLevelForConcept(q.conceptId)!.levelTitle : ''}`)
+      : undefined;
+    previousConcept = q.conceptId;
+    return { block, heading, height: (heading ? CONCEPT_SHEET_HEADING_PT : 0) + block.height };
+  });
+
+  const plan = planQuestionPages(blocks.map(b => b.height), {
+    maxPerPage: perPage,
+    availableHeight: PAGE_HEIGHT - CONCEPT_SHEET_FIRST_QUESTION_OFFSET - PAGE_BOTTOM_MARGIN_PT,
+    gap: QUESTION_GAP_PT,
+  });
+  const totalPages = plan.length;
+  const today = new Date().toISOString().slice(0, 10);
+  const conceptList = safe([...new Set(conceptIds)].join(', '));
+
+  plan.forEach((indexes, pageIndex) => {
+    const page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+    const { height } = page.getSize();
+    page.drawRectangle({ x: 0, y: height - 14, width: PAGE_WIDTH, height: 14, color: rgb(0.06, 0.5, 0.35) });
+    page.drawText('FLN CONCEPT WORKSHEET', { x: 50, y: height - 48, size: 16, font: bold, color: rgb(0.06, 0.5, 0.35) });
+    page.drawText(safe(`Class: ${className}  |  Section: ${section}  |  Date: ${today}`), { x: 50, y: height - 68, size: 10, font, color: rgb(0.3, 0.3, 0.3) });
+    page.drawText(safe(`Concepts: ${conceptList}`).slice(0, 110), { x: 50, y: height - 83, size: 9, font, color: rgb(0.45, 0.45, 0.45) });
+    page.drawText('Name: ______________________________', { x: 50, y: height - 112, size: 12, font, color: rgb(0.15, 0.15, 0.15) });
+
+    let y = height - CONCEPT_SHEET_FIRST_QUESTION_OFFSET;
+    for (const i of indexes) {
+      const b = blocks[i];
+      if (b.heading) {
+        page.drawText(b.heading, { x: 50, y: y - 12, size: 11, font: bold, color: rgb(0.06, 0.5, 0.35) });
+        y -= CONCEPT_SHEET_HEADING_PT;
+      }
+      b.block.draw(page, 50, y);
+      y -= b.block.height + QUESTION_GAP_PT;
+    }
+    page.drawText(safe(`Worksheet ID: ${worksheetId} - Page ${pageIndex + 1} of ${totalPages}`), {
+      x: 50, y: 40, size: 7.5, font, color: rgb(0.6, 0.6, 0.6),
+    });
+  });
+
+  const fileName = `concept_worksheet_${worksheetId}_${randomUUID()}.pdf`;
+  const filePath = path.join(OUTPUT_DIR, fileName);
+  fs.writeFileSync(filePath, Buffer.from(await doc.save()));
+  return { fileName, filePath, pdfUrl: `/output/${fileName}` };
 }

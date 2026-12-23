@@ -23,11 +23,6 @@ These rules from the SRS are enforced in the server code.
 
 When locked, `POST /api/worksheets/generate` returns **423 Locked** with lock details.
 
-## §13.2 R-6 — Aadhar Masking
-
-- Teachers see only **last 4 digits** of Aadhar numbers (`XXXX-XXXX-4521`)
-- Full Aadhar is visible only to **Superadmin**
-
 ## §3.2 A-3 — Password Complexity
 
 Teacher passwords must:

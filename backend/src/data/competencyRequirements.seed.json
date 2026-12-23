@@ -1,124 +1,212 @@
 [
   {
-    "classNumber": 2,
-    "level": 5,
-    "topic": "Number Sense",
-    "isMandatory": true,
-    "meetsThreshold": "Strong",
-    "notes": "End-of-Class 2 foundation: counting and single-digit place value."
+    "classNumber": 0,
+    "level": 46,
+    "conceptId": "S3.1",
+    "assessmentMode": "written",
+    "isCore": true
+  },
+  {
+    "classNumber": 0,
+    "level": 46,
+    "conceptId": "S3.2",
+    "assessmentMode": "both",
+    "isCore": true
+  },
+  {
+    "classNumber": 0,
+    "level": 46,
+    "conceptId": "S3.3",
+    "assessmentMode": "written",
+    "isCore": true
+  },
+  {
+    "classNumber": 0,
+    "level": 46,
+    "conceptId": "S3.4",
+    "assessmentMode": "both",
+    "isCore": true
+  },
+  {
+    "classNumber": 0,
+    "level": 46,
+    "conceptId": "S3.5",
+    "assessmentMode": "both",
+    "isCore": true
+  },
+  {
+    "classNumber": 0,
+    "level": 46,
+    "conceptId": "S3.7",
+    "assessmentMode": "both",
+    "isCore": true
+  },
+  {
+    "classNumber": 1,
+    "level": 60,
+    "conceptId": "S4.3",
+    "assessmentMode": "both",
+    "isCore": true
+  },
+  {
+    "classNumber": 1,
+    "level": 60,
+    "conceptId": "S4.4",
+    "assessmentMode": "written",
+    "isCore": true
+  },
+  {
+    "classNumber": 1,
+    "level": 60,
+    "conceptId": "S4.6",
+    "assessmentMode": "written",
+    "isCore": true
+  },
+  {
+    "classNumber": 1,
+    "level": 60,
+    "conceptId": "S4.7",
+    "assessmentMode": "written",
+    "isCore": true
+  },
+  {
+    "classNumber": 1,
+    "level": 60,
+    "conceptId": "S4.8",
+    "assessmentMode": "observed",
+    "isCore": true
+  },
+  {
+    "classNumber": 1,
+    "level": 60,
+    "conceptId": "S4.9",
+    "assessmentMode": "observed",
+    "isCore": true
+  },
+  {
+    "classNumber": 1,
+    "level": 60,
+    "conceptId": "S4.10",
+    "assessmentMode": "observed",
+    "isCore": true
   },
   {
     "classNumber": 2,
-    "level": 5,
-    "topic": "Number Operations",
-    "isMandatory": true,
-    "meetsThreshold": "Strong",
-    "notes": "Two-digit addition/subtraction required before progressing to Class 3."
+    "level": 77,
+    "conceptId": "S5.1",
+    "assessmentMode": "written",
+    "isCore": true
   },
   {
     "classNumber": 2,
-    "level": 5,
-    "topic": "Shapes",
-    "isMandatory": true,
-    "meetsThreshold": "Satisfactory",
-    "notes": "Shape recognition supports later geometry; Satisfactory acceptable at L5."
+    "level": 77,
+    "conceptId": "S5.4",
+    "assessmentMode": "written",
+    "isCore": true
   },
   {
     "classNumber": 2,
-    "level": 5,
-    "topic": "Patterns",
-    "isMandatory": true,
-    "meetsThreshold": "Satisfactory",
-    "notes": "Pattern completion is a supporting skill; Satisfactory acceptable at L5."
+    "level": 77,
+    "conceptId": "S5.5",
+    "assessmentMode": "written",
+    "isCore": true
+  },
+  {
+    "classNumber": 2,
+    "level": 77,
+    "conceptId": "S5.6",
+    "assessmentMode": "written",
+    "isCore": true
+  },
+  {
+    "classNumber": 2,
+    "level": 77,
+    "conceptId": "S5.7",
+    "assessmentMode": "both",
+    "isCore": true
+  },
+  {
+    "classNumber": 2,
+    "level": 77,
+    "conceptId": "S5.8",
+    "assessmentMode": "written",
+    "isCore": true
+  },
+  {
+    "classNumber": 2,
+    "level": 77,
+    "conceptId": "S5.11",
+    "assessmentMode": "observed",
+    "isCore": true
+  },
+  {
+    "classNumber": 2,
+    "level": 77,
+    "conceptId": "S5.12",
+    "assessmentMode": "observed",
+    "isCore": true
   },
   {
     "classNumber": 3,
-    "level": 5,
-    "topic": "Number Sense",
-    "isMandatory": true,
-    "meetsThreshold": "Strong"
+    "level": 91,
+    "conceptId": "S6.4",
+    "assessmentMode": "written",
+    "isCore": true
   },
   {
     "classNumber": 3,
-    "level": 5,
-    "topic": "Number Operations",
-    "isMandatory": true,
-    "meetsThreshold": "Strong",
-    "notes": "Multiplication tables 2-5 expected by end of Class 3."
+    "level": 91,
+    "conceptId": "S6.5",
+    "assessmentMode": "written",
+    "isCore": true
   },
   {
     "classNumber": 3,
-    "level": 5,
-    "topic": "Fractions",
-    "isMandatory": true,
-    "meetsThreshold": "Satisfactory",
-    "notes": "Basic fraction representation; Strong required at Class 4 certification."
+    "level": 91,
+    "conceptId": "S6.6",
+    "assessmentMode": "written",
+    "isCore": true
   },
   {
     "classNumber": 3,
-    "level": 5,
-    "topic": "Measurement",
-    "isMandatory": true,
-    "meetsThreshold": "Satisfactory"
+    "level": 91,
+    "conceptId": "S6.7",
+    "assessmentMode": "written",
+    "isCore": true
   },
   {
     "classNumber": 3,
-    "level": 5,
-    "topic": "Money",
-    "isMandatory": true,
-    "meetsThreshold": "Strong",
-    "notes": "Real-world transaction competence is a Class 3 graduation gate."
+    "level": 91,
+    "conceptId": "S6.8",
+    "assessmentMode": "observed",
+    "isCore": true
   },
   {
-    "classNumber": 4,
-    "level": 5,
-    "topic": "Number Sense",
-    "isMandatory": true,
-    "meetsThreshold": "Strong"
+    "classNumber": 3,
+    "level": 91,
+    "conceptId": "S6.9",
+    "assessmentMode": "observed",
+    "isCore": true
   },
   {
-    "classNumber": 4,
-    "level": 5,
-    "topic": "Number Operations",
-    "isMandatory": true,
-    "meetsThreshold": "Strong",
-    "notes": "Division and multi-digit operations expected at Class 4 certification."
+    "classNumber": 3,
+    "level": 91,
+    "conceptId": "S6.10",
+    "assessmentMode": "written",
+    "isCore": true
   },
   {
-    "classNumber": 4,
-    "level": 5,
-    "topic": "Fractions",
-    "isMandatory": true,
-    "meetsThreshold": "Strong"
+    "classNumber": 3,
+    "level": 91,
+    "conceptId": "S6.12",
+    "assessmentMode": "written",
+    "isCore": true
   },
   {
-    "classNumber": 4,
-    "level": 5,
-    "topic": "Measurement",
-    "isMandatory": true,
-    "meetsThreshold": "Strong"
-  },
-  {
-    "classNumber": 4,
-    "level": 5,
-    "topic": "Money",
-    "isMandatory": true,
-    "meetsThreshold": "Strong"
-  },
-  {
-    "classNumber": 4,
-    "level": 5,
-    "topic": "Calendar and Time",
-    "isMandatory": true,
-    "meetsThreshold": "Satisfactory",
-    "notes": "Reading hours and calendar arithmetic introduced in Class 4."
-  },
-  {
-    "classNumber": 4,
-    "level": 5,
-    "topic": "Data Handling",
-    "isMandatory": true,
-    "meetsThreshold": "Satisfactory",
-    "notes": "Simple arithmetic over data tables introduced in Class 4."
+    "classNumber": 3,
+    "level": 91,
+    "conceptId": "S6.13",
+    "assessmentMode": "written",
+    "isCore": true
   }
 ]

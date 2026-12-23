@@ -4,11 +4,18 @@
 // updateStudentLocally mutator (built in PR 1 for exactly this purpose).
 import { apiFetch } from '../../services/apiClient';
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { User, UserRole, Student, School, EvaluationReport, Worksheet } from '../../types';
 import { handleDownloadPDF } from './pdfReportGenerator';
-import { Users, BookOpen, Calendar, Award, BarChart3, FileText, Search, ChevronDown, GitCompareArrows } from 'lucide-react';
+import { Users, BookOpen, Calendar, Award, BarChart3, FileText, Search, ChevronDown, GitCompareArrows, ClipboardList } from 'lucide-react';
 import { CertificatesPanel } from './CertificatesPanel';
-
+import { LevelProgress } from './LevelProgress';
+import { StudentFeedbackTab } from './StudentFeedbackTab';
+import { MAX_FLN_LEVEL } from '../../data/skillProgressionMap';
+import {
+  getLevelProgressPercentage,
+  getNextFLNLevel,
+} from '../../utils/flnLevelProgress';
 // Issue #200: canonical cycle order for the comparison view — matches
 // db.ts's CYCLE_NAMES (Worksheet.cycle already uses these exact strings
 // since #179/#191's standardization).
@@ -24,8 +31,9 @@ export const StudentProfilePanel: React.FC<{
   token: string;
   updateStudentLocally: (studentId: string, patch: Partial<Student>) => void;
 }> = ({ students, studentsLoading, schools, reportsList, worksheetsList, currentUser, token, updateStudentLocally }) => {
+  const { t } = useTranslation();
   const [sel, setSel] = useState('');
-  const [profileTab, setProfileTab] = useState<'overview' | 'academic' | 'personal' | 'activity' | 'certificate'>('overview');
+  const [profileTab, setProfileTab] = useState<'overview' | 'progress' | 'academic' | 'personal' | 'activity' | 'certificate' | 'feedback'>('overview');
   const [editingProfile, setEditingProfile] = useState(false);
   const [profileDraft, setProfileDraft] = useState<Partial<Student>>({});
   const [savingProfile, setSavingProfile] = useState(false);
@@ -165,10 +173,12 @@ export const StudentProfilePanel: React.FC<{
 
     const tabs = [
       { key: 'overview' as const, label: 'Overview', icon: BarChart3 },
+      { key: 'progress' as const, label: 'Level Progress', icon: GitCompareArrows },
       { key: 'academic' as const, label: 'Academic Record', icon: BookOpen },
       { key: 'personal' as const, label: 'Personal Details', icon: Users },
       { key: 'activity' as const, label: 'Activity Log', icon: Calendar },
       { key: 'certificate' as const, label: 'Certificate', icon: Award },
+      { key: 'feedback' as const, label: t('feedback.tabLabel', 'Feedback'), icon: ClipboardList },
     ];
 
     return (
@@ -235,13 +245,32 @@ export const StudentProfilePanel: React.FC<{
         </div>
 
         {/* Tab navigation */}
-        <div className="flex gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 w-fit">
-          {tabs.map(t => (
-            <button key={t.key} onClick={() => setProfileTab(t.key)} className={`flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg transition-all ${profileTab === t.key ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm border border-slate-200 dark:border-slate-700' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}`}>
-              <t.icon className="w-3.5 h-3.5" /> {t.label}
+        <div
+          role="tablist"
+          aria-label="Student profile sections"
+          className="flex flex-wrap gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 w-fit max-w-full"
+        >
+          {tabs.map(tab => (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={profileTab === tab.key}
+              data-profile-tab={tab.key}
+              onClick={() => setProfileTab(tab.key)}
+              className={`flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg transition-all ${profileTab === tab.key ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm border border-slate-200 dark:border-slate-700' : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'}`}
+            >
+              <tab.icon className="w-3.5 h-3.5" /> {tab.label}
             </button>
           ))}
         </div>
+
+        {/* ===== LEVEL PROGRESS TAB ===== */}
+        {profileTab === 'progress' && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-5 shadow-sm">
+            <LevelProgress studentId={s.id} token={token} />
+          </div>
+        )}
 
         {/* ===== OVERVIEW TAB ===== */}
         {profileTab === 'overview' && (
@@ -263,8 +292,8 @@ export const StudentProfilePanel: React.FC<{
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-5 shadow-sm space-y-3">
                 <h3 className="text-xs font-mono font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Class Comparison</h3>
                 <div className="space-y-3">
-                  <div><div className="flex justify-between text-sm mb-1"><span className="text-slate-500 dark:text-slate-400">This Student</span><span className="font-bold text-indigo-600">L{s.currentLevel}</span></div><div className="h-2 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden"><div className="h-full bg-indigo-500 rounded-full transition-all" style={{ width: `${(s.currentLevel / 93) * 100}%` }} /></div></div>
-                  <div><div className="flex justify-between text-sm mb-1"><span className="text-slate-500 dark:text-slate-400">Class Average ({classStudents.length} students)</span><span className="font-bold text-slate-700 dark:text-slate-200">L{classAvg}</span></div><div className="h-2 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden"><div className="h-full bg-slate-500 rounded-full transition-all" style={{ width: `${(classAvg / 93) * 100}%` }} /></div></div>
+                  <div><div className="flex justify-between text-sm mb-1"><span className="text-slate-500 dark:text-slate-400">This Student</span><span className="font-bold text-indigo-600">L{s.currentLevel}</span></div><div className="h-2 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden"><div className="h-full bg-indigo-500 rounded-full transition-all" style={{ width: `${getLevelProgressPercentage(s.currentLevel)}%` }} /></div></div>
+                  <div><div className="flex justify-between text-sm mb-1"><span className="text-slate-500 dark:text-slate-400">Class Average ({classStudents.length} students)</span><span className="font-bold text-slate-700 dark:text-slate-200">L{classAvg}</span></div><div className="h-2 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden"><div className="h-full bg-slate-500 rounded-full transition-all" style={{ width: `${getLevelProgressPercentage(classAvg)}%` }} /></div></div>
                   <div className={`p-2 rounded-lg text-xs font-medium text-center ${s.currentLevel > classAvg ? 'bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300' : s.currentLevel === classAvg ? 'bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300' : 'bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300'}`}>
                     {s.currentLevel > classAvg ? `↑ ${s.currentLevel - classAvg} levels above class average` : s.currentLevel === classAvg ? 'At class average' : `↓ ${classAvg - s.currentLevel} levels below class average`}
                   </div>
@@ -429,7 +458,13 @@ export const StudentProfilePanel: React.FC<{
                   {weakAreas.length > 0 ? weakAreas.map(topic => (
                     <div key={topic} className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200 bg-white/60 dark:bg-slate-800/60 rounded-lg px-3 py-2 border border-blue-100 dark:border-blue-800"><span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />Additional practice recommended for <strong>{topic}</strong></div>
                   )) : reports.length > 0 ? <div className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200 bg-white/60 dark:bg-slate-800/60 rounded-lg px-3 py-2 border border-blue-100 dark:border-blue-800"><span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />All skills at expected level — no focus areas needed</div> : <div className="text-sm text-slate-500 dark:text-slate-400">Complete a diagnostic assessment to generate recommendations.</div>}
-                  {s.currentLevel < 93 && <div className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200 bg-white/60 dark:bg-slate-800/60 rounded-lg px-3 py-2 border border-blue-100 dark:border-blue-800"><span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />Next milestone: <strong>Level {Math.min(93, s.currentLevel + 1)}</strong></div>}
+                  {s.currentLevel < MAX_FLN_LEVEL && (
+                    <div className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200 bg-white/60 dark:bg-slate-800/60 rounded-lg px-3 py-2 border border-blue-100 dark:border-blue-800">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                      Next milestone:{' '}
+                      <strong>Level {getNextFLNLevel(s.currentLevel)}</strong>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -575,7 +610,7 @@ export const StudentProfilePanel: React.FC<{
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-5 shadow-sm space-y-3">
                 <h3 className="text-xs font-mono font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider flex items-center gap-2"><Users className="w-3.5 h-3.5" /> Personal Information</h3>
                 <div className="space-y-2.5 text-sm">{[
-                  ['Full Name', s.name], ['Age', `${s.age} years`], ['Aadhar Number', s.aadharMasked], ['Class & Section', `${s.classGroup} - ${s.section}`], ['School', studentSchool?.name || 'N/A'], ['School ID', s.schoolId], ['Current Level', `L${s.currentLevel}`],
+                  ['Full Name', s.name], ['Age', `${s.age} years`], ['Class & Section', `${s.classGroup} - ${s.section}`], ['School', studentSchool?.name || 'N/A'], ['School ID', s.schoolId], ['Current Level', `L${s.currentLevel}`],
                 ].map(([l, v]) => (<div key={l as string} className="flex justify-between border-b border-slate-50 dark:border-slate-800 pb-1.5"><span className="text-slate-500 dark:text-slate-400">{l}</span><span className="font-medium text-slate-800 dark:text-slate-100 text-right max-w-[55%]">{v}</span></div>))}</div>
                 {editingProfile ? (
                   <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
@@ -706,6 +741,15 @@ export const StudentProfilePanel: React.FC<{
         {/* ===== CERTIFICATE TAB ===== */}
         {profileTab === 'certificate' && (
           <CertificatesPanel students={[s]} currentUser={currentUser} variant="individual" />
+        )}
+
+        {/* ===== FEEDBACK TAB (#846) ===== */}
+        {profileTab === 'feedback' && (
+          <StudentFeedbackTab
+            studentId={s.id}
+            studentName={s.name}
+            studentClassGroup={s.classGroup}
+          />
         )}
       </div>
     );

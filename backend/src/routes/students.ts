@@ -1,119 +1,37 @@
 import express from 'express';
 import { dbStore, UserRole, Student, Question, AnswerSubmission, EvaluationReport, EvaluationReasoning, CYCLE_NAMES } from '../db';
-import { answersMatch } from '../answerMatching';
-import { classifyErrorType } from '../errorClassification';
-import { getAuthUser, canAccessStudent } from '../auth';
+import { answersMatch, matchesChoiceLetter } from '../answerMatching';
+import { getAuthUser, canAccessStudent, adminAreaIncludesSchool } from '../auth';
 import { generateDiagnosticPaper } from '../paperGenerator';
 import { generateQuestionsForLevel } from '../levelGenerator';
+import { NoApprovedContentError } from '../utils/conceptQuestionGenerator';
 import { evaluateAIDiagnostic } from '../gemini';
-import { runCertificationEligibility } from '../services/certificationRecords';
 import { invalidateFingerprintCache } from './misconceptions';
 import { assignStudentToArchetype } from '../studentArchetypeService';
 import { resolvePrerequisites, describeConcept, directPrerequisites } from '../competencyPrerequisites';
 import { CURRICULUM_MAPPING } from '../config/curriculumMap';
 import { computeStudentDisplayId } from '../displayId';
-import { tokenizeAadhaar, formatAadhaarMask, AadhaarVaultTokenizeResult } from '../aadhaarVault';
 import { generateStudentId } from '../idGenerator';
+import { levelAfterPass } from '../services/levelProgression';
+import { recordLevelResults } from '../services/pendingLevels';
+// #402 follow-up: extracted into ../rootCauseAnalysis.ts as
+// computeRootCauseAnalysis so routes/evaluation.ts can use the exact same
+// logic — see that module for the full history (FLN #458, #459). Re-exported
+// here under its original name so this file's own call site doesn't change.
+import { computeRootCauseAnalysis as readPipelineDetail } from '../rootCauseAnalysis';
+import { LEVEL_COUNT } from '../config/skillLevelMap';
+import { buildFeedbackReport, FeedbackScopeError } from '../services/feedbackReport';
 
-// ─── Response hygiene (Phase 2 hardening) ───────────────────────────────────
-// Vault references are internal-only: MongoDB and the internal Student model
-// keep aadhaarTokenId / aadhaarIdentityId (duplicate detection, future
-// detokenize-by-token flows), but API clients never need them. Every student
-// serialization below goes through this helper so the wire contract carries
-// only what the existing frontend actually consumes.
-export type PublicStudent = Omit<Student, 'aadhaarTokenId' | 'aadhaarIdentityId'>;
+// ─── Response hygiene ───────────────────────────────────────────────────────
+// Records created before Aadhaar was removed from the product may still carry
+// identity fields in MongoDB. The product no longer collects or shows them, so
+// every student serialization goes through this helper and drops them.
+export type PublicStudent = Student;
+const LEGACY_IDENTITY_FIELDS = ['aadharMasked', 'aadhaarTokenId', 'aadhaarIdentityId'] as const;
 function toPublicStudent(s: Student): PublicStudent {
-  const { aadhaarTokenId: _tokenId, aadhaarIdentityId: _identityId, ...pub } = s;
-  return pub;
-}
-
-/**
- * Lift the per-error detail out of a wrong-answer set.
- *
- * `run_pipeline.py` used to write `root_causes` with a real `error_type` per
- * question; that pipeline is never invoked from this backend (see FLN #458 —
- * it runs on a legacy class/phrase data model with no connection to the
- * current MongoDB-backed students), so `evalData` is always `{}` here now.
- * Rather than leave every diagnostic `unclassified`, high-confidence patterns
- * are detected directly from the submitted/expected answer pair — see
- * `classifyErrorType` in `errorClassification.ts`. Nothing here is guessed:
- * a shape that doesn't match a known pattern stays `unclassified` rather than
- * having a fabricated cause attached — a fabricated cause is indistinguishable
- * from a measured one once it is downstream (FLN #459).
- */
-function readPipelineDetail(
-  evalData: any,
-  questions: Question[],
-  answers: { [questionId: string]: string }
-): {
-  rootCauses?: EvaluationReport['rootCauses'];
-  levelsFailed?: number[];
-  prerequisitesToCheck?: string[];
-  performanceByDifficulty?: EvaluationReport['performanceByDifficulty'];
-} {
-  const norm = (value: unknown) => String(value ?? '').trim().toLowerCase();
-  const rawCauses: any[] = Array.isArray(evalData?.root_causes) ? evalData.root_causes : [];
-
-  // Per-question causes, where the pipeline produced them.
-  const keyed = rawCauses.filter(c => c && (c.question_id || c.questionId));
-  let rootCauses: EvaluationReport['rootCauses'] = keyed.map(c => {
-    const questionId = String(c.question_id ?? c.questionId);
-    const question = questions.find(q => q.question_id === questionId);
-    return {
-      questionId,
-      error: String(c.error ?? answers?.[questionId] ?? ''),
-      topic: String(c.topic ?? question?.topic ?? 'Unclassified'),
-      flnLevel: Number(c.fln_level ?? c.flnLevel ?? question?.source_level ?? 0),
-      errorType: String(c.error_type ?? c.errorType ?? 'unclassified'),
-      analysis: String(c.analysis ?? '')
-    };
-  });
-
-  if (rootCauses.length === 0) {
-    // A real pipeline verdict (when one exists) always wins over the local
-    // classifier — this is the fallback for the case that's true today,
-    // where evalData is always {} because nothing wires it in (FLN #458).
-    const overallType = evalData?.error_type ? String(evalData.error_type) : null;
-    const overallAnalysis = evalData?.root_cause ? String(evalData.root_cause) : '';
-    rootCauses = questions
-      .filter(q => norm(answers?.[q.question_id]) !== norm(q.answer))
-      .map(q => ({
-        questionId: q.question_id,
-        error: String(answers?.[q.question_id] ?? ''),
-        topic: q.topic || 'Unclassified',
-        flnLevel: Number(q.source_level ?? 0),
-        errorType: overallType ?? classifyErrorType(answers?.[q.question_id], q.answer, q),
-        analysis: overallAnalysis
-      }));
-  }
-
-  // Measured from the paper when the pipeline reported no breakdown of its own.
-  let performanceByDifficulty: EvaluationReport['performanceByDifficulty'] =
-    evalData?.performance_by_difficulty && typeof evalData.performance_by_difficulty === 'object'
-      ? evalData.performance_by_difficulty
-      : undefined;
-  if (!performanceByDifficulty) {
-    const tally: NonNullable<EvaluationReport['performanceByDifficulty']> = {};
-    for (const q of questions) {
-      const difficulty = q.difficulty || 'medium';
-      const cell = tally[difficulty] ?? { attempted: 0, correct: 0 };
-      cell.attempted++;
-      if (norm(answers?.[q.question_id]) === norm(q.answer)) cell.correct++;
-      tally[difficulty] = cell;
-    }
-    if (Object.keys(tally).length > 0) performanceByDifficulty = tally;
-  }
-
-  return {
-    rootCauses: rootCauses.length > 0 ? rootCauses : undefined,
-    levelsFailed: Array.isArray(evalData?.levels_failed)
-      ? evalData.levels_failed.map((n: any) => Number(n)).filter((n: number) => Number.isFinite(n))
-      : undefined,
-    prerequisitesToCheck: Array.isArray(evalData?.prerequisites_to_check)
-      ? evalData.prerequisites_to_check.map((p: any) => String(p))
-      : undefined,
-    performanceByDifficulty
-  };
+  const pub: Record<string, unknown> = { ...s };
+  for (const field of LEGACY_IDENTITY_FIELDS) delete pub[field];
+  return pub as unknown as PublicStudent;
 }
 
 export function registerStudentRoutes(app: express.Express) {
@@ -139,19 +57,26 @@ export function registerStudentRoutes(app: express.Express) {
           : DEFAULT_LIMIT);
 
     // server-side role scoping
-    let schoolScope: string | undefined;
+    let schoolScope: string | string[] | undefined;
     if (user.role === UserRole.TEACHER || user.role === UserRole.SCHOOL) {
       schoolScope = user.schoolId;
+    } else if (user.role === UserRole.ADMIN || user.role === UserRole.DISTRICT_ADMIN || user.role === UserRole.BLOCK_ADMIN) {
+      // A state, district or block admin sees only the schools of their own area
+      // (FLN #737); an account with no area code sees none.
+      const inArea = (await dbStore.getSchools()).filter(sc => adminAreaIncludesSchool(user, sc)).map(sc => sc.id);
+      if (inArea.length === 0) {
+        res.set('X-Total-Count', '0');
+        return res.json([]);
+      }
+      schoolScope = inArea;
     }
 
     // server-side search: `?q=foo` does a case-insensitive substring
-    // match across the same six fields the Aadhaar Reveal panel
-    // previously filtered in-browser. Without this, the panel
-    // would have to download the full roster to do a client-side
-    // filter, which is what made the panel hang on the 86,400-row
-    // payload. We deliberately allow callers to skip the search by
-    // passing `?q=` (empty) so the same handler powers both the
-    // paged roster and the search.
+    // match across the roster fields. Without this the client would have to
+    // download the full roster to filter in-browser, which hangs on a large
+    // payload. We deliberately allow callers to skip the search by passing
+    // `?q=` (empty) so the same handler powers both the paged roster and the
+    // search.
     const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const search = rawQ.toLowerCase();
 
@@ -162,7 +87,7 @@ export function registerStudentRoutes(app: express.Express) {
     // descending sort matches the same intent.
     const sort = String(req.query.sort ?? 'latest');
 
-    const opts: { limit?: number; offset?: number; schoolId?: string; sort?: 'latest'; q?: string } = {
+    const opts: { limit?: number; offset?: number; schoolId?: string | string[]; sort?: 'latest'; q?: string } = {
       offset: requestedOffset,
     };
     if (limit > 0) opts.limit = limit;
@@ -183,22 +108,14 @@ export function registerStudentRoutes(app: express.Express) {
       ? students.filter(s => user.assignedSchools?.includes(s.schoolId))
       : students;
 
-    // Mask Aadhar for non-Superadmins (§13.2 R-6); strip vault references
-    // for everyone (Phase 2 hardening).
-    const masked = filtered.map(s => {
-      const pub = toPublicStudent(s);
-      if (user.role !== UserRole.SUPERADMIN) {
-        pub.aadharMasked = 'XXXX-XXXX-' + String(pub.aadharMasked || '').slice(-4);
-      }
-      return pub;
-    });
+    const masked = filtered.map(s => toPublicStudent(s));
 
     // total count (for client-side pagination headers). When a search
     // is active we count the full match set via the same query, so the
     // panel can show "Page 1 of N matching 'foo'" with the right N.
     // Done in the DB (not from `masked.length`) because masked only
     // holds the current page.
-    const countOpts: { schoolId?: string; q?: string } = {};
+    const countOpts: { schoolId?: string | string[]; q?: string } = {};
     if (schoolScope) countOpts.schoolId = schoolScope;
     if (search) countOpts.q = rawQ;
     const total = await dbStore.countStudents(countOpts);
@@ -233,6 +150,46 @@ export function registerStudentRoutes(app: express.Express) {
     res.json({ locks: map });
   });
 
+  // Per-concept feedback report for a student and cycle (Issue #846)
+  app.get('/api/students/:id/feedback', async (req, res) => {
+    const user = getAuthUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+    if (user.isBanned) {
+      return res.status(403).json({ error: 'Account suspended.' });
+    }
+
+    const cycleParam = typeof req.query.cycle === 'string' ? req.query.cycle.trim() : '';
+    if (!(CYCLE_NAMES as readonly string[]).includes(cycleParam)) {
+      return res.status(400).json({ error: `cycle must be one of: ${CYCLE_NAMES.join(', ')}` });
+    }
+
+    const studentId = req.params.id?.trim();
+    if (!studentId) {
+      return res.status(400).json({ error: 'Student id is required.' });
+    }
+
+    try {
+      const student = await dbStore.getStudentById(studentId);
+      if (!student) return res.status(404).json({ error: 'Student not found.' });
+      if (!(await canAccessStudent(user, student))) {
+        return res.status(403).json({ error: 'Forbidden.' });
+      }
+
+      const report = await buildFeedbackReport(
+        student.id,
+        cycleParam as typeof CYCLE_NAMES[number],
+        { student },
+      );
+      return res.json(report);
+    } catch (error: any) {
+      if (error instanceof FeedbackScopeError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      console.error('[Feedback] report generation failed:', error?.message || error);
+      return res.status(500).json({ error: 'Could not generate feedback report.' });
+    }
+  });
+
   // Get or generate student's assigned 10-question FLN paper from MongoDB Atlas (Class 2: Levels 22 to 31)
   app.get('/api/students/:id/diagnostic-paper', async (req, res) => {
     const user = getAuthUser(req);
@@ -246,13 +203,9 @@ export function registerStudentRoutes(app: express.Express) {
     const canSeeGuardianPII = (role: UserRole) =>
       role === UserRole.SUPERADMIN || role === UserRole.SCHOOL || role === UserRole.TEACHER;
 
-    // Mask Aadhar for non-Superadmins (§13.2 R-6); redact guardian contact/address similarly.
-    // Vault references are stripped for every role (Phase 2 hardening).
+    // Redact guardian contact/address for roles that do not need them.
     const maskedStudents = students.map(s => {
       const masked = toPublicStudent(s);
-      if (user.role !== UserRole.SUPERADMIN) {
-        masked.aadharMasked = 'XXXX-XXXX-' + String(masked.aadharMasked || '').slice(-4);
-      }
       if (!canSeeGuardianPII(user.role)) {
         delete masked.guardianContact;
         delete masked.address;
@@ -262,7 +215,7 @@ export function registerStudentRoutes(app: express.Express) {
 
     let scoped: typeof maskedStudents;
     if (user.role === UserRole.SUPERADMIN) {
-      // Superadmins keep full mask + guardian PII, but never vault references.
+      // Superadmins keep guardian PII.
       scoped = students.map(s => toPublicStudent(s));
     } else if (user.role === UserRole.SCHOOL || user.role === UserRole.TEACHER) {
       scoped = maskedStudents.filter(s => s.schoolId === user.schoolId);
@@ -316,9 +269,8 @@ export function registerStudentRoutes(app: express.Express) {
   async function createStudentFromData(
     data: Record<string, any>,
     actingUser: { id: string; email: string; role: UserRole; schoolId?: string; assignedSchools?: string[] },
-    existingAadhars: Set<string>,
   ): Promise<{ student: Student } | { error: string }> {
-    const { name, classGroup, section, aadharNumber, dob, gender,
+    const { name, classGroup, section, dob, gender,
       guardianName, guardianRelation, guardianContact, address,
       bloodGroup, disabilityStatus, midDayMealBeneficiary, busRoute, siblingsInSchool } = data;
 
@@ -347,8 +299,8 @@ export function registerStudentRoutes(app: express.Express) {
     }
 
     // Required field check (mirrors issue.txt: name, class, dob, ID card)
-    if (!name || !classGroup || !section || !aadharNumber || !schoolId) {
-      return { error: 'Missing required fields: name, classGroup, section, aadharNumber' + (!schoolId ? ', schoolId' : '') };
+    if (!name || !classGroup || !section || !schoolId) {
+      return { error: 'Missing required fields: name, classGroup, section' + (!schoolId ? ', schoolId' : '') };
     }
 
     // classGroup must match enum (issue.txt: "class must match the existing classGroup enum")
@@ -374,60 +326,6 @@ export function registerStudentRoutes(app: express.Express) {
       if (!Number.isFinite(age) || age < 1 || age > 20) {
         return { error: 'age must be a number 1–20 when dob is not provided.' };
       }
-    }
-
-    // Aadhaar uniqueness + tokenization — the raw 12-digit Aadhaar is never
-    // stored in MongoDB. We send it to the in-process Aadhaar Vault
-    // (backend/src/modules/vault/) and persist only a mask, an opaque token,
-    // and the vault's deterministic identity id (see ../aadhaarVault.ts).
-    const rawAadhar = String(aadharNumber).replace(/[^0-9]/g, '');
-    if (!/^[0-9]{12}$/.test(rawAadhar)) {
-      return { error: 'Invalid Aadhaar number. Expected 12 digits.' };
-    }
-    const aadhaarMask = formatAadhaarMask(rawAadhar);
-    // Intra-batch dedup (caller pre-seeds `existingAadhars` with the
-    // input rows' raw + masked Aadhaars). Cheap Set check, no DB hit.
-    if (existingAadhars.has(rawAadhar) || existingAadhars.has(aadhaarMask)) {
-      return { error: 'A student with this Aadhaar / ID number is already registered.' };
-    }
-    // School-scoped DB check. Scoped to the same school so a volunteer's
-    // submission is rejected only when a same-school student already
-    // carries the mask. Cross-school collisions with the seed are
-    // expected (86,400 seed students over 1,440 schools fully saturate
-    // the 4-digit suffix space ~8.6×) and are NOT rejections; the
-    // vault identity check below is the actual re-registration guard.
-    const schoolAadhars = await dbStore.getExistingAadharsInSchool(
-      schoolId, [rawAadhar, aadhaarMask],
-    );
-    if (schoolAadhars.has(rawAadhar) || schoolAadhars.has(aadhaarMask)) {
-      return { error: 'A student with this Aadhaar / ID number is already registered.' };
-    }
-
-    // Tokenize through the Aadhaar Vault. If the vault is unavailable the
-    // registration fails cleanly rather than persisting a plaintext Aadhaar.
-    let tokenized: AadhaarVaultTokenizeResult;
-    try {
-      tokenized = await tokenizeAadhaar(rawAadhar, {
-        email: actingUser.email,
-        requestId: `fln-student-create-${Date.now()}`,
-      });
-    } catch (err: any) {
-      // Phase 2 hardening: VaultError carries a stable code + HTTP-ish status
-      // for precise diagnosis. Messages never contain raw Aadhaar or tokens.
-      console.error(
-        'Aadhaar vault tokenization error:',
-        `code=${err?.code ?? 'UNKNOWN'}`,
-        `status=${err?.status ?? 'n/a'}`,
-        err?.message || err,
-      );
-      return { error: 'Aadhaar tokenization failed. Please try again later.' };
-    }
-    // Deterministic duplicate check against the vault identity id. This is
-    // what catches a re-registration of the same Aadhaar even after the raw
-    // number has been removed from the collection.
-    const dupByIdentity = ((await dbStore.getExistingAadhaarIdentityIds([tokenized.identityId])).size ?? 0) > 0;
-    if (dupByIdentity) {
-      return { error: 'A student with this Aadhaar / ID number is already registered.' };
     }
 
     // Derive the clean numeric display ID (#184) from the school's geo hierarchy
@@ -464,9 +362,6 @@ export function registerStudentRoutes(app: express.Express) {
       currentLevel: null,
       currentSubLevel: null,
       targetLevel: null,
-      aadharMasked: aadhaarMask,
-      aadhaarTokenId: tokenized.token,
-      aadhaarIdentityId: tokenized.identityId,
       levelHistory: [],
       streak: 0,
     };
@@ -485,9 +380,6 @@ export function registerStudentRoutes(app: express.Express) {
     // exists now so class-tabs, bulk-diagnostic authorization, etc. all
     // work for this student's class going forward.
     await dbStore.ensureClassExists(schoolId, trimmedClassGroup, trimmedSection, actingUser.id);
-    // Track in-memory so bulk operations detect intra-batch duplicates too
-    existingAadhars.add(rawAadhar);
-    existingAadhars.add(aadhaarMask);
     return { student: newStudent };
   }
 
@@ -503,15 +395,9 @@ export function registerStudentRoutes(app: express.Express) {
       return res.status(403).json({ error: 'Forbidden.' });
     }
 
-    // `existingAadhars` here is for INTRA-BATCH dedup only — empty
-    // for a single-row POST. The school-scoped DB check is done
-    // inside `createStudentFromData` after the schoolId is resolved.
-    const existingAadhars = new Set<string>();
-
     const result = await createStudentFromData(
       { ...req.body, schoolId: req.body.schoolId || user.schoolId },
       user,
-      existingAadhars,
     );
 
     if ('error' in result) return res.status(400).json({ error: result.error });
@@ -530,7 +416,7 @@ export function registerStudentRoutes(app: express.Express) {
     });
 
     // Response hygiene: the creation response carries the same public shape
-    // as GET /api/students — no vault references on the wire.
+    // as GET /api/students.
     res.json(toPublicStudent(result.student));
   });
 
@@ -556,18 +442,6 @@ export function registerStudentRoutes(app: express.Express) {
       return res.status(400).json({ error: 'Maximum 500 rows per request.' });
     }
 
-    // `existingAadhars` is for INTRA-BATCH dedup — pre-seeded with
-    // every row's raw + mask, but for each iteration the current
-    // row's entry is removed before the helper runs and re-added
-    // after, so the helper's check never self-matches the row being
-    // processed. The school-scoped DB check lives inside
-    // `createStudentFromData` and is per-row.
-    const aadharsInBatch = rows.flatMap(r => {
-      const raw = String(r.aadharNumber).replace(/[^0-9]/g, '');
-      return raw ? [raw, formatAadhaarMask(raw)] : [];
-    });
-    const existingAadhars = new Set<string>(aadharsInBatch);
-
     const results: {
       row: number; status: 'created' | 'failed'; name?: string; id?: string; reason?: string;
     }[] = [];
@@ -582,19 +456,7 @@ export function registerStudentRoutes(app: express.Express) {
         schoolId: rowData.schoolId || user.schoolId,
       };
 
-      // Stash the current row's Aadhaars out of the batch set so
-      // the helper's intra-batch check doesn't self-match the row
-      // being processed. We re-add after the call so a later row
-      // with the same Aadhaar still gets the batch-dup error.
-      const rowRaw = String(rowData.aadharNumber).replace(/[^0-9]/g, '');
-      const rowMask = rowRaw ? formatAadhaarMask(rowRaw) : '';
-      const wasInSetRaw = existingAadhars.delete(rowRaw);
-      const wasInSetMask = rowMask ? existingAadhars.delete(rowMask) : false;
-
-      const outcome = await createStudentFromData(enriched, user, existingAadhars);
-
-      if (wasInSetRaw) existingAadhars.add(rowRaw);
-      if (wasInSetMask) existingAadhars.add(rowMask);
+      const outcome = await createStudentFromData(enriched, user);
 
       if ('error' in outcome) {
         failed++;
@@ -629,7 +491,7 @@ export function registerStudentRoutes(app: express.Express) {
     const { currentLevel, currentSubLevel, targetLevel, levelHistory } = req.body;
     const student = await dbStore.getStudentById(req.params.id);
     if (!student) return res.status(404).json({ error: 'Student not found.' });
-    if (!canAccessStudent(user, student)) return res.status(403).json({ error: 'Forbidden.' });
+    if (!(await canAccessStudent(user, student))) return res.status(403).json({ error: 'Forbidden.' });
 
     await dbStore.updateStudent(student.id, {
       currentLevel: currentLevel !== null && currentLevel !== undefined ? Number(currentLevel) : null,
@@ -650,7 +512,7 @@ export function registerStudentRoutes(app: express.Express) {
 
     const student = await dbStore.getStudentById(req.params.id);
     if (!student) return res.status(404).json({ error: 'Student not found.' });
-    if (!canAccessStudent(user, student)) return res.status(403).json({ error: 'Forbidden.' });
+    if (!(await canAccessStudent(user, student))) return res.status(403).json({ error: 'Forbidden.' });
 
     const {
       gender, dob, guardianName, guardianRelation, guardianContact, address,
@@ -683,7 +545,7 @@ export function registerStudentRoutes(app: express.Express) {
 
     const student = await dbStore.getStudentById(req.params.id);
     if (!student) return res.status(404).json({ error: 'Student not found.' });
-    if (!canAccessStudent(user, student)) return res.status(403).json({ error: 'Forbidden.' });
+    if (!(await canAccessStudent(user, student))) return res.status(403).json({ error: 'Forbidden.' });
 
     // Parse class number from classGroup (e.g. "Class 2" -> 2)
     const classMatch = student.classGroup.match(/\d+/);
@@ -713,12 +575,19 @@ export function registerStudentRoutes(app: express.Express) {
       const startLevel = (classNumber - 1) * 12 + 1;
       questions = [];
       for (let lvl = startLevel; lvl < startLevel + 8; lvl++) {
-        const lvlQuestions = generateQuestionsForLevel(Math.min(lvl, 108), 0);
+        let lvlQuestions: Question[];
+        try {
+          lvlQuestions = await generateQuestionsForLevel(Math.min(lvl, LEVEL_COUNT), 0);
+        } catch (levelErr) {
+          // A level with no written questions is skipped in this mock; a real error is not hidden.
+          if (levelErr instanceof NoApprovedContentError) continue;
+          throw levelErr;
+        }
         lvlQuestions.forEach(q => {
           questions.push({
             ...q,
             question_id: `DIAG_${lvl}_${q.question_id}`,
-            source_level: Math.min(lvl, 108)
+            source_level: Math.min(lvl, LEVEL_COUNT)
           });
         });
       }
@@ -726,7 +595,7 @@ export function registerStudentRoutes(app: express.Express) {
     }
 
     res.json({
-      student,
+      student: toPublicStudent(student),
       diagnosticPaper: {
         id: 'diag_' + student.id + '_' + Date.now(),
         studentId: student.id,
@@ -775,6 +644,18 @@ export function registerStudentRoutes(app: express.Express) {
   // typed on the verification screen, or uploaded as a JSON answer map — and in
   // the response shape each screen reads. One handler, so the grading rules
   // cannot drift apart between them.
+  // The paper printed for a child is the one stored on the student when it was
+  // generated. Results are graded against exactly that. Going through
+  // getStudentAssignedQuestions alone would discard it whenever its questions
+  // carry no conceptId (the printed class paper) and quietly use a different,
+  // freshly generated paper.
+  const resolvePrintedPaper = async (student: Student, classNumber: number): Promise<Question[]> => {
+    const printed = student.assignedDiagnosticQuestions;
+    return Array.isArray(printed) && printed.length > 0
+      ? printed
+      : await dbStore.getStudentAssignedQuestions(student.id, classNumber);
+  };
+
   const submitDiagnostic = (mode: 'diagnostic' | 'baseline') => async (req: express.Request, res: express.Response) => {
     const user = getAuthUser(req);
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
@@ -783,9 +664,11 @@ export function registerStudentRoutes(app: express.Express) {
     // caller sends answers alone, and `answers` is re-keyed from positional
     // ids ("Q1".."Qn") to real question ids before grading.
     let { questions, answers } = req.body;
+    // Only set by POST /diagnostic/results (hand-marked sheet), never by a client scan.
+    const teacherMarks: Record<string, string> | undefined = (req as any).teacherMarks;
     const student = await dbStore.getStudentById(req.params.id);
     if (!student) return res.status(404).json({ error: 'Student not found.' });
-    if (!canAccessStudent(user, student)) return res.status(403).json({ error: 'Forbidden.' });
+    if (!(await canAccessStudent(user, student))) return res.status(403).json({ error: 'Forbidden.' });
 
     // Parse class number from classGroup (e.g. "Class 2" -> 2)
     const classMatch = student.classGroup.match(/\d+/);
@@ -798,7 +681,7 @@ export function registerStudentRoutes(app: express.Express) {
     // sending it back would let a client decide what "correct" means. Callers
     // that already pass `questions` (the diagnostic workflow) are unaffected.
     if (!Array.isArray(questions) || questions.length === 0) {
-      questions = await dbStore.getStudentAssignedQuestions(student.id, classNumber);
+      questions = await resolvePrintedPaper(student, classNumber);
     }
     if (!Array.isArray(questions) || questions.length === 0) {
       return res.status(400).json({ error: 'No diagnostic paper is on file for this student.' });
@@ -820,7 +703,7 @@ export function registerStudentRoutes(app: express.Express) {
         positional[key] = String(value);
         continue;
       }
-      const posMatch = /^Q(\d+)$/i.exec(key.trim());
+      const posMatch = /^q_?(\d+)$/i.exec(key.trim());
       const q = posMatch ? questions[parseInt(posMatch[1], 10) - 1] : undefined;
       if (q) {
         positional[q.question_id] = String(value);
@@ -845,7 +728,7 @@ export function registerStudentRoutes(app: express.Express) {
               positional[key] = String(value);
               continue;
             }
-            const posMatch = /^Q(\d+)$/i.exec(key.trim());
+            const posMatch = /^q_?(\d+)$/i.exec(key.trim());
             const q = posMatch ? akQuestions[parseInt(posMatch[1], 10) - 1] : undefined;
             if (q) {
               positional[q.question_id || q.qid || ''] = String(value);
@@ -868,7 +751,7 @@ export function registerStudentRoutes(app: express.Express) {
     }
     if (Object.keys(positional).length === 0) {
       return res.status(400).json({
-        error: `None of the ${Object.keys(answers).length} answer key(s) match this student's paper. Expected question ids like "${questions[0].question_id}" or positions "Q1".."Q${questions.length}".`
+        error: `None of the ${Object.keys(answers).length} answer key(s) match this student's paper. Expected question ids like "${questions[0].question_id}" or positions "Q1".."Q${questions.length}" (also "q_1".."q_${questions.length}").`
       });
     }
     if (remapped > 0) console.log(`[baseline] remapped ${remapped} positional answer key(s) for ${student.id}`);
@@ -884,6 +767,8 @@ export function registerStudentRoutes(app: express.Express) {
     const existingReports = await dbStore.getEvaluationReports();
     const existingReport = existingReports.find(r =>
       r.worksheetId === 'diagnostic' && r.studentId === student.id && r.timestamp.startsWith(dateStr)
+      // A "next paper" built today is a different paper from the earlier diagnostic, not a retry of it.
+      && (r.paperId ?? null) === (student.assignedPaperId ?? null)
     );
     if (existingReport) {
       if (mode === 'baseline') {
@@ -896,11 +781,67 @@ export function registerStudentRoutes(app: express.Express) {
         });
       }
       return res.json({
-        student,
+        student: toPublicStudent(student),
         evaluation: { score: existingReport.score, recommendedLevel: existingReport.recommendedLevel, narrative: existingReport.narrative },
         report: existingReport,
         alreadySubmitted: true
       });
+    }
+
+    // Issue #366 — OCR review gate (V0.1 Step 5): never score an uncertain
+    // extraction silently. When the caller tells us which scan produced these
+    // answers, refuse to grade until every low-confidence/ambiguous response
+    // has been reviewed. Callers that send no scanSubmissionId (manual entry,
+    // legacy clients, old submissions) are unaffected.
+    //
+    // Deliberately keyed on the scan's own id, NOT on studentId: a child can
+    // have an unrelated pending scan, which must not block a typed submission.
+    const scanSubmissionId = typeof req.body?.scanSubmissionId === 'string'
+      ? req.body.scanSubmissionId.trim()
+      : '';
+    if (scanSubmissionId) {
+      const scan = await dbStore.getScanSubmissionById(scanSubmissionId);
+      if (!scan) {
+        return res.status(404).json({
+          error: 'Scan submission not found.',
+          code: 'SCAN_NOT_FOUND',
+          scanSubmissionId
+        });
+      }
+      // The scan must belong to the student being scored. A bulk sheet may
+      // legitimately have no studentId; in that case fall back to the student's
+      // school so a scan can never be attached to an unrelated child by id.
+      if (scan.studentId) {
+        if (scan.studentId !== student.id) {
+          return res.status(403).json({
+            error: 'This scan belongs to a different student.',
+            code: 'SCAN_STUDENT_MISMATCH',
+            scanSubmissionId
+          });
+        }
+      } else if (scan.schoolId && student.schoolId && scan.schoolId !== student.schoolId) {
+        return res.status(403).json({
+          error: 'This scan belongs to a different school.',
+          code: 'SCAN_STUDENT_MISMATCH',
+          scanSubmissionId
+        });
+      }
+
+      // Block only genuinely-uncertain, not-yet-reviewed answers. A pending
+      // high-confidence answer (requiresReview === false), or one already
+      // reviewed/corrected, is safe to score.
+      const responses = await dbStore.getExtractedResponses({ scanSubmissionId });
+      const pendingReview = responses
+        .filter(r => r.reviewState === 'pending' && r.requiresReview === true)
+        .map(r => ({ questionId: r.questionId, pageNumber: r.pageNumber }));
+      if (pendingReview.length > 0) {
+        return res.status(409).json({
+          error: `This scan has ${pendingReview.length} answer(s) awaiting review before scoring.`,
+          code: 'SCAN_REVIEW_REQUIRED',
+          scanSubmissionId,
+          pendingReview
+        });
+      }
     }
 
     // Variables assigned by the scoring block below. Declared here (function
@@ -946,7 +887,12 @@ export function registerStudentRoutes(app: express.Express) {
         // handwriting, and "07" vs "7" is notation rather than a wrong
         // answer. Getting this wrong does not just lose a mark, it lowers
         // the child's placement. See backend/src/answerMatching.ts.
-        isCorrect: answersMatch(answers[q.question_id], q.answer),
+        // A teacher's mark is final when results were entered by hand. Some
+        // printed question types (group-circle, fill-number) carry no stored
+        // answer, so comparing a typed answer to it could never score them.
+        isCorrect: teacherMarks
+          ? teacherMarks[q.question_id] === 'correct'
+          : answersMatch(answers[q.question_id], q.answer) || matchesChoiceLetter(answers[q.question_id], q),
         sourceLevel: Number.isFinite(srcLevel) ? srcLevel : NaN,
       };
     });
@@ -1000,6 +946,9 @@ export function registerStudentRoutes(app: express.Express) {
       // Capped at 59, not 93: worksheet generation still throws UnknownLevelError above 59.
       const maxLevel = Math.max(0, ...assessedLevels);
       recommendedLevel = Math.min(59, maxLevel + 1);
+      // Skip levels an earlier diagnostic already showed the child knows; stop at the
+      // next level that failed or was never checked.
+      recommendedLevel = await levelAfterPass(student.id, recommendedLevel, new Date().toISOString());
     }
     pipelineDetail = readPipelineDetail({}, questions, answers);
     narrative = `Determined locally: student solved ${score}/${questions.length} questions correctly. Placed at Level ${recommendedLevel} using Weakest-Level Mapping.`;
@@ -1129,16 +1078,30 @@ export function registerStudentRoutes(app: express.Express) {
       levelHistory
     });
 
-    // Concept mastery by broad topic band. Coarse (four fixed bands keyed to
-    // recommendedLevel thresholds) rather than derived from which questions
-    // were actually missed — a real per-topic breakdown needs #413's error
-    // clustering, not something to fake here in the meantime.
-    const conceptMastery: { [topic: string]: "Strong" | "Needs Practice" | "Satisfactory" } = {
-      'Number Sense': recommendedLevel >= 15 ? 'Strong' : 'Needs Practice',
-      'Shapes': recommendedLevel >= 25 ? 'Strong' : 'Needs Practice',
-      'Fractions': recommendedLevel >= 35 ? 'Strong' : 'Needs Practice',
-      'Operations': recommendedLevel >= 12 ? 'Strong' : 'Needs Practice'
-    };
+    // Concept mastery per strand, from how the student actually did on this
+    // paper's questions in that strand: >= 80% correct is Strong, >= 60% is
+    // Satisfactory, anything lower is Needs Practice. (It used to compare
+    // recommendedLevel against four fixed thresholds that every class's level
+    // range now exceeds, so every strand came out Strong regardless of score —
+    // #577.)
+    const strandOf = (r: (typeof questionResults)[number]) =>
+      CURRICULUM_MAPPING[r.sourceLevel]?.strand
+      || (r.q.conceptId ? describeConcept(r.q.conceptId)?.strand : undefined)
+      || r.q.topic
+      || 'General Mathematics';
+    const strandOutcomes = new Map<string, { correct: number; total: number }>();
+    for (const r of questionResults) {
+      const strand = strandOf(r);
+      const o = strandOutcomes.get(strand) ?? { correct: 0, total: 0 };
+      o.total += 1;
+      if (r.isCorrect) o.correct += 1;
+      strandOutcomes.set(strand, o);
+    }
+    const conceptMastery: { [topic: string]: "Strong" | "Needs Practice" | "Satisfactory" } = {};
+    for (const [strand, { correct, total }] of strandOutcomes) {
+      const pct = total > 0 ? (correct / total) * 100 : 0;
+      conceptMastery[strand] = pct >= 80 ? 'Strong' : pct >= 60 ? 'Satisfactory' : 'Needs Practice';
+    }
 
     // Persist what the child actually wrote, alongside the verdict.
     //
@@ -1224,24 +1187,19 @@ export function registerStudentRoutes(app: express.Express) {
 
     // A concept counts as failed only when the student got none of its
     // questions right. Per-question correctness is the only source of truth
-    // here — deliberately NOT the heuristic conceptMastery above, which is
-    // derived from recommendedLevel thresholds and can flag a concept as weak
-    // even when every question was answered correctly.
+    // here — conceptMastery above is per strand, which is coarser than the
+    // per-concept grouping a failed concept needs.
     const failedConceptIds: string[] = [];
     for (const [conceptId, { correct }] of conceptOutcomes) {
       if (correct === 0) failedConceptIds.push(conceptId);
     }
 
-    // Override conceptMastery for the PASS case. The level-threshold heuristic
-    // above would otherwise mark every strand as "Needs Practice" because the
-    // student is placed at Level 2 — which directly contradicts the
-    // demonstrated mastery.
+    // PASS case: every strand on the paper is Strong. Per-strand scoring
+    // already gives 100% everywhere here; this keeps the guarantee explicit
+    // and uses the same strandOf() so the keys always match.
     if (allCorrect) {
       for (const r of questionResults) {
-        const cfg = CURRICULUM_MAPPING[r.q.source_level || 0];
-        if (cfg?.strand) {
-          conceptMastery[cfg.strand] = 'Strong';
-        }
+        conceptMastery[strandOf(r)] = 'Strong';
       }
     }
 
@@ -1254,7 +1212,7 @@ export function registerStudentRoutes(app: express.Express) {
     //
     //   question result (correct / incorrect, from the submitted answers)
     //     -> q.conceptId          (skip the question when absent)
-    //     -> CONCEPT_PREREQUISITES (Research/fln_level_networks.md, prereq edges only)
+    //     -> CONCEPT_PREREQUISITES (Research/02-93-levels/framework-build/fln_level_networks.md, prereq edges only)
     //     -> prerequisiteLearningPath
     //
     // There is no level-number arithmetic, no topic/subtopic string matching and
@@ -1404,6 +1362,7 @@ export function registerStudentRoutes(app: express.Express) {
       id: 'rep_diag_' + Date.now(),
       studentId: student.id,
       worksheetId: 'diagnostic',
+      ...(student.assignedPaperId ? { paperId: student.assignedPaperId } : {}),
       score,
       totalQuestions: questions.length,
       conceptMastery,
@@ -1422,6 +1381,10 @@ export function registerStudentRoutes(app: express.Express) {
       ...(reasoning ? { reasoning } : {}),
     };
 
+    // Count this paper against the child's levels before it is saved: what they missed becomes pending
+    // (or stays pending), what they now have fully right is cleared.
+    await recordLevelResults(student, passedLevels, failedLevels, report.timestamp);
+
     await dbStore.addEvaluationReport(report);
     invalidateFingerprintCache();
 
@@ -1431,8 +1394,9 @@ export function registerStudentRoutes(app: express.Express) {
       console.error('[archetype] Failed to assign student to misconception archetype:', error);
     }
 
-    // Fire-and-forget: re-evaluate certification eligibility.
-    runCertificationEligibility(student);
+    // Issue #845: certification eligibility is NOT evaluated on diagnostic
+    // submissions. Only End-of-year worksheet submissions trigger it
+    // (see routes/evaluation.ts).
 
     await dbStore.addLog({
       id: 'log_' + Date.now(),
@@ -1460,9 +1424,68 @@ export function registerStudentRoutes(app: express.Express) {
       });
     }
 
-    res.json({ student, evaluation: { score, recommendedLevel, narrative }, report });
+    res.json({ student: toPublicStudent(student), evaluation: { score, recommendedLevel, narrative }, report });
   };
 
   app.post('/api/students/:id/diagnostic/submit', submitDiagnostic('diagnostic'));
   app.post('/api/students/:id/baseline/submit', submitDiagnostic('baseline'));
+
+  // ─── Results entry without a scanner ────────────────────────────────────────
+  // A teacher marks each question of the printed paper right, wrong or blank.
+  // The browser never sees the answer key: it only receives the questions to
+  // show, and the server turns the marks into answers before grading with the
+  // same pipeline as a scanned sheet (submitDiagnostic).
+  app.get('/api/students/:id/diagnostic/paper', async (req, res) => {
+    const user = getAuthUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+    const student = await dbStore.getStudentById(req.params.id);
+    if (!student) return res.status(404).json({ error: 'Student not found.' });
+    if (!(await canAccessStudent(user, student))) return res.status(403).json({ error: 'Forbidden.' });
+
+    const printed = student.assignedDiagnosticQuestions;
+    if (!Array.isArray(printed) || printed.length === 0) {
+      // The level is still useful: a child with a level can have a next paper built.
+      return res.status(404).json({ error: 'No worksheet has been generated for this student yet.', currentLevel: student.currentLevel ?? null });
+    }
+    res.json({
+      studentId: student.id,
+      name: student.name,
+      classGroup: student.classGroup,
+      currentLevel: student.currentLevel ?? null,
+      questions: printed.map((q, i) => ({
+        questionId: q.question_id,
+        number: i + 1,
+        prompt: String((q as any).question ?? (q as any).question_text ?? (q as any).text ?? ''),
+      })),
+    });
+  });
+
+  app.post('/api/students/:id/diagnostic/results', async (req, res) => {
+    const user = getAuthUser(req);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+    const student = await dbStore.getStudentById(req.params.id);
+    if (!student) return res.status(404).json({ error: 'Student not found.' });
+    if (!(await canAccessStudent(user, student))) return res.status(403).json({ error: 'Forbidden.' });
+
+    const printed = student.assignedDiagnosticQuestions;
+    if (!Array.isArray(printed) || printed.length === 0) {
+      return res.status(404).json({ error: 'No worksheet has been generated for this student yet.' });
+    }
+    const marks = req.body?.results;
+    if (!marks || typeof marks !== 'object') {
+      return res.status(400).json({ error: '`results` must map each question id to "correct", "wrong" or "blank".' });
+    }
+    const answers: Record<string, string> = {};
+    for (const q of printed) {
+      const mark = (marks as Record<string, unknown>)[q.question_id];
+      if (mark !== 'correct' && mark !== 'wrong' && mark !== 'blank') {
+        return res.status(400).json({ error: `Missing result for ${q.question_id}. Mark every question correct, wrong or blank.` });
+      }
+      // A wrong or blank mark is sent as an empty answer, which never matches.
+      answers[q.question_id] = mark === 'correct' ? String(q.answer ?? '') : '';
+    }
+    req.body = { answers };
+    (req as any).teacherMarks = marks;
+    return submitDiagnostic('diagnostic')(req, res);
+  });
 }

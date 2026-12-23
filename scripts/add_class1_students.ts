@@ -74,7 +74,6 @@ function buildClass1Batch(school: School) {
       currentLevel,
       currentSubLevel,
       targetLevel: Math.min(currentLevel + 1, 93),
-      aadharMasked: `XXXX-XXXX-${pad2(1000 + Math.floor(Math.random() * 9000))}`,
       levelHistory: [
         {
           level: currentLevel,

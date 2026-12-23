@@ -15,9 +15,9 @@ import { DISTRICT_NAMES, BLOCK_NAMES } from '../../constants';
 // the fetch on these avoids an up-to-86,400-record national payload on
 // screens that don't display any student data.
 const STUDENTS_NOT_NEEDED_PANELS = new Set([
-  'aadhaar_reveal',  // Panel does its own paged + debounced-server-search fetch; the up-to-86k-row firehose is unused.
   'users',
   'worksheet_templates',
+  'template_builder',
   'content',
   'system_settings',
 ]);

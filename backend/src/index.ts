@@ -33,21 +33,28 @@ import { registerSchoolRoutes } from './routes/schools';
 import { registerInterventionRoutes } from './routes/interventions';
 import { registerBestPracticeRoutes } from './routes/bestPractices';
 import { registerStudentRoutes } from './routes/students';
-import { registerAadhaarDetokenizeRoutes } from './routes/aadhaarDetokenize';
-import { registerMfaEnrollmentRoutes } from './routes/mfaEnrollment';
+import { registerNextPaperRoutes } from './routes/nextPaper';
+import { registerClassPaperRoutes } from './routes/classPaper';
+import { registerTemplateCheckRoutes } from './routes/templateChecks';
 import { registerWorksheetRoutes } from './routes/worksheets';
 import { registerEvaluationRoutes } from './routes/evaluation';
 import { registerAnalyticsRoutes } from './routes/analytics';
 import { registerQuestionLogicRoutes } from './routes/questionLogics';
 import { registerQuestionTemplateRoutes } from './routes/questionTemplates';
+import { registerLayoutTemplateRoutes } from './routes/layoutTemplates';
+import { registerDiagnosticPaperRoutes } from './routes/diagnosticPapers';
+import { registerScanTestRoutes } from './routes/scanTests';
+import { registerSvgLibraryRoutes } from './routes/svgLibrary';
 import { registerQuestionOptionRoutes } from './routes/questionOptions';
 import { registerDiagnosticBulkRoutes } from './routes/diagnosticBulk';
+import { registerScanSubmissionRoutes } from './routes/scanSubmissions';
 import { registerCertificationRoutes } from './routes/certification';
 import { registerMisconceptionRoutes } from './routes/misconceptions';
 import { registerCurriculumRoutes } from './routes/curriculum';
 import { registerQuestionBankRoutes } from './routes/questionBank';
 import { registerErrorTagsRoutes } from './routes/errorTags';
 import { registerObservationRoutes } from './routes/observations';
+import { registerSkillEvolutionRoutes } from './routes/skillEvolution';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
 import bcrypt from 'bcrypt';
@@ -76,29 +83,17 @@ process.on('uncaughtException', (err) => {
 //   1. Log the signal; ignore subsequent signals of the same kind so
 //      a double-tap does not race the in-flight drain.
 //   2. `server.close()` — stop accepting new connections, but allow
-//      in-flight HTTP requests (including any vault tokenize /
-//      step-up transactions) to finish naturally. Express's
+//      in-flight HTTP requests to finish naturally. Express's
 //      `app.listen` returns an `http.Server`; its `close` callback
 //      fires when every active socket has closed.
-//   3. `waitForVaultTransactionsDrain(DRAIN_TIMEOUT_MS)` — defensive
-//      barrier in case a future refactor moves a vault write out of
-//      the HTTP-request scope. With the current architecture this
-//      resolves instantly after step 2, but the explicit barrier
-//      makes the invariant ("Mongo is not closed mid-transaction")
-//      visible in the source.
-//   4. Close the Mongo client (if any). This is the *only* call that
-//      would orphan an in-flight transaction; doing it last means a
-//      SIGTERM never tears down a write that is mid-commit.
-//   5. `process.exit(0)` — explicit so the exit code is 0 even when
-//      the drain timed out (so a stuck transaction reports as a
-//      shutdown timeout in the logs, not as a non-zero exit that
-//      orchestrators like Kubernetes treat as a crash).
+//   3. Close the Mongo client (if any). Doing it last means a SIGTERM
+//      never tears down a write that is mid-commit.
+//   4. `process.exit(0)` — explicit so the exit code is 0.
 //
-// Hard timeout: if the drain + Mongo close takes longer than
+// Hard timeout: if the Mongo close takes longer than
 // `SHUTDOWN_HARD_TIMEOUT_MS`, the process exits with code 1 so a
 // wedged Mongo socket cannot hold the process open forever. The
 // exit code is logged so post-mortems can attribute the cause.
-const DRAIN_TIMEOUT_MS = 30_000;
 const SHUTDOWN_HARD_TIMEOUT_MS = 45_000;
 let shuttingDown = false;
 async function gracefulShutdown(signal: NodeJS.Signals, httpServer: import('http').Server | null) {
@@ -126,33 +121,7 @@ async function gracefulShutdown(signal: NodeJS.Signals, httpServer: import('http
       });
     }
 
-    // 3. Drain in-flight vault transactions (defensive; should be
-    //    a no-op because every vault write is awaited inside an
-    //    HTTP handler that server.close() already waited for).
-    try {
-      const {
-        getActiveVaultTransactionCount,
-        waitForVaultTransactionsDrain,
-      } = await import('./modules/vault');
-      const pending = getActiveVaultTransactionCount();
-      if (pending > 0) {
-        console.log(`[shutdown] waiting for ${pending} in-flight vault transaction(s) to complete`);
-      }
-      const drained = await waitForVaultTransactionsDrain(DRAIN_TIMEOUT_MS);
-      if (!drained) {
-        console.warn(
-          `[shutdown] vault transaction drain timed out after ${DRAIN_TIMEOUT_MS}ms; ` +
-            `${getActiveVaultTransactionCount()} still pending. Mongo will be closed anyway.`,
-        );
-      }
-    } catch (err) {
-      // Module import failed (build corruption?). The legacy HTTP
-      // path had nothing to drain either; the comment is kept so a
-      // post-mortem reading the code sees the same invariant.
-      console.warn('[shutdown] vault drain module not loadable:', err);
-    }
-
-    // 4. Close the Mongo client. Re-imports here so the static
+    // 3. Close the Mongo client. Re-imports here so the static
     //    closure above does not pin a stale client reference.
     const { mongoClient } = await import('./db');
     if (mongoClient) {
@@ -212,6 +181,7 @@ async function startServer() {
   console.log(`[competencyPrerequisites] prerequisite graph OK — ${prereqReport.totalConceptsWithPrerequisites} concepts, ${prereqReport.totalEdges} edges, 0 unknown ids, 0 cycles`);
 
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '100mb' }));
   app.use(express.urlencoded({ limit: '100mb', extended: true }));
 
@@ -239,24 +209,22 @@ registerStatsRoutes(app);
   registerClassRoutes(app);
 
   registerStudentRoutes(app);
-  // Admin Step-Up detokenization (Aadhaar Vault — see aadhaarDetokenize.ts).
-  registerAadhaarDetokenizeRoutes(app);
-  // Account-level MFA enrollment (Wave 2A — see mfaEnrollment.ts).
-  registerMfaEnrollmentRoutes(app);
-
-  // In-process vault module — the only path (Phase 7 deletion of the
-  // standalone Fastify+Postgres microservice is complete). Always wired;
-  // the module is built and its routes are mounted unconditionally.
-  const { registerVaultRoutes } = await import('./modules/vault');
-  await registerVaultRoutes(app);
+  registerNextPaperRoutes(app);
+  registerClassPaperRoutes(app);
+  registerTemplateCheckRoutes(app);
 
   registerEvaluationRoutes(app);
   registerWorksheetRoutes(app);
   registerAnalyticsRoutes(app);
   registerQuestionLogicRoutes(app);
   registerQuestionTemplateRoutes(app);
+  registerLayoutTemplateRoutes(app);
+  registerDiagnosticPaperRoutes(app);
+  registerScanTestRoutes(app);
+  registerSvgLibraryRoutes(app);
   registerQuestionOptionRoutes(app);
   registerDiagnosticBulkRoutes(app);
+  registerScanSubmissionRoutes(app);
   registerCertificationRoutes(app);
 
   // Read-only analysis over already-graded submissions: clusters a cohort on
@@ -266,6 +234,7 @@ registerStatsRoutes(app);
   registerQuestionBankRoutes(app);
   registerErrorTagsRoutes(app);
   registerObservationRoutes(app);
+  registerSkillEvolutionRoutes(app);
 
   // --- Intervention Tracking & Best Practices Repository ---
 
@@ -290,7 +259,14 @@ registerStatsRoutes(app);
       const vite = await createViteServer({
         root: path.resolve(ROOT_DIR, '..', 'frontend'),
         server: { middlewareMode: true, hmr: false },
-        appType: "spa"
+        appType: "spa",
+        // frontend/vite.config.ts proxies /api, /output and /worksheets to this
+        // server. Embedded here, that would forward requests back to ourselves
+        // in an endless loop, so drop the proxy and serve public/ directly.
+        plugins: [{
+          name: 'no-self-proxy',
+          config(config) { if (config.server) delete config.server.proxy; },
+        }],
       });
       app.use(vite.middlewares);
       console.log("[AI Studio] Vite development middleware mounted successfully");
@@ -321,4 +297,13 @@ registerStatsRoutes(app);
   process.on('SIGINT', () => { void gracefulShutdown('SIGINT', server); });
 }
 
-startServer();
+export { startServer };
+
+const isDirectRun =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]).toLowerCase() ===
+    path.resolve(fileURLToPath(import.meta.url)).toLowerCase();
+
+if (isDirectRun) {
+  startServer();
+}

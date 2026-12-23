@@ -1,10 +1,11 @@
+import type { ScanQualityResult } from '../scanQuality';
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
 import { randomUUID } from 'crypto';
 import { PDFDocument } from 'pdf-lib';
-import { dbStore, EvaluationReport, Student, AnswerSubmission, UserRole, CYCLE_NAMES, dedupeQuestionsById } from '../db';
+import { dbStore, EvaluationReport, Student, AnswerSubmission, UserRole, CYCLE_NAMES, dedupeQuestionsById, ScanSubmissionPageState, ScanProcessingStage } from '../db';
 import { getAuthUser, canAccessStudent } from '../auth';
 import { evaluateAIWorksheet } from '../gemini';
 import { PYTHON_BIN, AI_SERVICES_DIR } from '../config';
@@ -13,8 +14,19 @@ import { invalidateFingerprintCache } from './misconceptions';
 import { assignStudentToArchetype } from '../studentArchetypeService';
 import { CURRICULUM_MAPPING } from '../config/curriculumMap';
 import { directPrerequisites, describeConcept } from '../competencyPrerequisites';
+import { callVisionModel, visionProvider, visionModelName, visionLabel, visionEnvKey } from '../services/visionModel';
 import { analyzeScanQuality } from '../scanQuality';
 import { calculateStandardAdvancement } from '../gradeLevelCalculator';
+import { levelAfterPass } from '../services/levelProgression';
+import { computeRootCauseAnalysis } from '../rootCauseAnalysis';
+import { matchesChoiceLetter } from '../answerMatching';
+import { getCloudKey, runCloudOcrOnImage, setCloudKey } from '../services/sheetReader';
+
+/** Shown to the teacher when a scanned PDF cannot be opened. The technical reason goes to the server log only. */
+const UNREADABLE_PDF_MESSAGE =
+  'This PDF could not be read. Please scan the papers again, or save a new PDF, and upload that one.';
+
+const pagesLabel = (n: number) => `${n} ${n === 1 ? 'page' : 'pages'}`;
 
 export function registerEvaluationRoutes(app: express.Express) {
 
@@ -27,34 +39,30 @@ export function registerEvaluationRoutes(app: express.Express) {
   // once via POST /api/icr/cloud-config, and every subsequent scan uses
   // that server-side key automatically.
 
-  let _cloudKeyCache = null;
-  const getCloudKey = async (provider) => {
-    const envKey = process.env['ICR_CLOUD_API_KEY_' + provider.toUpperCase()];
-    if (envKey) return envKey;
-    // Ollama's convention is to call its key OLLAMA_API_KEY (not
-    // ICR_CLOUD_API_KEY_OLLAMA_GEMMA4). Fall back to that env name
-    // so users can drop their Ollama key into .env without renaming.
-    if (provider === 'ollama-gemma4' && process.env.OLLAMA_API_KEY) {
-      return process.env.OLLAMA_API_KEY;
-    }
-    if (!_cloudKeyCache) {
-      try {
-        const stored = await dbStore.getConfig('icrCloudKeys');
-        _cloudKeyCache = (stored && typeof stored === 'object') ? stored : {};
-      } catch (_e) {
-        _cloudKeyCache = {};
-      }
-    }
-    return _cloudKeyCache[provider] || null;
+  // Issue #366 (opt-in, non-breaking): reflect an OCR attempt onto the
+  // scan_submissions record — but ONLY when the caller supplied a
+  // scanSubmissionId. Requests that omit it (i.e. every pre-existing client)
+  // flow through exactly as before; no scan tracking occurs.
+  const reflectScanSubmission = async (
+    id: unknown,
+    updates: { stage?: ScanProcessingStage; provider?: string; scanQuality?: ScanQualityResult; error?: string; fileName?: string; pageCount?: number; pages?: ScanSubmissionPageState[] }
+  ) => {
+    if (typeof id !== 'string' || !id) return;
+    const existing = await dbStore.getScanSubmissionById(id);
+    if (!existing) return; // id supplied but no record — don't fabricate one
+    // Never write `undefined` values (Mongo $set rejects them): drop them here.
+    const patch: Record<string, unknown> = { ...updates, updatedAt: new Date().toISOString() };
+    for (const key of Object.keys(patch)) if (patch[key] === undefined) delete patch[key];
+    await dbStore.updateScanSubmission(id, patch as Parameters<typeof dbStore.updateScanSubmission>[1]);
   };
 
   // Admin endpoint: configure (or clear) a cloud OCR API key.
-  // Restricted to superadmin / admin roles. Returns {provider, configured}.
+  // Restricted to superadmin role only. Returns {provider, configured}.
   app.post('/api/icr/cloud-config', async (req, res) => {
     const user = getAuthUser(req);
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
-    if (user.role !== 'superadmin' && user.role !== 'admin') {
-      return res.status(403).json({ error: 'Admin role required.' });
+    if (user.role !== UserRole.SUPERADMIN) {
+      return res.status(403).json({ error: 'Superadmin role required.' });
     }
     const { provider, apiKey } = req.body || {};
     // Single OCR model: ollama-gemma4. Other providers (google, aws,
@@ -62,21 +70,16 @@ export function registerEvaluationRoutes(app: express.Express) {
     if (provider !== 'ollama-gemma4') {
       return res.status(400).json({ error: 'provider must be "ollama-gemma4".' });
     }
-    if (!_cloudKeyCache) _cloudKeyCache = {};
-    if (apiKey == null || apiKey === '') {
-      delete _cloudKeyCache[provider];
-    } else {
-      _cloudKeyCache[provider] = apiKey;
-    }
+    let configured: boolean;
     try {
-      await dbStore.setConfig('icrCloudKeys', _cloudKeyCache);
+      configured = await setCloudKey(provider, apiKey);
     } catch (e) {
       return res.status(500).json({ error: 'Failed to persist key: ' + (e && e.message) });
     }
     return res.json({
       success: true,
       provider: provider,
-      configured: !!_cloudKeyCache[provider],
+      configured,
     });
   });
 
@@ -92,437 +95,6 @@ export function registerEvaluationRoutes(app: express.Express) {
     }
     return res.json({ success: true, providers: result });
   });
-
-  // Runs a single image through the chosen cloud OCR provider. Returns
-  // {status, body} instead of writing to `res` directly so the route
-  // handler below can call this once per page (for multi-page PDFs) and
-  // merge the results, while every provider's OCR logic below stays
-  // exactly as it was for the single-page case.
-  const runCloudOcrOnImage = async (
-    dataUrl: string,
-    provider: string,
-    apiKey: string,
-    expectedCount?: number
-  ): Promise<{ status: number; body: any }> => {
-    if (!dataUrl || typeof dataUrl !== 'string' ||
-      (dataUrl.indexOf('data:image/') !== 0 && dataUrl.indexOf('data:application/') !== 0)) {
-      return { status: 400, body: { error: 'imageDataUrl (or fileBase64) is required (data URL).' } };
-    }
-
-    // Strip the data URL prefix -> raw base64
-    const commaIdx = dataUrl.indexOf(',');
-    const base64Body = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-    const t0 = Date.now();
-
-    try {
-      // ===== Ollama Cloud + Gemma 4 (vision) =====
-      // Box-only OCR via Ollama Cloud chat completions, one call per page.
-      // Prompt: read ONLY the handwritten value inside each digit-box; ignore
-      // printed text. Output a flat { "answers": ["75, null, 89", ...] } array.
-      if (provider === 'ollama-gemma4') {
-        const modelName = process.env.OLLAMA_MODEL || 'gemma4:cloud';
-        const apiBase = process.env.OLLAMA_API_URL || 'https://ollama.com/api/chat';
-
-        // Ollama's vision API only accepts image MIME types. PDFs must be
-        // rasterized to PNG first. Multi-page PDFs are rasterized to a
-        // single output directory (one PNG per page) and ALL pages are
-        // passed to Ollama in the `images` array. The previous version
-        // only sent page 1; the OCR prompt explicitly says "process ALL
-        // pages together" so the model expects multiple images.
-        const mimeUsedIn: string = (dataUrl.indexOf('data:') === 0)
-          ? dataUrl.slice(5, dataUrl.indexOf(';'))
-          : 'image/jpeg';
-        let imageBase64s: string[];
-        let mimeUsed: string;
-        if (mimeUsedIn === 'application/pdf') {
-          try {
-            const { execFileSync } = await import('child_process');
-            const scratchDir = path.join(AI_SERVICES_DIR, 'scratch');
-            fs.mkdirSync(scratchDir, { recursive: true });
-            const stamp = Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
-            const pdfPath = path.join(scratchDir, `cloud_pdf_${stamp}.pdf`);
-            // --all-pages rasterizes every page into this directory; the
-            // script returns {"success": true, "pages": [...]}.
-            const pagesDir = path.join(scratchDir, `cloud_pdf_${stamp}_pages`);
-            fs.writeFileSync(pdfPath, Buffer.from(base64Body, 'base64'));
-            const scriptPath = path.join(AI_SERVICES_DIR, 'scripts', 'pdf_rasterize.py');
-            const childOut = execFileSync(
-              PYTHON_BIN,
-              [scriptPath, pdfPath, pagesDir, '--all-pages'],
-              {
-                cwd: AI_SERVICES_DIR,
-                env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
-                timeout: 60000,
-                maxBuffer: 32 * 1024 * 1024,
-              }
-            );
-            const pdfJson = JSON.parse(childOut.toString());
-            if (!pdfJson.success || !Array.isArray(pdfJson.pages) || pdfJson.pages.length === 0) {
-              try { fs.rmSync(pdfPath, { force: true }); } catch { /* noop */ }
-              try { fs.rmSync(pagesDir, { recursive: true, force: true }); } catch { /* noop */ }
-              return {
-                status: 500, body: {
-                  error: 'Cloud OCR (OLLAMA-GEMMA4) could not rasterize PDF: ' + (pdfJson.error || 'unknown'),
-                }
-              };
-            }
-            const pagePaths: string[] = pdfJson.pages.map((p: any) => p.output_path).filter(Boolean);
-            // Safety caps: refuse to OCR absurdly long PDFs.
-            const MAX_PAGES = 25;
-            if (pagePaths.length > MAX_PAGES) {
-              try { fs.rmSync(pdfPath, { force: true }); } catch { /* noop */ }
-              try { fs.rmSync(pagesDir, { recursive: true, force: true }); } catch { /* noop */ }
-              return {
-                status: 400, body: {
-                  error: `PDF has ${pagePaths.length} pages; max is ${MAX_PAGES}. Split the file or scan fewer sheets at once.`,
-                }
-              };
-            }
-            // Read each page JPEG as base64 and concatenate. pdf_rasterize.py
-            // renders at 200 DPI / JPEG q85 (not 300 DPI lossless PNG — a real
-            // 22-page photo-like scan measured ~4.8 MB/page as PNG vs. a small
-            // fraction of that as JPEG), so real-world pages should land well
-            // under this cap; it remains as a backstop against pathological
-            // inputs, not the primary size control.
-            imageBase64s = pagePaths.map((p: string) => fs.readFileSync(p).toString('base64'));
-            // Safety cap on cumulative base64 size — Ollama's /api/chat
-            // accepts large request bodies but we shouldn't push 50+ MB.
-            const totalBase64Bytes = imageBase64s.reduce((n, s) => n + s.length, 0);
-            const MAX_TOTAL_BASE64 = 60 * 1024 * 1024; // ~60 MB base64 ≈ 45 MB binary — backstop, not the primary size control post-JPEG switch
-            if (totalBase64Bytes > MAX_TOTAL_BASE64) {
-              try { fs.rmSync(pdfPath, { force: true }); } catch { /* noop */ }
-              try { fs.rmSync(pagesDir, { recursive: true, force: true }); } catch { /* noop */ }
-              return {
-                status: 413, body: {
-                  error: `PDF too large to OCR (${(totalBase64Bytes / 1024 / 1024).toFixed(1)} MB base64 across ${pagePaths.length} pages; max ${MAX_TOTAL_BASE64 / 1024 / 1024} MB). Reduce scan resolution or split the file.`,
-                }
-              };
-            }
-            mimeUsed = 'image/jpeg';
-            // Cleanup the per-page JPEGs and the source PDF now that we
-            // have them in memory. Done before the Ollama POST so we
-            // don't leak disk if the request hangs.
-            try { fs.rmSync(pdfPath, { force: true }); } catch { /* noop */ }
-            try { fs.rmSync(pagesDir, { recursive: true, force: true }); } catch { /* noop */ }
-          } catch (e: any) {
-            return {
-              status: 500, body: {
-                error: 'Cloud OCR (OLLAMA-GEMMA4) PDF rasterization failed: ' + (e?.message || String(e)),
-              }
-            };
-          }
-        } else {
-          // Image upload (PNG/JPEG/WebP). Pass through unchanged.
-          imageBase64s = [base64Body];
-          mimeUsed = mimeUsedIn;
-        }
-
-        const expectedCountLines = (typeof expectedCount === 'number' && expectedCount > 0)
-          ? [
-              '',
-              '════════════════════════════════════',
-              'EXPECTED ROW COUNT',
-              '════════════════════════════════════',
-              `This answer sheet has EXACTLY ${expectedCount} questions in total, across all pages.`,
-              `Your output MUST contain EXACTLY row_1 through row_${expectedCount} — no more, no fewer.`,
-              'If you count more or fewer candidate rows than this while reading the page, re-check your',
-              'row segmentation (a merged multi-part question is still ONE row; do not split a single',
-              'question into two rows just to make the count match, and do not merge two distinct',
-              `questions into one row either). The count of ${expectedCount} is ground truth from the`,
-              'answer key this sheet was generated from — trust it over your own row count if they conflict,',
-              'and re-scan the page for a row you may have skipped or merged before giving up.',
-              '',
-            ]
-          : [];
-
-        const ocrPrompt = [
-          'You are an answer-sheet extraction assistant for a primary-school FLN assessment (Grades 2–5).',
-          'You will receive ONE OR MORE scanned page images belonging to a SINGLE student\'s answer sheet.',
-          'Pages may be for Class 2, 3, 4, or 5 — the sheet can span 2 or more pages.',
-          '',
-          'Process ALL pages together, top to bottom, page by page.',
-          'Your final output must be ONE unified JSON object with rows numbered continuously ',
-          'across all pages (row 1 on page 1, row 6 on page 2, etc. — never restart at 1).',
-          ...expectedCountLines,
-          '',
-          '════════════════════════════════════',
-          'MULTI-PAGE INSTRUCTIONS',
-          '════════════════════════════════════',
-          '- Process pages in the order they are given (Page 1, Page 2, … Page N).',
-          '- Row numbering is continuous across all pages. Do NOT restart row count per page.',
-          '- If a page is blank or unreadable, do NOT skip it. Instead, output an error entry ',
-          '  for every expected row on that page using this format:',
-          '  "row_N": { "error": "Page unreadable — could not extract answer. Please check scan quality." }',
-          '- If only part of a row is unreadable (e.g. torn edge, heavy shadow), output what ',
-          '  you could read and mark the unreadable slot as "unclear".',
-          '- Process ALL pages before writing any output.',
-          '',
-          '════════════════════════════════════',
-          'ROW DETECTION RULES',
-          '════════════════════════════════════',
-          'A "row" is one horizontal band of student-written content on the page.',
-          '- Each question or sub-question that occupies its own horizontal line = one row.',
-          '- If a question has multiple answer slots side by side on the same line, they all ',
-          '  belong to the same row — output them comma-separated, left to right.',
-          '- If a question spans multiple printed lines (e.g. a match-the-following block or a ',
-          '  multi-line pattern), treat the entire block as ONE row.',
-          '- Blank printed lines with no student writing = null for that row.',
-          '',
-          '════════════════════════════════════',
-          'WHAT TO CAPTURE (student output only)',
-          '════════════════════════════════════',
-          '',
-          '1. BOXES / BLANKS — Handwritten digits, letters, or words inside rectangular/square ',
-          '   boxes or on blank lines. Read exactly what the student wrote. Do not correct or normalise.',
-          '',
-          '2. FILL-IN-THE-BLANK (no box) — Handwritten characters written on a printed underline ',
-          '   or in a gap between printed words. Each gap = one slot; read left to right.',
-          '',
-          '3. COMPARISON SYMBOLS — Handwritten >, <, or = placed between two numbers or objects.',
-          '   Output the symbol exactly as written.',
-          '',
-          '4. MATCH-THE-FOLLOWING — Lines drawn by the student connecting left column to right column.',
-          '   Output as: "A→3, B→1, C→2" (use printed labels). Treat the full block as one row.',
-          '',
-          '5. PATTERN COMPLETION — Printed sequence with blank slots. Output only what the student ',
-          '   wrote or drew in the blank slots, left to right, comma-separated.',
-          '   If the student drew a shape, name it (see rule 7).',
-          '',
-          '6. CIRCLED ANSWER (single item) — Output the label or text of the circled item.',
-          '   If the item has no label and there are two images side by side, output "left" or "right" ',
-          '   based on horizontal position on the page.',
-          '',
-          '7. DRAWN / IDENTIFIED SHAPES — Identify by common name:',
-          '   heart, star, circle, square, triangle, rectangle, oval, diamond, arrow, ',
-          '   or "unknown shape" if unrecognisable.',
-          '',
-          '8. LARGEST / SMALLEST / MORE / LESS (two-image questions) — Output "left" or "right" ',
-          '   for whichever image the student circled. If ambiguous, output "unclear".',
-          '',
-          '9. EMPTY / UNANSWERED — No writing at all → null. Smudge or stray mark only → "unclear".',
-          '',
-          '════════════════════════════════════',
-          'PRINTED QUESTION TEXT — capture this too',
-          '════════════════════════════════════',
-          'For each row, also capture the printed question text exactly as written on the sheet',
-          '(the question/instruction the student was answering) — this is used ONLY to double-check',
-          'that the row was matched to the right question downstream; it does not replace the',
-          'system\'s own record of the question. Keep it short: the question sentence or prompt itself,',
-          'not surrounding decorative text. If a printed question number precedes it (e.g. "3."), you',
-          'may include it. Do not paraphrase or translate — transcribe the printed text as-is.',
-          '',
-          '════════════════════════════════════',
-          'WHAT NOT TO CAPTURE (besides the question text above)',
-          '════════════════════════════════════',
-          '- Page-level instructions/headers not tied to a specific row, option labels, example digits, ',
-          '  decorative borders, school name, page numbers, class/grade labels.',
-          '- Printed images or diagrams (reference them only to determine left vs right ',
-          '  for a circled answer).',
-          '',
-          '════════════════════════════════════',
-          'OUTPUT FORMAT',
-          '════════════════════════════════════',
-          'Return a single JSON object with:',
-          '- A "_meta" key describing pages received and any page-level issues.',
-          '- One key per row: "row_1", "row_2", … "row_N" — continuous across all pages.',
-          '',
-          'Each row value is either:',
-          '- An object: {"question": "<printed question text>", "answer": "<student\'s answer, or null if blank>"}',
-          '- An object with an "error" key (row belongs to an unreadable page)',
-          '',
-          'Example (2-page sheet, page 2 unreadable):',
-          '{',
-          '  "_meta": {',
-          '    "total_pages_received": 2,',
-          '    "pages_processed": [1],',
-          '    "page_errors": {',
-          '      "page_2": "Unreadable — could not extract answers. Please check scan quality."',
-          '    }',
-          '  },',
-          '  "row_1": {"question": "Fill in the boxes: 3 + 4 = __, 5 - 2 = __, 8 + 1 = __", "answer": "7, null, 9"},',
-          '  "row_2": {"question": "Compare: 12 __ 9", "answer": ">"},',
-          '  "row_3": {"question": "Circle the larger number.", "answer": "left"},',
-          '  "row_4": {"question": "Match the following.", "answer": "A→3, B→1, C→2"},',
-          '  "row_5": {"question": "Circle the shapes shown.", "answer": "circle, square, circle"},',
-          '  "row_6": {"question": "Draw the shape described.", "answer": "heart"},',
-          '  "row_7": {"question": "What is 9 + 6?", "answer": "unclear"},',
-          '  "row_8": {"question": "What is 15 - 8?", "answer": null},',
-          '  "row_9": { "error": "Page unreadable — could not extract answer. Please check scan quality." },',
-          '  "row_10": { "error": "Page unreadable — could not extract answer. Please check scan quality." }',
-          '}',
-          '',
-          'Rules:',
-          '- Output ONLY the JSON object. No prose, no markdown fences, no commentary.',
-          '- Preserve exactly what the student wrote. Do not compute, correct, or normalise the answer.',
-          '- Transcribe the question text as printed — do not paraphrase, translate, or solve it.',
-          '- For LEFT/RIGHT answers, base the decision purely on horizontal position on that page.',
-          '- If you cannot confidently read a character, output "unclear" — do not guess.',
-          '- Never invent rows that do not exist on the physical sheet.',
-          '- Process ALL pages before writing any output.',
-                ].join('\n');
-
-        const ollamaRes = await fetch(apiBase, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer ' + apiKey,
-          },
-          body: JSON.stringify({
-            model: modelName,
-            messages: [
-              {
-                role: 'user',
-                content: ocrPrompt,
-                // Multiple images = multiple pages of the same student's
-                // answer sheet. The prompt asks for a single unified
-                // JSON object with row numbering continuous across pages.
-                images: imageBase64s,
-              },
-            ],
-            // Force the model to emit valid JSON. Without this, even with
-            // a strong prompt it may wrap the JSON in ```json fences or
-            // add prose the frontend then can't parse.
-            format: 'json',
-            stream: false,
-          }),
-        });
-        const ollamaJson = await ollamaRes.json().catch(() => ({}));
-        if (!ollamaRes.ok) {
-          const msg = (ollamaJson && ollamaJson.error)
-            || ('Ollama Cloud HTTP ' + ollamaRes.status);
-          return { status: 502, body: { error: 'Ollama Cloud: ' + msg } };
-        }
-        // Ollama's /api/chat with format:'json' returns the model's
-        // JSON object as a string under message.content. Parse it; on
-        // any failure (fenced markdown, prose wrapper, etc.) fall back
-        // to the raw text we did receive.
-        const rawText = (ollamaJson && ollamaJson.message && ollamaJson.message.content)
-          ? String(ollamaJson.message.content)
-          : '';
-        // Parse the model's row_N schema. Keep the existing flat `answers[]`
-                // shape stable for downstream consumers (the IcrTwoStageScan ->
-                // IcrScanner pipeline reads answers[] by index), and additionally
-                // derive a parallel `extractedQuestions[]` array (same index
-                // alignment) — the printed question text the model read next to
-                // each answer. This is NOT used to replace the system's own
-                // known question for that row; it exists purely so a caller can
-                // flag a mismatch if the model's row segmentation drifted (e.g.
-                // it skipped or merged a row), catching a misaligned answer
-                // before it reaches scoring.
-                let flatAnswers: string[] | null = null;
-                let extractedQuestions: string[] | null = null;
-                let parseError: string | null = null;
-                let pageErrors: Record<string, string> | null = null;
-                let meta: any = null;
-                if (rawText) {
-                  // Strip ```json / ``` fences if the model wrapped anyway.
-                  const stripped = rawText
-                    .replace(/^```(?:json)?\s*/i, '')
-                    .replace(/\s*```\s*$/i, '')
-                    .trim();
-                  try {
-                    const parsed = JSON.parse(stripped);
-                    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                      meta = parsed._meta ?? null;
-                      pageErrors = (meta && typeof meta.page_errors === 'object') ? meta.page_errors : null;
-                      // Collect every "row_N" key in numeric order. Anything that
-                      // isn't a row_N key is ignored — the prompt's spec says row_1
-                      // ... row_N are the only data entries; _meta is metadata.
-                      const rowKeys = Object.keys(parsed)
-                        .filter(k => /^row_\d+$/.test(k))
-                        .sort((a, b) => parseInt(a.slice(4), 10) - parseInt(b.slice(4), 10));
-                      if (rowKeys.length > 0) {
-                        flatAnswers = [];
-                        extractedQuestions = [];
-                        rowKeys.forEach(k => {
-                          const v = parsed[k];
-                          if (v === null || v === undefined) {
-                            flatAnswers!.push('');
-                            extractedQuestions!.push('');
-                            return;
-                          }
-                          if (typeof v === 'object' && v && 'error' in v) {
-                            // Per-page error — emit a sentinel token so the verify
-                            // UI can show it. Use the literal "unclear" so the
-                            // existing post-processing handles it consistently.
-                            flatAnswers!.push('unclear');
-                            extractedQuestions!.push('');
-                            return;
-                          }
-                          // New schema: {"question": "...", "answer": "..."}.
-                          // Fall back to treating the whole value as the answer
-                          // (old schema / model didn't follow the new format)
-                          // so a prompt regression degrades gracefully instead
-                          // of losing the row entirely.
-                          if (typeof v === 'object' && v && 'answer' in v) {
-                            const ans = v.answer;
-                            flatAnswers!.push(ans === null || ans === undefined ? '' : String(ans));
-                            extractedQuestions!.push(typeof v.question === 'string' ? v.question : '');
-                          } else {
-                            flatAnswers!.push(String(v));
-                            extractedQuestions!.push('');
-                          }
-                        });
-                      } else {
-                        parseError = 'model output did not contain any row_N keys';
-                      }
-                    } else {
-                      parseError = 'model output was not a JSON object';
-                    }
-                  } catch (e: any) {
-                    parseError = 'JSON parse failed: ' + (e?.message || String(e));
-                  }
-                } else {
-                  parseError = 'empty model output';
-                }
-        // Build a flat token list (whitespace split) for the existing
-        // downstream consumers (Verify table + flat-answers fill).
-        const tokens = rawText
-          .split(/\s+/)
-          .map(s => s.trim())
-          .filter(Boolean)
-          .map(text => ({ text, confidence: 0.7 }));
-        return {
-                  status: 200, body: {
-                    success: true,
-                    provider: 'ollama-gemma4',
-                    model: modelName,
-                    mimeUsed,
-                    // The cleaned, flat answer list — exactly what the verify UI consumes.
-                    answers: flatAnswers || [],
-                    // Parallel array (same index alignment as `answers`) of the
-                    // printed question text the model read next to each answer.
-                    // For validation/mismatch-flagging against the system's own
-                    // known question for that row — never used to replace it.
-                    extractedQuestions: extractedQuestions || [],
-                    // Keep raw text + tokens for the OCR analysis preview pane.
-                    extractedText: rawText,
-                    extractedTokens: tokens,
-                    rawOcrText: rawText,
-                    // New-prompt metadata: page-level errors (e.g. unreadable pages
-                    // the model couldn't read) and the model's _meta block. The UI
-                    // can show a banner per error page.
-                    pageErrors: pageErrors || {},
-                    meta: meta || null,
-                    // When JSON parsing fails we still want the UI to show the raw text
-                    // and an explicit warning — the question-classifier flow can then
-                    // try to parse it client-side as a fallback.
-                    structured: flatAnswers != null,
-                    structuredError: parseError,
-                    expectedCount: expectedCount ?? null,
-                    countMismatch: (typeof expectedCount === 'number' && expectedCount > 0 && flatAnswers != null)
-                      ? flatAnswers.length !== expectedCount
-                      : null,
-                    processingTimeMs: Date.now() - t0,
-                  }
-                };
-      }
-
-      return { status: 400, body: { error: 'Unknown provider: ' + provider } };
-    } catch (e: any) {
-      return { status: 500, body: { error: 'Cloud OCR failed: ' + (e && e.message ? e.message : String(e)) } };
-    }
-  };
 
   // Scan quality endpoint: analyzes scan metrics (resolution, orientation)
   // before starting OCR extraction. Returns ScanQualityResult.
@@ -556,7 +128,7 @@ export function registerEvaluationRoutes(app: express.Express) {
     const user = getAuthUser(req);
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
 
-    const { imageDataUrl, fileBase64, provider, expectedCount, proceedDespiteQualityWarning } = req.body || {};
+    const { imageDataUrl, fileBase64, provider, expectedCount, proceedDespiteQualityWarning, scanSubmissionId } = req.body || {};
     const singleDataUrl = imageDataUrl || fileBase64;
     if (!singleDataUrl || typeof singleDataUrl !== 'string') {
       return res.status(400).json({ error: 'imageDataUrl or fileBase64 is required (data URL).' });
@@ -572,6 +144,8 @@ export function registerEvaluationRoutes(app: express.Express) {
     const qualityResult = analyzeScanQuality(imgBuf);
 
     if (qualityResult.status === 'reject') {
+      // Issue #366: only when the caller passed scanSubmissionId.
+      await reflectScanSubmission(scanSubmissionId, { stage: 'failed', provider, scanQuality: qualityResult, error: 'Scan quality check failed: ' + qualityResult.reasons.join('; ') });
       return res.status(400).json({
         error: 'Scan quality check failed: ' + qualityResult.reasons.join('; '),
         qualityResult,
@@ -580,6 +154,7 @@ export function registerEvaluationRoutes(app: express.Express) {
     }
 
     if (qualityResult.status === 'warning' && proceedDespiteQualityWarning !== true) {
+      await reflectScanSubmission(scanSubmissionId, { stage: 'quality_checked', provider, scanQuality: qualityResult, error: 'Scan quality warning: ' + qualityResult.reasons.join('; ') });
       return res.status(422).json({
         error: 'Scan quality warning: ' + qualityResult.reasons.join('; '),
         qualityResult,
@@ -607,6 +182,15 @@ export function registerEvaluationRoutes(app: express.Express) {
     if (r.body && typeof r.body === 'object') {
       r.body.scanQuality = qualityResult;
     }
+    // Issue #366: opt-in scan_submissions tracking. Only when scanSubmissionId
+    // is supplied; pre-existing callers are unchanged.
+    const ocrOk = !!(r.body && typeof r.body === 'object' && r.body.success);
+    await reflectScanSubmission(
+      scanSubmissionId,
+      ocrOk
+        ? { stage: 'extracted', provider, scanQuality: qualityResult }
+        : { stage: 'failed', provider, scanQuality: qualityResult, error: (r.body && typeof r.body === 'object' && r.body.error) || 'Cloud OCR failed' }
+    );
     return res.status(r.status).json(r.body);
   });
 
@@ -632,9 +216,6 @@ export function registerEvaluationRoutes(app: express.Express) {
     if (provider !== 'ollama-gemma4') {
       return { studentName: null, error: 'name extraction only supports ollama-gemma4' };
     }
-    const modelName = process.env.OLLAMA_MODEL || 'gemma4:cloud';
-    const apiBase = process.env.OLLAMA_API_URL || 'https://ollama.com/api/chat';
-
     // Strip the data URL prefix.
     const commaIdx = dataUrl.indexOf(',');
     const base64Body = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
@@ -707,28 +288,11 @@ export function registerEvaluationRoutes(app: express.Express) {
     ].join('\n');
 
     try {
-      const ollamaRes = await fetch(apiBase, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + apiKey,
-        },
-        body: JSON.stringify({
-          model: modelName,
-          messages: [{
-            role: 'user',
-            content: namePrompt,
-            images: imageBase64s,
-          }],
-          format: 'json',
-          stream: false,
-        }),
-      });
-      if (!ollamaRes.ok) {
-        return { studentName: null, error: 'Ollama HTTP ' + ollamaRes.status };
+      const nameRes = await callVisionModel({ prompt: namePrompt, imagesBase64: imageBase64s, mimeType: 'image/jpeg', apiKey });
+      if (!nameRes.ok) {
+        return { studentName: null, error: visionLabel() + ' HTTP ' + nameRes.status };
       }
-      const ollamaJson = await ollamaRes.json().catch(() => ({}));
-      const raw = (ollamaJson && ollamaJson.message && ollamaJson.message.content) || '';
+      const raw = nameRes.text;
       const stripped = String(raw)
         .replace(/^```(?:json)?\s*/i, '')
         .replace(/\s*```\s*$/i, '')
@@ -762,7 +326,15 @@ export function registerEvaluationRoutes(app: express.Express) {
     const user = getAuthUser(req);
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
 
-    const { fileDataUrl, imageDataUrl, fileBase64, provider, pagesPerStudent, expectedCount } = req.body || {};
+    const {
+      fileDataUrl,
+      imageDataUrl,
+      fileBase64,
+      provider,
+      pagesPerStudent,
+      expectedCount,
+      scanSubmissionId,
+    } = req.body || {};
     const singleDataUrl = fileDataUrl || imageDataUrl || fileBase64;
     if (!singleDataUrl || typeof singleDataUrl !== 'string') {
       return res.status(400).json({ error: 'fileDataUrl / imageDataUrl / fileBase64 is required (data URL).' });
@@ -771,13 +343,12 @@ export function registerEvaluationRoutes(app: express.Express) {
       return res.status(400).json({ error: 'provider must be "ollama-gemma4".' });
     }
 
-    // Pages-per-student: FLN Class 2-4 papers are 2 pages each. Class 1 is
-    // typically 1 page. Default to 2 so a typical bulk batch (25 students
-    // x 2 pages = 50 pages) splits into 25 chunks that each fit Ollama's
-    // body limit.
+    // Pages-per-student: the frontend sends this value from the teacher's
+    // input. Default to 3 because the most common paper (Class 4 diagnostic)
+    // is 3 pages ("Page n of 3"). Class 1 is typically 1 page. (#746)
     const pps = Number.isFinite(pagesPerStudent) && pagesPerStudent >= 1
       ? Math.min(Math.floor(pagesPerStudent), 20) // hard cap to avoid accidental 1000
-      : 2;
+      : 3;
 
     // Optional: how many questions ONE student's paper has, applied uniformly
     // to every chunk in this batch. A bulk scan is normally one class/level,
@@ -825,9 +396,19 @@ export function registerEvaluationRoutes(app: express.Express) {
     try {
       sourceDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
     } catch (e: any) {
-      return res.status(400).json({ error: 'Could not parse PDF: ' + (e?.message || String(e)) });
+      console.error('[bulk-ocr] could not parse the PDF:', e?.message || String(e));
+      return res.status(400).json({ error: UNREADABLE_PDF_MESSAGE });
     }
-    const totalPages = sourceDoc.getPageCount();
+    // Guard against PDFs with a valid header but a broken/corrupt page tree.
+    // Without this, getPageCount() can throw or loop indefinitely, hanging
+    // the request for minutes (observed: 240 s in the live audit). (#746)
+    let totalPages = 0;
+    try {
+      totalPages = sourceDoc.getPageCount();
+    } catch (e: any) {
+      console.error('[bulk-ocr] could not read the pages of the PDF:', e?.message || String(e));
+      return res.status(400).json({ error: UNREADABLE_PDF_MESSAGE });
+    }
     if (totalPages === 0) {
       return res.status(400).json({ error: 'PDF has no pages.' });
     }
@@ -839,6 +420,14 @@ export function registerEvaluationRoutes(app: express.Express) {
         error: `Too many chunks: ${totalPages} pages / ${pps} pages-per-student = ${expectedChunks}. Max 100. Increase pagesPerStudent or split the file.`,
       });
     }
+
+    // Warn (but don't block) when the total page count doesn't divide evenly
+    // by the chosen pages-per-student. This means the last student gets a
+    // truncated paper — almost always a sign the teacher entered the wrong
+    // pagesPerStudent value rather than a genuinely short last paper. (#746)
+    const pageCountWarning = totalPages % pps !== 0
+      ? `${pagesLabel(totalPages)} ${totalPages === 1 ? 'does' : 'do'} not divide evenly into ${pps}-page papers; the last student gets ${pagesLabel(totalPages % pps)}. Check "Pages Per Student".`
+      : undefined;
 
     const subPdfs: Array<{ chunkIndex: number; pageFrom: number; pageTo: number; pdfBase64: string; pageCount: number }> = [];
     for (let chunkIndex = 0; chunkIndex < expectedChunks; chunkIndex++) {
@@ -913,7 +502,7 @@ export function registerEvaluationRoutes(app: express.Express) {
         pageErrors: r.body.pageErrors || {},
         meta: r.body.meta || null,
         provider: r.body.provider,
-        ocrEngine: r.body.ocrEngine || ('Ollama ' + (process.env.OLLAMA_MODEL || 'gemma4:cloud')),
+        ocrEngine: r.body.ocrEngine || (visionLabel() + ' ' + visionModelName()),
         processingTimeMs: Date.now() - chunkT0,
       });
 
@@ -956,11 +545,34 @@ export function registerEvaluationRoutes(app: express.Express) {
     }
 
     const successCount = results.filter((x) => x.success).length;
+
+    // Issue #366: opt-in scan_submissions tracking — only when the caller
+    // passed scanSubmissionId (pre-existing bulk requests are unchanged).
+    if (typeof scanSubmissionId === 'string' && scanSubmissionId) {
+      const pages: ScanSubmissionPageState[] = subPdfs.map((sub, i) => {
+        const ok = !!(results[i] && results[i].success);
+        return {
+          pageNumber: sub.pageFrom,
+          rasterized: true,
+          extractionStatus: ok ? 'done' : 'error',
+          ...(ok ? {} : { error: (results[i] && results[i].error) || 'OCR failed' }),
+        };
+      });
+      await reflectScanSubmission(scanSubmissionId, {
+        stage: successCount > 0 ? 'extracted' : 'failed',
+        provider,
+        pageCount: totalPages,
+        pages,
+        ...(successCount > 0 ? {} : { error: 'All OCR chunks failed' }),
+      });
+    }
+
     return res.json({
       success: true,
       provider,
       totalPages,
       pagesPerStudent: pps,
+      pageCountWarning,         // undefined → omitted from JSON; string → shown to teacher (#746)
       totalStudents: subPdfs.length,
       successfulStudents: successCount,
       failedStudents: subPdfs.length - successCount,
@@ -1033,7 +645,11 @@ export function registerEvaluationRoutes(app: express.Express) {
       evaluation.score
     );
 
-    const recommendedLevel = advancement.newLevel;
+    // When the child moves up, skip levels their diagnostic already showed they know,
+    // so the next sheet is the next level that still needs work.
+    const recommendedLevel = advancement.newLevel > student.currentLevel
+      ? await levelAfterPass(student.id, advancement.newLevel)
+      : advancement.newLevel;
     const newSubLevel = advancement.newSubLevel;
 
 
@@ -1060,6 +676,7 @@ export function registerEvaluationRoutes(app: express.Express) {
       id: 'rep_' + student.id + '_' + Date.now(),
       studentId,
       worksheetId,
+      cycle: ws.cycle,
       score: evaluation.score,
       totalQuestions: studentQuestions.length,
       conceptMastery: evaluation.conceptMastery,
@@ -1074,14 +691,27 @@ export function registerEvaluationRoutes(app: express.Express) {
         question: q.question,
         correctAnswer: q.answer,
         submittedAnswer: answers[q.question_id] || '',
-        isCorrect: (answers[q.question_id] || '').trim().toLowerCase() === q.answer.trim().toLowerCase(),
+        isCorrect: (answers[q.question_id] || '').trim().toLowerCase() === q.answer.trim().toLowerCase()
+          || matchesChoiceLetter(answers[q.question_id], q),
       })),
+      // #402: this path never set rootCauses before, unlike the diagnostic
+      // path — the same gap the override handler had, just one step
+      // earlier. computeRootCauseAnalysis is the exact logic the diagnostic
+      // path already uses; ({}) for evalData because nothing wires a real
+      // pipeline verdict in yet (#458), same as that path's own call.
+      // Deliberately only taking rootCauses here, not the function's other
+      // fields (levelsFailed/prerequisitesToCheck/performanceByDifficulty)
+      // — out of scope for #402, which only asks about rootCauses.
+      rootCauses: computeRootCauseAnalysis({}, studentQuestions, answers).rootCauses,
     };
 
     await dbStore.addEvaluationReport(report);
 
     // Fire-and-forget: re-evaluate certification eligibility.
-    runCertificationEligibility(student);
+    // Issue #845: only End-of-year worksheets may create or flag a certificate.
+    if (ws.cycle === 'End-of-year') {
+      runCertificationEligibility(student);
+    }
     try {
       await assignStudentToArchetype(studentId);
     } catch (error) {
@@ -1252,7 +882,7 @@ export function registerEvaluationRoutes(app: express.Express) {
 
     const student = await dbStore.getStudentById(req.params.studentId);
     if (!student) return res.status(404).json({ error: 'Student not found.' });
-    if (!canAccessStudent(user, student)) return res.status(403).json({ error: 'Forbidden.' });
+    if (!(await canAccessStudent(user, student))) return res.status(403).json({ error: 'Forbidden.' });
 
     const reps = await dbStore.getEvaluationReports({ studentIds: [req.params.studentId] });
     // Sort newest first so the UI's "most recent placement" view shows
@@ -1271,7 +901,7 @@ export function registerEvaluationRoutes(app: express.Express) {
 
     const student = await dbStore.getStudentById(req.params.studentId);
     if (!student) return res.status(404).json({ error: 'Student not found.' });
-    if (!canAccessStudent(user, student)) return res.status(403).json({ error: 'Forbidden.' });
+    if (!(await canAccessStudent(user, student))) return res.status(403).json({ error: 'Forbidden.' });
 
     const reps = await dbStore.getEvaluationReports({ studentIds: [req.params.studentId] });
     const diagnosticReports = reps.filter(r => r.worksheetId === 'diagnostic');
@@ -1296,7 +926,7 @@ export function registerEvaluationRoutes(app: express.Express) {
 
     const student = await dbStore.getStudentById(report.studentId);
     if (!student) return res.status(404).json({ error: 'Student not found.' });
-    if (!canAccessStudent(user, student)) return res.status(403).json({ error: 'Forbidden.' });
+    if (!(await canAccessStudent(user, student))) return res.status(403).json({ error: 'Forbidden.' });
 
     if (!report.questionResults || report.questionResults.length === 0) {
       return res.status(400).json({
@@ -1304,11 +934,37 @@ export function registerEvaluationRoutes(app: express.Express) {
       });
     }
 
+    // Allowed errorType values: deterministic classifier ErrorType values plus
+    // pedagogical labels from teacher human diagnosis (#459).
+    const ALLOWED_ERROR_TYPES = new Set([
+      'unanswered',
+      'digit_reversal',
+      'decimal_place_shift',
+      'off_by_one',
+      'unclassified',
+      'conceptual',
+      'careless',
+      'prerequisite',
+    ]);
+
     const { corrections } = req.body as {
-      corrections: { questionId: string; isCorrect: boolean; correctedAnswer?: string }[];
+      corrections: {
+        questionId: string;
+        isCorrect: boolean;
+        correctedAnswer?: string;
+        errorType?: string;
+      }[];
     };
     if (!Array.isArray(corrections) || corrections.length === 0) {
       return res.status(400).json({ error: '`corrections` must be a non-empty array.' });
+    }
+
+    for (const c of corrections) {
+      if (c.errorType !== undefined && !ALLOWED_ERROR_TYPES.has(c.errorType)) {
+        return res.status(400).json({
+          error: `Invalid errorType "${c.errorType}". Must be one of: ${Array.from(ALLOWED_ERROR_TYPES).join(', ')}`,
+        });
+      }
     }
 
     const knownIds = new Set(report.questionResults.map(q => q.questionId));
@@ -1325,12 +981,48 @@ export function registerEvaluationRoutes(app: express.Express) {
         ...q,
         submittedAnswer: correction.correctedAnswer ?? q.submittedAnswer,
         isCorrect: correction.isCorrect,
+        // Keep the teacher's label so a later override does not lose it.
+        // A question that is now correct has no error to label.
+        teacherErrorType: correction.isCorrect ? undefined : (correction.errorType ?? q.teacherErrorType),
       };
     });
 
     const newScore = updatedQuestionResults.filter(q => q.isCorrect).length;
     const totalQuestions = updatedQuestionResults.length;
     const percentage = Math.round((newScore / totalQuestions) * 100);
+
+    // #402: recompute rootCauses from the corrected answers, same logic as
+    // the original submission path (computeRootCauseAnalysis). Needs the
+    // real Question objects (topic/source_level aren't on questionResults),
+    // so the worksheet has to be fetched here rather than working from
+    // questionResults alone. Best-effort: a report making it this far always
+    // has questionResults (checked above), so this only fails if the
+    // worksheet itself is gone — in which case rootCauses is left as
+    // whatever it already was rather than failing the whole override, same
+    // as assignStudentToArchetype's try/catch just below.
+    let updatedRootCauses: EvaluationReport['rootCauses'] | undefined;
+    try {
+      const worksheets = await dbStore.getWorksheets();
+      const ws = worksheets.find(w => w.id === report.worksheetId);
+      if (ws) {
+        const stillWrongIds = new Set(updatedQuestionResults.filter(q => !q.isCorrect).map(q => q.questionId));
+        const matchedQuestions = ws.questions.filter(q => stillWrongIds.has(q.question_id));
+        const answersForAnalysis: { [questionId: string]: string } = {};
+        for (const q of updatedQuestionResults) answersForAnalysis[q.questionId] = q.submittedAnswer;
+        updatedRootCauses = computeRootCauseAnalysis({}, matchedQuestions, answersForAnalysis).rootCauses ?? [];
+
+        // #459: teacher-supplied errorType wins over deterministic classifier
+        // for still-wrong questions that have a teacher diagnostic label.
+        if (updatedRootCauses.length > 0) {
+          updatedRootCauses = updatedRootCauses.map(rc => {
+            const label = correctionMap.get(rc.questionId)?.errorType ?? updatedQuestionResults.find(q => q.questionId === rc.questionId)?.teacherErrorType;
+            return label ? { ...rc, errorType: label as any } : rc;
+          });
+        }
+      }
+    } catch (error) {
+      console.error('[override] Failed to recompute rootCauses after correction:', error);
+    }
 
     // Re-derive recommendedLevel/subLevel using the same score%-based mapping
     // already established elsewhere in this file for ICR-scanned diagnostics
@@ -1351,7 +1043,25 @@ export function registerEvaluationRoutes(app: express.Express) {
       teacherReviewed: true,
       reviewedBy: user.email,
       reviewedAt: new Date().toISOString(),
+      // #402: only overwrite if recomputation actually succeeded, so a
+      // worksheet-lookup failure can't wipe out a previously-good value.
+      ...(updatedRootCauses !== undefined ? { rootCauses: updatedRootCauses } : {}),
     });
+
+    // #402: an override changes what the misconception fingerprint and
+    // archetype were computed from, so both need to catch up — same call
+    // sequence already used on the original (non-override) submission path
+    // just above in this file, at the addAnswerSubmission/addEvaluationReport
+    // calls. invalidateFingerprintCache() is a cheap global cache clear, not
+    // a cohort re-cluster; assignStudentToArchetype() only recomputes this
+    // one student. Reusing that existing pattern here rather than inventing
+    // a different one for the override path.
+    invalidateFingerprintCache();
+    try {
+      await assignStudentToArchetype(student.id);
+    } catch (error) {
+      console.error('[archetype] Failed to reassign student to misconception archetype after override:', error);
+    }
 
     // Only touch the student's placement if the correction actually changed
     // the outcome. Assumes the most recent levelHistory entry is the one

@@ -384,7 +384,7 @@ export const SuperadminDashboard: React.FC<DashboardProps> = ({ user, token }) =
               <div className="md:col-span-1 flex flex-col justify-end gap-2">
                 <div className="flex items-center gap-2">
                   <input
-                    type="checkbox"
+                    type="checkbox" aria-label="Urgent email"
                     checked={isUrgent}
                     onChange={(e) => setIsUrgent(e.target.checked)}
                     className="rounded border-zinc-300 text-red-600 focus:ring-red-500"
@@ -564,7 +564,7 @@ export const SuperadminDashboard: React.FC<DashboardProps> = ({ user, token }) =
 
               <div>
                 <label className="block text-[10px] font-mono font-bold text-zinc-400 dark:text-zinc-500 uppercase tracking-wider mb-1">Administrative Role Tier</label>
-                <select
+                <select aria-label="Administrative Role Tier"
                   value={coordRole}
                   onChange={e => {
                     const selectedRole = e.target.value as UserRole;
@@ -691,7 +691,7 @@ export const SuperadminDashboard: React.FC<DashboardProps> = ({ user, token }) =
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">State</label>
-                <select
+                <select aria-label="State"
                   value={stateFilter}
                   onChange={(e) => {
                     setStateFilter(e.target.value);
@@ -708,7 +708,7 @@ export const SuperadminDashboard: React.FC<DashboardProps> = ({ user, token }) =
               </div>
               <div>
                 <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">District</label>
-                <select
+                <select aria-label="District"
                   value={districtFilter}
                   onChange={(e) => {
                     setDistrictFilter(e.target.value);
@@ -724,7 +724,7 @@ export const SuperadminDashboard: React.FC<DashboardProps> = ({ user, token }) =
               </div>
               <div>
                 <label className="block text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">School</label>
-                <select
+                <select aria-label="School"
                   value={schoolFilter}
                   onChange={(e) => setSchoolFilter(e.target.value)}
                   className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm outline-none focus:border-indigo-500 text-zinc-900 dark:text-white"
@@ -744,6 +744,7 @@ export const SuperadminDashboard: React.FC<DashboardProps> = ({ user, token }) =
                 { header: 'Email', accessor: 'email', sortKey: 'email', className: 'font-mono text-slate-500 dark:text-slate-400' },
                 {
                   header: 'Role Tier',
+                  exportValue: (c) => c.role,
                   accessor: (c) => (
                     <span className={`px-2 py-0.5 rounded text-[9px] font-mono font-bold uppercase ${
                       c.role === UserRole.SUPERADMIN ? 'bg-slate-900 text-slate-100 dark:bg-slate-100 dark:text-slate-900' : c.role === UserRole.ADMIN ? 'bg-indigo-105 text-indigo-850 dark:bg-indigo-950 dark:text-indigo-200' : c.role === UserRole.DISTRICT_ADMIN ? 'bg-emerald-105 text-emerald-850 dark:bg-emerald-950 dark:text-emerald-200' : 'bg-amber-105 text-amber-855 dark:bg-amber-950 dark:text-amber-200'
@@ -754,6 +755,33 @@ export const SuperadminDashboard: React.FC<DashboardProps> = ({ user, token }) =
                 },
                 {
                   header: 'Assigned Scope Nodes',
+                  exportValue: (c) => {
+                    if (c.role === UserRole.SUPERADMIN) {
+                      return 'National (Global)';
+                    } else if (c.role === UserRole.ADMIN) {
+                      return `State: ${c.stateCode || 'N/A'}`;
+                    } else if (c.role === UserRole.DISTRICT_ADMIN) {
+                      return `State: ${c.stateCode || 'N/A'} / District: ${c.districtCode || 'N/A'}`;
+                    } else if (c.role === UserRole.BLOCK_ADMIN) {
+                      return `State: ${c.stateCode || 'N/A'} / Dist: ${c.districtCode || 'N/A'} / Block: ${c.blockCode || 'N/A'}`;
+                    } else if (c.role === UserRole.SCHOOL || c.role === UserRole.TEACHER) {
+                      const sch = schools.find(s => s.id === c.schoolId);
+                      return sch
+                        ? `State: ${sch.stateCode} / Dist: ${sch.districtCode} / Block: ${sch.blockCode} (${sch.name})`
+                        : `School ID: ${c.schoolId || 'N/A'}`;
+                    } else if (c.role === UserRole.VOLUNTEER) {
+                      const firstSchId = c.assignedSchools?.[0];
+                      const sch = firstSchId ? schools.find(s => s.id === firstSchId) : undefined;
+                      if (sch) {
+                        return `State: ${sch.stateCode} / Dist: ${sch.districtCode} / Block: ${sch.blockCode} (${sch.name})`;
+                      } else if (c.assignedSchools && c.assignedSchools.length > 0) {
+                        return `Schools: ${c.assignedSchools.join(', ')}`;
+                      } else {
+                        return 'No schools assigned';
+                      }
+                    }
+                    return `State: ${c.stateCode || 'N/A'} / Dist: ${c.districtCode || 'N/A'} / Block: ${c.blockCode || 'N/A'}`;
+                  },
                   accessor: (c) => {
                     let nodeScope = '';
                     if (c.role === UserRole.SUPERADMIN) {

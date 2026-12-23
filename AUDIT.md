@@ -105,7 +105,7 @@ fln/
 - Token = plaintext email, forgeable — `fetchInterceptor.ts:223`, `server/index.ts:108`.
 
 ### 3.2 Seed data hardcoded in source (should be DB/fixtures)
-- `src/constants.ts` (763 ln): `STATES_DATA:20`, `DISTRICTS_DATA:29`, `BLOCKS_DATA:56`, `FLN_LEVELS` (algorithmically faked 1–59):94, `INITIAL_SCHOOLS:201`, `INITIAL_STUDENTS` (w/ full assessment history + masked Aadhaar):284, `INITIAL_ANNOUNCEMENTS:507`, `INITIAL_TICKETS:534`, `INITIAL_LOGS:651`.
+- `src/constants.ts` (763 ln): `STATES_DATA:20`, `DISTRICTS_DATA:29`, `BLOCKS_DATA:56`, `FLN_LEVELS` (algorithmically faked 1–59):94, `INITIAL_SCHOOLS:201`, `INITIAL_STUDENTS` (w/ full assessment history):284, `INITIAL_ANNOUNCEMENTS:507`, `INITIAL_TICKETS:534`, `INITIAL_LOGS:651`.
 - `src/mock/dbStore.ts`: seed users `46-114`, schools `29-44`, students `139-212`, etc.
 - `public/mock/*.json` — a third redundant seed set.
 - **`PanelViews.tsx:13-161`** — a *fourth* set: `STUDENTS_MOCK`, `REPORTS_MOCK`, `QUESTION_BANK` (with answers), etc. `PanelViews` renders almost entirely from these in-file mocks, not the API (parallel/dead data path).
@@ -160,10 +160,10 @@ The **server + Python side is the asset.** It is more complete and closer to the
 - **Real Gemini AI integration** with retry/backoff, model fallback, and structured `responseSchema` — `server/gemini.ts:14,29-76,379,464,557`. Each AI path has a deterministic non-AI fallback (`:423,516,617`), so it degrades gracefully.
 - **Real HTML→A4 PDF generation** via Puppeteer + pdf-lib — `server/paperGenerator.ts:37,117,281`, `worksheetRenderer.ts:14`, `pdfMerge.ts`. Output written to `output/` and served statically (`index.ts:24`).
 - **Real Python evaluation pipeline** (classify → compare → evaluate → report) — `evaluation_metrics/scripts/0..3_*.py`, driven from `index.ts:551,558`. Matches SRS §9's three stages. *(Integration is fragile — synchronous `execSync`, hard `python`-in-PATH dependency.)*
-- **Correct server-side governance logic** (this is the SRS work, done right): pairwise generation lock `index.ts:721-744`; delayed-attempt ban after 3, school lockout `index.ts:1019-1045`; timing-window sequencing `index.ts:770-815`; Aadhaar masking for non-superadmin `index.ts:314-320,346-356`; role-scoped data filtering `index.ts:171,300-330`; revive/restore `index.ts:1205,1251`. The docs in `mvp/docs/` accurately describe this behavior.
+- **Correct server-side governance logic** (this is the SRS work, done right): pairwise generation lock `index.ts:721-744`; delayed-attempt ban after 3, school lockout `index.ts:1019-1045`; timing-window sequencing `index.ts:770-815` `index.ts:314-320,346-356`; role-scoped data filtering `index.ts:171,300-330`; revive/restore `index.ts:1205,1251`. The docs in `mvp/docs/` accurately describe this behavior.
 - **~30 real REST endpoints** in `server/index.ts` covering auth, students, worksheets, diagnostics, evaluation, analytics, admin, bulk jobs.
 - **Frontend UI shell** — the React dashboards, landing page, login, charts, and workflow components are a genuinely usable, polished UI. Worth keeping as the presentation layer once wired to the real API. Cleanest, most reusable pieces (good refactor templates): `Layout.tsx` (role-driven nav shell), `LogbookPanel.tsx`, `BulkDiagnosticWorkflow.tsx` (proper validation + polling cleanup), `AssessmentCalendar.tsx`, `TicketSubmission.tsx`, and the shared primitives `Table`/`MetricCard`/`Form`/`SvgLibraryResolver`/`WorksheetIframeModal`.
-- **Curriculum/exam data** — `evaluation_metrics/questions/`, `syllabus/`, `prompts/`, and `mvp/docs/FLN_Levels_Complete_Data.md` are real content assets.
+- **Curriculum/exam data** — `evaluation_metrics/questions/`, `syllabus/`, `prompts/`, and `mvp/Research/01-original-59-levels/FLN_Levels_Complete_Data.md` are real content assets.
 
 **Don't keep / retire:**
 - `src/mock/fetchInterceptor.ts`, `src/mock/dbStore.ts` — the fake backend (delete once frontend calls the real server).

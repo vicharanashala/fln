@@ -1,8 +1,8 @@
 import express from 'express';
 import { randomUUID } from 'crypto';
-import { dbStore, QuestionTemplate } from '../db';
+import { dbStore, QuestionTemplate, QuestionTemplateStatus, QUESTION_TEMPLATE_STATUSES } from '../db';
 import { requireSuperadmin } from './superadminGuard';
-import { getLevel, isSkillMappedToLevel, isSubskillUnderSkills, buildLevelMapPayload, LEVEL_COUNT } from '../config/skillLevelMap';
+import { getLevel, isSkillMappedToLevel, isSubskillUnderSkills, buildLevelMapPayload, LEVEL_COUNT, listStages, resolveStage } from '../config/skillLevelMap';
 import { getLevelForConcept } from '../config/curriculumMap';
 import {
   QuestionTemplateParams,
@@ -27,9 +27,24 @@ const MAX_TAGS = 20;
 const MAX_TAG_CHARS = 40;
 /** Cap on one import. Large enough for a curriculum batch, small enough to stay a single round trip. */
 const MAX_IMPORT_ROWS = 1000;
-const ASSESSMENT_MODES = ['written', 'observed', 'both'] as const;
+export const ASSESSMENT_MODES = ['written', 'observed', 'both'] as const;
 
 const SUBJECT = 'question templates';
+
+/**
+ * Narrow an incoming status to the closed set, or null.
+ *
+ * Kept separate from `validateTemplate` because status is not part of what
+ * makes a template well-formed — it is the gate #486's generator reads — and
+ * a PATCH that only moves a row to `pendingApproval` should not have to
+ * re-prove that its skills map to its concept.
+ */
+function parseStatus(value: unknown): QuestionTemplateStatus | null {
+  if (typeof value !== 'string') return null;
+  return (QUESTION_TEMPLATE_STATUSES as readonly string[]).includes(value)
+    ? (value as QuestionTemplateStatus)
+    : null;
+}
 
 /**
  * Server-side validation of a whole template.
@@ -191,11 +206,17 @@ function buildTemplate(
     errorTag?: string;
     source: 'form' | 'csv';
     /**
+     * Optional, defaults to 'approved' -- a Superadmin's own row is usable
+     * the moment it is written, which is how every template authored before
+     * this field existed behaves. 'draft'/'pendingApproval'/'rejected' are
+     * opt-in on new rows, and #451's workflow will drive them.
+     */
+    status?: QuestionTemplateStatus;
+    /**
      * Optional, defaults to 'written' -- matches every template authored
-     * before this field existed (2026-09-19). The authoring form/CSV
-     * importer don't collect this yet; that's a real follow-up (letting a
-     * Superadmin actually choose observed-only for a Balvatika item), not
-     * something to infer here. Explicit callers can already pass it.
+     * before this field existed (2026-09-19). The authoring form and the CSV
+     * import (an optional `assessmentMode` column) both pass it; nothing
+     * infers it.
      */
     assessmentMode?: 'written' | 'observed' | 'both';
   },
@@ -212,6 +233,7 @@ function buildTemplate(
     skills: input.skills,
     subskills: input.subskills,
     assessmentMode: input.assessmentMode ?? 'written',
+    status: input.status ?? 'approved',
     generationIntent: input.generationIntent.trim(),
     questionFamily: input.questionFamily,
     paramMode: 'structured',
@@ -297,6 +319,16 @@ const CSV_COLUMNS = [
   'name', 'tags',
 ] as const;
 
+/**
+ * Columns an import file may carry but need not. `assessmentMode` (written, observed or
+ * both) was missing, so every imported row silently became written and an observation
+ * item could not be imported at all (#761). A file without the column, or a blank cell,
+ * still means written, exactly as before.
+ */
+const OPTIONAL_CSV_COLUMNS = ['assessmentMode'] as const;
+/** What the downloadable template shows an author: every required column, then the optional ones. */
+const TEMPLATE_CSV_COLUMNS = [...CSV_COLUMNS, ...OPTIONAL_CSV_COLUMNS] as const;
+
 export function registerQuestionTemplateRoutes(app: express.Express) {
   /** The legal values and context rules the form renders itself from. */
   app.get('/api/question-templates/param-catalog', (req, res) => {
@@ -313,16 +345,25 @@ export function registerQuestionTemplateRoutes(app: express.Express) {
   /** The header row the importer expects, so the form can offer a blank file. */
   app.get('/api/question-templates/csv-template', (req, res) => {
     if (!requireSuperadmin(req, res, SUBJECT)) return;
-    res.type('text/csv').send(CSV_COLUMNS.join(',') + '\n');
+    res.type('text/csv').send(TEMPLATE_CSV_COLUMNS.join(',') + '\n');
   });
 
   /** One download containing the unchanged import template and current references. */
   app.get('/api/question-templates/csv-template.zip', async (req, res, next) => {
     if (!requireSuperadmin(req, res, SUBJECT)) return;
     try {
-      const archive = await buildQuestionTemplateDownload(CSV_COLUMNS, buildLevelMapPayload(), listThemes());
+      const raw = req.query.stage;
+      let stage: string | undefined;
+      if (raw !== undefined && raw !== '') {
+        stage = typeof raw === 'string' ? resolveStage(raw) ?? undefined : undefined;
+        if (!stage) return res.status(400).json({
+          error: 'Unknown stage.', validStages: listStages().map(s => s.label),
+        });
+      }
+      const archive = await buildQuestionTemplateDownload(TEMPLATE_CSV_COLUMNS, buildLevelMapPayload(), listThemes(), { stage });
+      const slug = stage ? '-' + listStages().find(s => s.stage === stage)!.label.toLowerCase().replace(/\s+/g, '-') : '';
       res.setHeader('Cache-Control', 'no-store');
-      res.attachment('question-authoring-template.zip').type('application/zip').send(archive);
+      res.attachment(`question-authoring-template${slug}.zip`).type('application/zip').send(archive);
     } catch (error) {
       next(error);
     }
@@ -354,6 +395,9 @@ export function registerQuestionTemplateRoutes(app: express.Express) {
     const variantKey = req.query.variantKey as string | undefined;
     if (variantKey) templates = templates.filter(t => t.variantKey === variantKey);
 
+    const status = req.query.status as string | undefined;
+    if (status) templates = templates.filter(t => (t.status ?? 'approved') === status);
+
     res.json(templates);
   });
 
@@ -377,6 +421,12 @@ export function registerQuestionTemplateRoutes(app: express.Express) {
       return res.status(400).json({ error: 'assessmentMode must be written, observed or both.' });
     }
     const assessmentMode: 'written' | 'observed' | 'both' = rawMode ?? 'written';
+    let status: QuestionTemplateStatus = 'approved';
+    if (req.body?.status !== undefined && req.body?.status !== null) {
+      const parsed = parseStatus(req.body.status);
+      if (!parsed) return res.status(400).json({ error: `status must be one of ${QUESTION_TEMPLATE_STATUSES.join(', ')}.` });
+      status = parsed;
+    }
 
     const problem = validateTemplate(conceptId, skills, subskills, generationIntent, questionFamily, svgThemeIds, answerSpec, params, tags, name);
     if (problem) return res.status(400).json({ error: problem });
@@ -392,7 +442,7 @@ export function registerQuestionTemplateRoutes(app: express.Express) {
     }
 
     const template = buildTemplate(
-      { conceptId, skills, subskills, generationIntent, questionFamily: questionFamily as QuestionFamily, assessmentMode, svgThemeIds, params, name, tags, errorTag, source: 'form' },
+      { conceptId, skills, subskills, generationIntent, questionFamily: questionFamily as QuestionFamily, assessmentMode, svgThemeIds, params, name, tags, errorTag, source: 'form', status },
       user,
       new Date().toISOString()
     );
@@ -435,6 +485,15 @@ export function registerQuestionTemplateRoutes(app: express.Express) {
     const tags = req.body?.tags !== undefined ? normalizeTags(req.body.tags) : current.tags;
     const params = coerceParams({ ...current, ...req.body });
     const name: string = (req.body?.name ?? current.name).trim();
+
+    // Status moves on its own: an approval transition should not be blocked by
+    // (or require re-validating) the content of a row the author did not touch.
+    let status: QuestionTemplateStatus = current.status ?? 'approved';
+    if (req.body?.status !== undefined && req.body?.status !== null) {
+      const parsed = parseStatus(req.body.status);
+      if (!parsed) return res.status(400).json({ error: `status must be one of ${QUESTION_TEMPLATE_STATUSES.join(', ')}.` });
+      status = parsed;
+    }
 
     const problem = validateTemplate(conceptId, skills, subskills, generationIntent, questionFamily, svgThemeIds, answerSpec, params, tags, name);
     if (problem) {
@@ -479,6 +538,7 @@ export function registerQuestionTemplateRoutes(app: express.Express) {
       generationIntent: generationIntent.trim(),
       questionFamily: questionFamily as QuestionFamily,
       paramMode: 'structured' as ParamMode,
+      status,
       svgThemeIds,
       numeralRange: params.numeralRange,
       digitCount: params.digitCount,
@@ -595,8 +655,16 @@ export function registerQuestionTemplateRoutes(app: express.Express) {
         return;
       }
 
+      // Optional column: blank (or no column) means written, as it always did.
+      const modeText = col(row, 'assessmentMode').toLowerCase();
+      if (modeText !== '' && !(ASSESSMENT_MODES as readonly string[]).includes(modeText)) {
+        errors.push({ row: rowNumber, error: 'assessmentMode must be written, observed or both.' });
+        return;
+      }
+      const assessmentMode = (modeText || undefined) as 'written' | 'observed' | 'both' | undefined;
+
       prepared.push(buildTemplate(
-        { conceptId, skills, subskills, generationIntent, questionFamily: questionFamily as QuestionFamily, svgThemeIds, params, name, tags, source: 'csv' },
+        { conceptId, skills, subskills, generationIntent, questionFamily: questionFamily as QuestionFamily, svgThemeIds, params, name, tags, source: 'csv', assessmentMode },
         user,
         now
       ));
@@ -616,9 +684,42 @@ export function registerQuestionTemplateRoutes(app: express.Express) {
     const withinFile = new Map<string, number>();
     for (const t of prepared) withinFile.set(t.variantKey, (withinFile.get(t.variantKey) ?? 0) + 1);
     const existingKeys: string[] = [];
+
+    const clean = (s: string) => (s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+    // The mode is part of "the same row": an observed item with the same settings as a
+    // written one is a different question, not a repeat. A row saved before the field
+    // existed is a written row.
+    const fingerprint = (t: QuestionTemplate) => JSON.stringify([
+      t.variantKey,
+      t.assessmentMode ?? 'written',
+      clean(t.generationIntent),
+      [...(t.skills ?? [])].sort(),
+      [...(t.subskills ?? [])].sort(),
+      t.questionFamily,
+      [...(t.svgThemeIds ?? [])].sort(),
+    ]);
+
+    const existingFingerprints = new Set<string>();
     for (const key of withinFile.keys()) {
       const siblings = await dbStore.getQuestionTemplatesByVariantKey(key);
-      if (siblings.length > 0) existingKeys.push(key);
+      if (siblings.length > 0) {
+        existingKeys.push(key);
+        for (const s of siblings) {
+          existingFingerprints.add(fingerprint(s));
+        }
+      }
+    }
+
+    const toAdd: QuestionTemplate[] = [];
+    let skippedIdentical = 0;
+    for (const t of prepared) {
+      const fp = fingerprint(t);
+      if (existingFingerprints.has(fp)) {
+        skippedIdentical++;
+      } else {
+        existingFingerprints.add(fp);
+        toAdd.push(t);
+      }
     }
 
     if (dryRun) {
@@ -626,19 +727,24 @@ export function registerQuestionTemplateRoutes(app: express.Express) {
         dryRun: true,
         imported: 0,
         rowsRead: dataRows.length,
-        wouldImport: prepared.length,
+        wouldImport: toAdd.length,
+        wouldSkip: skippedIdentical,
+        skippedIdentical,
         errors: [],
         repeatedInFile: [...withinFile.entries()].filter(([, n]) => n > 1).map(([key, n]) => ({ variantKey: key, count: n })),
         alreadyExists: existingKeys,
-        preview: prepared.slice(0, 10).map(t => ({ conceptId: t.conceptId, name: t.name, stem: t.stem })),
+        preview: toAdd.slice(0, 10).map(t => ({ conceptId: t.conceptId, name: t.name, stem: t.stem })),
       });
     }
 
-    await dbStore.addQuestionTemplates(prepared);
+    if (toAdd.length > 0) {
+      await dbStore.addQuestionTemplates(toAdd);
+    }
 
     res.status(201).json({
       dryRun: false,
-      imported: prepared.length,
+      imported: toAdd.length,
+      skippedIdentical,
       rowsRead: dataRows.length,
       errors: [],
       repeatedInFile: [...withinFile.entries()].filter(([, n]) => n > 1).map(([key, n]) => ({ variantKey: key, count: n })),

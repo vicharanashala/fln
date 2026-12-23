@@ -1,3 +1,4 @@
+import type { QuestionFamily } from './utils/questionFamily';
 export enum UserRole {
   SUPERADMIN = 'superadmin',
   ADMIN = 'admin',
@@ -84,7 +85,6 @@ export interface Student {
   currentLevel: number | null;
   currentSubLevel?: number | null;
   targetLevel: number | null;
-  aadharMasked: string;
   // Clean numeric ID for teacher-facing display — use this instead of `id`
   // anywhere a teacher/principal/admin sees a student ID (roster, profile,
   // printed worksheets). Falls back to `id` only for older records that
@@ -411,10 +411,11 @@ export interface QuestionTemplate {
   levelName: string;
   skills: string[];
   subskills: string[];
+  status?: 'draft' | 'pendingApproval' | 'approved' | 'rejected';
   assessmentMode?: 'written' | 'observed' | 'both';
   /** What the question should make the child do. An instruction, not a finished question. */
   generationIntent: string;
-  questionFamily: 'counting' | 'operation';
+  questionFamily: QuestionFamily;
   paramMode: 'structured' | 'legacy-free-text' | 'hybrid';
   /** Ids into the SVG manifest. The artwork lives in files, not in the database. */
   svgThemeIds: string[];
@@ -485,6 +486,8 @@ export interface SvgTheme {
   supportedAnswerShapes: string[];
   printSafe: boolean;
   viewBox: string;
+  /** An old theme id kept so stored templates still work; offered only where already chosen. */
+  legacy?: boolean;
 }
 
 export interface QuestionOption {
@@ -526,6 +529,8 @@ export interface ImportResult {
   imported: number;
   rowsRead: number;
   wouldImport?: number;
+  wouldSkip?: number;
+  skippedIdentical?: number;
   errors: Array<{ row: number; error: string }>;
   error?: string;
   repeatedInFile?: Array<{ variantKey: string; count: number }>;
@@ -536,6 +541,7 @@ export interface ImportResult {
 /** Payload of `GET /api/question-logics/level-map` — drives the cascading dropdowns. */
 export interface LevelMapPayload {
   levelCount: number;
+  stages: Array<{ stage: string; label: string; firstLevel: number; lastLevel: number; levelCount: number }>;
   levels: Array<{
     levelId: string;
     levelNumber: number;
@@ -561,7 +567,7 @@ export interface LevelMapPayload {
  */
 export type LevelContentStatus = 'ready' | 'no-content' | 'unmapped';
 
-/** One row of the 93-level curriculum, as served by /api/curriculum/levels. */
+/** One row of the curriculum, as served by /api/curriculum/levels. */
 export interface CurriculumLevel {
   conceptId: string;
   levelNumber: number;

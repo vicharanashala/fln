@@ -117,6 +117,18 @@ function runTests() {
   }
   console.log('✓ Test 6 Passed: Unsupported image type yields status reject');
 
+  // Test 6b: A PDF scan is accepted (pages are checked after rasterizing)
+  const pdfBuf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(4096, 0x20)]);
+  const pdfRes = analyzeScanQuality(pdfBuf, 'application/pdf');
+  if (pdfRes.status !== 'pass') {
+    throw new Error(`Test 6b Failed: Expected a valid PDF to pass, got ${pdfRes.status}`);
+  }
+  const notPdfRes = analyzeScanQuality(Buffer.alloc(4096, 0x41), 'application/pdf');
+  if (notPdfRes.status !== 'reject' || notPdfRes.canOverride !== false) {
+    throw new Error(`Test 6b Failed: Expected a non-PDF labelled application/pdf to be rejected`);
+  }
+  console.log('✓ Test 6b Passed: PDF scans are accepted; a fake PDF is rejected');
+
   // Test 7: JPEG SOF parsing
   const jpegBuf = createMockJpegBuffer(900, 1200);
   const jpegRes = analyzeScanQuality(jpegBuf, 'image/jpeg');

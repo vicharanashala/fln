@@ -1,0 +1,7 @@
+{
+  "backend/src/levelGenerator.ts": {
+    "no-case-declarations": {
+      "count": 52
+    }
+  }
+}

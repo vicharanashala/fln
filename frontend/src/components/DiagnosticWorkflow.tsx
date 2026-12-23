@@ -5,6 +5,7 @@ import { SvgLibraryResolver } from './SvgLibraryResolver';
 import { ChildErrorSignature } from './MisconceptionFingerprint';
 import { simulateWrongAnswer } from '../services/simulatedAnswers';
 import { ReasoningSection } from './EducationalReasoning';
+import { MAX_FLN_LEVEL } from '../data/skillProgressionMap';
 
 interface DiagnosticWorkflowProps {
   student: Student;
@@ -153,7 +154,7 @@ export const DiagnosticWorkflow: React.FC<DiagnosticWorkflowProps> = ({ student,
               <div className="grid grid-cols-3 gap-2 pt-4 text-left text-xs font-mono text-zinc-700 dark:text-zinc-200 border-t border-zinc-200 dark:border-zinc-700 mt-4">
                 <div>Student Name: <strong className="text-zinc-900 dark:text-white">{student.name}</strong></div>
                 <div>Class: <strong>{student.classGroup}</strong></div>
-                <div>Aadhar ID: <strong>{student.aadharMasked}</strong></div>
+                <div>Student ID: <strong>{student.displayId ?? student.id}</strong></div>
               </div>
             </div>
 
@@ -310,7 +311,7 @@ export const DiagnosticWorkflow: React.FC<DiagnosticWorkflowProps> = ({ student,
             </div>
             <div className="text-center">
               <span className="block text-xs font-mono text-zinc-400 dark:text-zinc-500 uppercase">Target Level</span>
-              <span className="text-2xl font-display font-bold text-zinc-900 dark:text-white">Level {Math.min(93, report.recommendedLevel + 1)}</span>
+              <span className="text-2xl font-display font-bold text-zinc-900 dark:text-white">Level {Math.min(MAX_FLN_LEVEL, report.recommendedLevel + 1)}</span>
             </div>
           </div>
 

@@ -39,13 +39,13 @@ This document describes every feature, action, and screen available to a **Teach
 Filter the dashboard to a specific class (e.g. "Class 2 - A", "Class 3 - A").
 
 ### 2. Register New Student
-Onboard a student by providing Name, Age, and Aadhar number. Auto-assigned to the selected class.
+Onboard a student by providing Name, Age, class and section. Auto-assigned to the selected class.
 
 ### 3. 59 FLN Framework Modal
 Browse all 59 FLN levels across Preschool 1–4 through Class 4 with search and filter.
 
 ### 4. Student Roster Table
-Searchable table of all students showing ID, Name, Aadhar (masked), Current Level, Target Level, Streak, and action buttons.
+Searchable table of all students showing ID, Name, Current Level, Target Level, Streak, and action buttons.
 
 ### 5. Bulk Paper Generator (Quick Action)
 Shows counts of pending diagnostics vs placed students. "Generate All Assessment Sheets" button.

@@ -3,6 +3,11 @@ import { apiFetch } from '../services/apiClient';
 import { Table, Column } from './Table';
 import { User, UserRole } from '../types';
 import { ShieldCheck, ShieldX, AlertCircle, RefreshCw, X } from 'lucide-react';
+import {
+  CertificationConceptList,
+  CertificationDecisionSnapshot,
+  formatDecisionSnapshotSummary,
+} from './CertificationHistoryCard';
 
 /**
  * Admin certification review queue (SRS R-7, Phase 5).
@@ -19,13 +24,7 @@ interface Certification {
   studentId: string;
   classNumber: number;
   level: number;
-  decisionSnapshot: {
-    outcome: 'eligible' | 'not_eligible' | 'insufficient_evidence';
-    evaluatedAt: string;
-    metTopics: string[];
-    missingTopics: string[];
-    unassessedTopics: string[];
-  };
+  decisionSnapshot: CertificationDecisionSnapshot;
   status: CertificationStatus;
   version: number;
   issuedAt?: string;
@@ -174,6 +173,7 @@ export const CertificationReviewPanel: React.FC<Props> = ({ currentUser, token }
           <div className="text-[10px] font-mono text-slate-400">{row.studentId}</div>
         </div>
       ),
+      exportValue: (row) => row.studentName,
       sortKey: 'studentName',
     },
     { header: 'Class', accessor: 'className', sortKey: 'className' },
@@ -181,6 +181,7 @@ export const CertificationReviewPanel: React.FC<Props> = ({ currentUser, token }
     {
       header: 'Version',
       accessor: (row) => <span className="font-mono text-xs">v{row.version}</span>,
+      exportValue: (row) => `v${row.version}`,
       sortKey: 'version',
     },
     {
@@ -190,7 +191,13 @@ export const CertificationReviewPanel: React.FC<Props> = ({ currentUser, token }
           {row.status.toUpperCase()}
         </span>
       ),
+      exportValue: (row) => row.status.toUpperCase(),
       sortKey: 'status',
+    },
+    {
+      header: 'Concept levels',
+      accessor: (row) => <CertificationConceptList decisionSnapshot={row.decisionSnapshot} compact />,
+      exportValue: (row) => formatDecisionSnapshotSummary(row.decisionSnapshot),
     },
     {
       header: 'Review reason',
@@ -199,6 +206,7 @@ export const CertificationReviewPanel: React.FC<Props> = ({ currentUser, token }
           {row.reviewReason ?? '—'}
         </div>
       ),
+      exportValue: (row) => row.reviewReason ?? '',
     },
     {
       header: 'Action',
@@ -288,7 +296,11 @@ export const CertificationReviewPanel: React.FC<Props> = ({ currentUser, token }
         loading={loading}
         emptyMessage={view === 'review_needed' ? 'No certifications awaiting review. Great work — the queue is clear.' : 'No certifications found.'}
         searchPlaceholder="Search by student, class, or reason..."
-        searchKey={(row) => `${row.studentName} ${row.className} ${row.reviewReason ?? ''} ${row.status}`}
+        searchKey={(row) => {
+          const conceptIds = Object.keys(row.decisionSnapshot?.conceptLevels ?? {}).join(' ');
+          const unassessed = (row.decisionSnapshot?.unassessedConcepts ?? []).join(' ');
+          return `${row.studentName} ${row.className} ${row.reviewReason ?? ''} ${row.status} ${conceptIds} ${unassessed}`;
+        }}
       />
 
       {revokingCert && (

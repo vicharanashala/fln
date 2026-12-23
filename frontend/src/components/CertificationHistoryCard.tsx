@@ -13,18 +13,20 @@ import { Award, AlertCircle, ShieldAlert, ShieldCheck, ShieldX } from 'lucide-re
  */
 type CertificationStatus = 'active' | 'review_needed' | 'revoked';
 
+export interface CertificationDecisionSnapshot {
+  outcome?: 'complete' | 'incomplete';
+  evaluatedAt: string;
+  /** Optional for legacy records written before the concept-level contract. */
+  conceptLevels?: Record<string, 'Beginner' | 'Progressive' | 'Proficient'>;
+  unassessedConcepts?: string[];
+}
+
 interface Certification {
   id: string;
   studentId: string;
   classNumber: number;
   level: number;
-  decisionSnapshot: {
-    outcome: 'eligible' | 'not_eligible' | 'insufficient_evidence';
-    evaluatedAt: string;
-    metTopics: string[];
-    missingTopics: string[];
-    unassessedTopics: string[];
-  };
+  decisionSnapshot: CertificationDecisionSnapshot;
   status: CertificationStatus;
   version: number;
   issuedAt?: string;
@@ -32,6 +34,42 @@ interface Certification {
   reviewedBy?: string;
   reviewedAt?: string;
 }
+
+export function formatDecisionSnapshotSummary(decisionSnapshot?: CertificationDecisionSnapshot | null): string {
+  const entries = Object.entries(decisionSnapshot?.conceptLevels ?? {}).map(([id, lvl]) => `${id}:${lvl}`);
+  const unassessed = decisionSnapshot?.unassessedConcepts ?? [];
+  return [...entries, ...(unassessed.length > 0 ? [`unassessed:${unassessed.join('|')}`] : [])].join('; ');
+}
+
+export const CertificationConceptList: React.FC<{
+  decisionSnapshot?: CertificationDecisionSnapshot | null;
+  compact?: boolean;
+}> = ({ decisionSnapshot, compact = false }) => {
+  const entries = Object.entries(decisionSnapshot?.conceptLevels ?? {});
+  const unassessed = decisionSnapshot?.unassessedConcepts ?? [];
+  if (entries.length === 0 && unassessed.length === 0) {
+    return compact ? <span className="text-xs text-slate-400">—</span> : null;
+  }
+  return (
+    <div className={compact ? 'text-xs text-slate-600 dark:text-slate-300 space-y-0.5 max-w-xs' : 'mt-2 space-y-1 text-xs'}>
+      {entries.length > 0 && (
+        <ul className={compact ? 'space-y-0.5' : 'grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1'}>
+          {entries.map(([conceptId, level]) => (
+            <li key={conceptId} className="flex justify-between gap-2">
+              <span className="font-mono">{conceptId}</span>
+              <span>{level}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {unassessed.length > 0 && (
+        <p className={compact ? 'text-amber-700 dark:text-amber-300' : 'text-xs'}>
+          Not yet assessed: {unassessed.join(', ')}
+        </p>
+      )}
+    </div>
+  );
+};
 
 interface Props {
   studentId: string;
@@ -109,7 +147,7 @@ export const CertificationHistoryCard: React.FC<Props> = ({ studentId, token }) 
           <h4 className="text-xs font-mono font-bold text-slate-500 dark:text-slate-400 uppercase">Certification History</h4>
         </div>
         <p className="text-sm text-slate-500 dark:text-slate-400">
-          Not yet eligible — engine has not completed a re-evaluation.
+          No certification record is available yet.
         </p>
       </div>
     );
@@ -144,10 +182,9 @@ export const CertificationHistoryCard: React.FC<Props> = ({ studentId, token }) 
                 {c.issuedAt && (
                   <span className="opacity-70 ml-2">· issued {new Date(c.issuedAt).toLocaleDateString()}</span>
                 )}
-                {c.decisionSnapshot.outcome && (
-                  <span className="opacity-70 ml-2">· verdict: {c.decisionSnapshot.outcome.replace('_', ' ')}</span>
-                )}
+                <span className="opacity-70 ml-2">· evaluated {new Date(c.decisionSnapshot.evaluatedAt).toLocaleDateString()}</span>
               </div>
+              <CertificationConceptList decisionSnapshot={c.decisionSnapshot} />
               {c.reviewReason && (
                 <div className="mt-1 text-xs opacity-80">
                   Review reason: {c.reviewReason}

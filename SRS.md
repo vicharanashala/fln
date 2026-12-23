@@ -66,7 +66,7 @@ Both locks auto-release when the exam cycle for that instance closes. Within a s
 Both deployment modes feed the same Student, Worksheet, AnswerSubmission, and EvaluationReport data model, so a school can operate under either mode without a schema change.
 
 ### 1.3 Key Design Principles
-> No public sign-up. Every user account is created by a Superadmin or Admin. Volunteers and Teachers only access schools/classes explicitly assigned to them. Every school has a unique School ID, every student has a unique Student ID, and every question maps to exactly one competency. Every student's Aadhar/Birth Certificate number is a mandatory, unique identifier, stored masked for every role except Superadmin. Pedagogical/curriculum decisions are AI/core-team-first: role-submitted feedback is raised through an in-app ticketing system and only incorporated after Superadmin-team review.
+> No public sign-up. Every user account is created by a Superadmin or Admin. Volunteers and Teachers only access schools/classes explicitly assigned to them. Every school has a unique School ID, every student has a unique Student ID, and every question maps to exactly one competency. No Aadhaar or other government ID is collected; every student is identified by the system-generated Student ID. Pedagogical/curriculum decisions are AI/core-team-first: role-submitted feedback is raised through an in-app ticketing system and only incorporated after Superadmin-team review.
 
 ### 1.4 Scope
 - Mathematics FLN only (no Literacy).
@@ -88,7 +88,7 @@ Both deployment modes feed the same Student, Worksheet, AnswerSubmission, and Ev
 - Python evaluation engine: classification, comparison, scoring, AI narrative report, next-level recommendation. Evaluation processing for a school begins 8 hours after all of that day's classes have closed their submission windows.
 - Continuous level/question revision: if 50%+ of students consistently fail a question tagged "easy," the system auto-flags that question for core-team review; role-submitted feedback (via the in-app ticketing system) also feeds into level/curriculum revision, subject to Superadmin-team review before any change is applied.
 - Full national role hierarchy (Superadmin → Admin → District Admin → Block Admin → School (Principal) → Teacher/Volunteer) with access-control matrix, school/district/state analytics, and audit logbook.
-- Mandatory Aadhar/Birth Certificate number as a unique student identifier, masked for all roles except Superadmin.
+- No Aadhaar or other government ID is collected. A student is identified by the system-generated Student ID.
 - Superadmin-only announcement channel, broadcast to all dashboards, with optional email escalation when Superadmin flags an announcement as urgent/important.
 - In-app ticketing system for role-submitted feedback: all roles raise general/process tickets, Teachers additionally raise curriculum/content tickets; all tickets routed to Superadmin review queue; incorporated only after review.
 
@@ -246,7 +246,7 @@ Superadmin (National)
 
 ### 4.6 School (Principal)
 **Scope:** One login per school (unique School ID); manages that school's students/classes.
-**Key Actions:** Add/manage Teacher accounts for the school; for high-strength/internet schools — generate/print question papers for all classes (paired generation lock with Teacher, §13.2 R-11); class-wise analytics and mastery; competency/learning-gap reports; concept-focus suggestions per class. Principal does not verify student identity documents (Aadhar/Birth Certificate) as part of normal workflow — that is handled by Teacher or Volunteer at the point of collection. In escalation cases only, higher-ups may be asked to review such documents.
+**Key Actions:** Add/manage Teacher accounts for the school; for high-strength/internet schools — generate/print question papers for all classes (paired generation lock with Teacher, §13.2 R-11); class-wise analytics and mastery; competency/learning-gap reports; concept-focus suggestions per class. In escalation cases only, higher-ups may be asked to review such documents.
 
 ### 4.7 Teacher
 **Scope:** Owns one or more classes within a school; workspace isolated to their own class(es) only.
@@ -262,7 +262,7 @@ Superadmin (National)
 
 ### 4.8 Volunteer
 **Scope:** Field worker, administratively reporting under **Block Admin**; accesses only schools explicitly assigned to them — deployed only to schools with low student strength or no internet connectivity.
-**Key Actions:** View assigned schools; generate AI-personalized papers and print using their own setup or at the Block Admin's setup, subject to the Volunteer↔Block Admin generation lock (§13.2 R-11); conduct the exam on-site; collect and verify new-student details (Aadhar/Birth Certificate + basic info) for Block Admin to add to the database; scan & upload completed answer sheets via ICR scanner; view scan/logbook history; submit general/process feedback via the in-app ticketing system. Takes over Teacher Dashboard access automatically if a Teacher is marked Defaulter (§6.5), or School/Teacher dashboard access if an entire school defaults.
+**Key Actions:** View assigned schools; generate AI-personalized papers and print using their own setup or at the Block Admin's setup, subject to the Volunteer↔Block Admin generation lock (§13.2 R-11); conduct the exam on-site; collect and verify new-student details (basic info) for Block Admin to add to the database; scan & upload completed answer sheets via ICR scanner; view scan/logbook history; submit general/process feedback via the in-app ticketing system. Takes over Teacher Dashboard access automatically if a Teacher is marked Defaulter (§6.5), or School/Teacher dashboard access if an entire school defaults.
 
 ### 4.9 Role Comparison Summary
 | Capability | Superadmin | Admin | District Admin | Block Admin | School (Principal) | Teacher | Volunteer |
@@ -317,7 +317,7 @@ Superadmin (National)
 
 ### 6.1 Student Verification & Onboarding
 ```
-Aadhar / Birth Certificate collected at enrollment
+Student details (name, age, class, section) collected at enrollment
         │
         ▼
 ┌───────────────────────────┬───────────────────────────────┐
@@ -332,9 +332,8 @@ Aadhar / Birth Certificate collected at enrollment
 └───────────┬───────────────┴───────────────┬───────────────┘
             └───────────────┬────────────────┘
                              ▼
-               Student Database (Aadhar/Birth Certificate
-               number stored as mandatory, unique identifier;
-               masked for all roles except Superadmin)
+               Student Database (identified by the
+               system-generated Student ID)
 
 In escalation cases only, higher-ups (School Principal, Block Admin,
 or above) may be asked to verify disputed identity documents.
@@ -645,7 +644,7 @@ Runs independently of worksheet generation; triggered only after answers are ing
 | **States / Districts / Blocks** | Hierarchy nodes for Admin/District Admin/Block Admin scoping |
 | **Schools** | School ID, name, district/state/block reference, assigned Teachers/Volunteers |
 | **Classes** | Teacher-owned class groupings within a school |
-| **Students** | Profile, current/target level, level history, Aadhar/Birth Certificate (masked), class/school reference |
+| **Students** | Profile, current/target level, level history, class/school reference |
 | **Curriculum** | Metadata/index referencing Markdown level files |
 | **Worksheets** | AI-generated worksheet JSON, associated student, level, timestamp, PDF reference |
 | **AnswerSubmissions** | Structured answers per student per worksheet (from ICR ingestion) |
@@ -766,7 +765,7 @@ Runs independently of worksheet generation; triggered only after answers are ing
 | R-3 | Every school has a unique School ID |
 | R-4 | Every student has a unique, persistent Student ID |
 | R-5 | Every question maps to exactly one competency |
-| R-6 | Every student's Aadhar/Birth Certificate number is a mandatory, unique identifier, stored masked for all roles except Superadmin |
+| R-6 | No Aadhaar or other government ID is collected or stored; a student is identified by the system-generated Student ID |
 | R-7 | Certificates generated only after all competency requirements are met |
 | R-8 | AI-personalized worksheets validate against the Worksheet JSON schema before rendering; invalid output is rejected/regenerated |
 | R-9 | Missing SVG assets are substituted from the same category and logged, never blocking generation |
@@ -915,7 +914,7 @@ fln-platform/
 - [ ] ICR structured JSON can be ingested and linked to the correct student.
 - [ ] Evaluation engine produces a score, narrative report, and next-level recommendation regardless of ingestion path.
 - [ ] Certification is issued only when all competency requirements are met.
-- [ ] Aadhar/Birth Certificate number is mandatory, unique, and masked for all roles except Superadmin.
+- [ ] No Aadhaar or other government ID is collected or stored.
 - [ ] Superadmin announcement channel is visible on all dashboards; email escalation works for urgent posts.
 - [ ] Ticketing system routes all role-submitted general feedback tickets and Teacher-submitted curriculum feedback tickets to Superadmin review queue.
 - [ ] Level auto-flag triggers when 50%+ of students fail an "easy"-tagged question.
