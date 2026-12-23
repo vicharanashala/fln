@@ -1,79 +1,47 @@
 /**
- * Pure eligibility-decision engine for SRS R-7.
+ * Pure certification-completion decision for the FLN core concept list.
  *
- * The executable spec for outcome precedence and mastery ranking lives in
- * backend/src/__checks__/certification.check.ts — any verdict change must
- * keep that assert script passing.
+ * A child is complete when every core concept has one of the three recorded
+ * levels. The level itself is never compared with a threshold: Beginner is a
+ * valid, reportable level, not a failure.
  */
-import {
-  CompetencyRequirement,
-  MasteryLevel,
-} from '../db';
+import type { CompetencyRequirement, ConceptLevel } from '../db';
 
-export type EligibilityOutcome =
-  | 'eligible'
-  | 'not_eligible'
-  | 'insufficient_evidence';
+export type EligibilityOutcome = 'complete' | 'incomplete';
 
 export interface EligibilityDecision {
   outcome: EligibilityOutcome;
   evaluatedAt: string;
   classNumber: number;
   level: number;
-  metTopics: string[];
-  missingTopics: string[];
-  unassessedTopics: string[];
+  conceptLevels: Record<string, ConceptLevel>;
+  unassessedConcepts: string[];
 }
 
-const MASTERY_RANK: Record<MasteryLevel, number> = {
-  Strong: 2,
-  Satisfactory: 1,
-  'Needs Practice': 0,
-};
-
-function meetsThreshold(observed: MasteryLevel, required: MasteryLevel): boolean {
-  return MASTERY_RANK[observed] >= MASTERY_RANK[required];
-}
-
-export function decideEligibility(
+export function decideCertification(
   requirements: CompetencyRequirement[],
-  conceptMastery: Record<string, MasteryLevel>,
+  levels: Record<string, ConceptLevel | 'not_yet_assessed'>,
   evaluatedAt: string
 ): EligibilityDecision {
-  const metTopics: string[] = [];
-  const missingTopics: string[] = [];
-  const unassessedTopics: string[] = [];
+  const coreRequirements = requirements.filter(requirement => requirement.isCore);
+  const conceptLevels: Record<string, ConceptLevel> = {};
+  const unassessedConcepts: string[] = [];
 
-  const classNumber = requirements[0]?.classNumber ?? 0;
-  const level = requirements[0]?.level ?? 0;
-
-  for (const req of requirements) {
-    const observed = conceptMastery[req.topic];
-    if (observed === undefined) {
-      unassessedTopics.push(req.topic);
-    } else if (meetsThreshold(observed, req.meetsThreshold)) {
-      metTopics.push(req.topic);
+  for (const requirement of coreRequirements) {
+    const level = levels[requirement.conceptId];
+    if (level === undefined || level === 'not_yet_assessed') {
+      unassessedConcepts.push(requirement.conceptId);
     } else {
-      missingTopics.push(req.topic);
+      conceptLevels[requirement.conceptId] = level;
     }
   }
 
-  let outcome: EligibilityOutcome;
-  if (unassessedTopics.length > 0) {
-    outcome = 'insufficient_evidence';
-  } else if (missingTopics.length > 0) {
-    outcome = 'not_eligible';
-  } else {
-    outcome = 'eligible';
-  }
-
   return {
-    outcome,
+    outcome: unassessedConcepts.length > 0 ? 'incomplete' : 'complete',
     evaluatedAt,
-    classNumber,
-    level,
-    metTopics,
-    missingTopics,
-    unassessedTopics,
+    classNumber: requirements[0]?.classNumber ?? 0,
+    level: requirements[0]?.level ?? 0,
+    conceptLevels,
+    unassessedConcepts,
   };
 }
