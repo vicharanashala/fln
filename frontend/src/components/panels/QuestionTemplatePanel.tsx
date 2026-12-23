@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { FileQuestion, Layers, CheckCircle2, Shapes, Pencil, Trash2, X, Upload, ChevronDown, ChevronRight } from 'lucide-react';
 import { apiFetch } from '../../services/apiClient';
+import { AssessmentModeBadge } from './AssessmentModeBadge';
 import type {
   QuestionTemplate,
   QuestionTemplateParams,
@@ -1001,10 +1002,8 @@ export const QuestionTemplatePanel: React.FC = () => {
                       {(() => { const v = t.generationIntent || t.stem || ''; return v.length > 70 ? `${v.slice(0, 70)}…` : v; })()}
                     </td>
                     <td className="py-3 pr-3 text-zinc-600 dark:text-zinc-300">{t.skills.join(', ')}</td>
-                    <td className="py-3 pr-3">
-                      <span className="inline-flex items-center rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/50 px-2 py-0.5 text-xs font-medium text-zinc-600 dark:text-zinc-400">
-                        {t.assessmentMode ?? 'written'}
-                      </span>
+                    <td className="py-3 pr-3 whitespace-nowrap">
+                      <AssessmentModeBadge mode={t.assessmentMode} />
                     </td>
                     <td className="py-3 pr-3">
                       <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium ${
