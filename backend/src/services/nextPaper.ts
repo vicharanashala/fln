@@ -38,20 +38,38 @@ function plainAnswer(item: DiagnosticPaperItem): string {
   return item.source === 'layout' ? item.content.answers.join(', ') : item.content.answer;
 }
 
+/**
+ * A multiple-choice layout stores its answer as a letter ("B"). Grading keeps a choice question's
+ * answer as the text of the right option, and accepts the letter the child wrote or circled
+ * (answerMatching.matchesChoiceLetter), so a child who writes the option itself is marked right too.
+ */
+function choiceOf(item: DiagnosticPaperItem): { answer: string; choices: string[] } | null {
+  if (item.source !== 'layout') return null;
+  const { choices, answers } = item.content;
+  if (!Array.isArray(choices) || choices.length === 0 || answers.length !== 1) return null;
+  const m = /^[A-D]$/.exec(answers[0]);
+  const text = m ? choices[m[0].charCodeAt(0) - 65] : undefined;
+  return text === undefined ? null : { answer: text, choices };
+}
+
 /** The paper's items as the questions stored on the child, so "Enter Results" can grade them. */
 export function toQuestions(items: DiagnosticPaperItem[]): Question[] {
-  return items.map((item, i): Question => ({
-    question_id: `Q${i + 1}`,
-    question: questionText(item),
-    answer: plainAnswer(item),
-    answer_type: 'text',
-    topic: item.levelName,
-    subtopic: '',
-    difficulty: 'medium',
-    source_level: item.levelNumber,
-    conceptId: item.conceptId,
-    ...(item.source === 'layout' ? { layout: item.content } : {}),
-  }));
+  return items.map((item, i): Question => {
+    const choice = choiceOf(item);
+    return {
+      question_id: `Q${i + 1}`,
+      question: questionText(item),
+      answer: choice ? choice.answer : plainAnswer(item),
+      answer_type: choice ? 'choice' : 'text',
+      ...(choice ? { choices: choice.choices } : {}),
+      topic: item.levelName,
+      subtopic: '',
+      difficulty: 'medium',
+      source_level: item.levelNumber,
+      conceptId: item.conceptId,
+      ...(item.source === 'layout' ? { layout: item.content } : {}),
+    };
+  });
 }
 
 export interface NextPaper {
@@ -126,4 +144,24 @@ export async function buildNextPaper(
       .filter(l => l.count > 0),
     shortfalls: [...uncovered, ...shortfalls],
   };
+}
+
+/**
+ * The answer key the scanner needs for a paper built by the class diagnostic, the next paper or the class
+ * paper. Those papers are stored on the child, not as an old-style key record, so the key is read from the
+ * child's own questions. assignedPaperId is cleared when an older generator assigns a paper, so its presence
+ * means the child's current paper is one of these. Returns null for any other child.
+ */
+export function newPaperAnswerKey(student: Pick<Student, 'id' | 'name' | 'assignedPaperId' | 'assignedDiagnosticQuestions'>) {
+  const assigned = student.assignedDiagnosticQuestions;
+  if (!student.assignedPaperId || !Array.isArray(assigned) || assigned.length === 0) return null;
+  const questions = assigned.map(q => ({
+    question_id: q.question_id,
+    qid: q.question_id,
+    question: q.question,
+    answer: q.answer,
+    topic: q.topic,
+    source_level: q.source_level,
+  }));
+  return { studentId: student.id, studentName: student.name, questions, answerKey: questions };
 }
