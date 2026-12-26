@@ -27,6 +27,48 @@ function summariseForReview(decision: EligibilityDecision): string {
     : 'New evidence';
 }
 
+export interface CertificationEligibilityPreview {
+  classNumber: number;
+  level: number;
+  decision: EligibilityDecision;
+}
+
+/**
+ * Calculate the latest concept-level eligibility preview without creating or
+ * changing a certificate record.
+ *
+ * Returns `null` when the student is outside FLN scope (Balvatika–Class 3),
+ * has no seeded core requirements, or has no canonical S-code levels supplied
+ * yet (#838). Legacy strand-only `EvaluationReport.conceptMastery` is never
+ * converted into fabricated S-code levels.
+ */
+export async function getCertificationEligibilityForStudent(
+  student: Student,
+  evaluatedAt: string = new Date().toISOString(),
+  levels: Record<string, import('../db').ConceptLevel | 'not_yet_assessed'> = {}
+): Promise<CertificationEligibilityPreview | null> {
+  const classNumber = parseClassNumber(student.classGroup);
+  if (classNumber === null || classNumber < 0 || classNumber > 3) {
+    // FLN covers Balvatika to Class 3; Class 4 and above are Tenali's.
+    return null;
+  }
+
+  const level = CLASS_TOP_LEVEL[classNumber];
+  if (level === undefined) return null;
+
+  const requirements = getRequirementsForClassLevel(classNumber, level);
+  const core = requirements.filter(requirement => requirement.isCore);
+  if (core.length === 0) return null;
+
+  if (Object.keys(levels).length === 0) return null;
+
+  return {
+    classNumber,
+    level,
+    decision: decideCertification(core, levels, evaluatedAt),
+  };
+}
+
 /**
  * Recompute a student's certification from canonical concept levels.
  *

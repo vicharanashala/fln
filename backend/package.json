@@ -92,6 +92,7 @@
     "test:balvatika-bank": "tsx --test tests/seed-balvatika-bank.test.ts",
     "test:seed-balvatika": "tsx --test tests/seed-balvatika-assessment-mode.test.ts",
     "test:ocr-response-review": "tsx --test src/services/scanExtraction.test.ts",
+    "test:certification-role-access": "tsx --test tests/certification-role-access.test.ts",
     "test:feedback-report": "tsx --test tests/feedback-report.test.ts"
   },
   "dependencies": {

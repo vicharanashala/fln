@@ -165,7 +165,10 @@ describe('feedbackView utilities', () => {
       ...Object.entries(enTranslations),
       ...Object.entries(hiTranslations),
     ]) {
-      if (key.startsWith('feedback.parent.') || key.startsWith('feedback.homeActivity.')) {
+      if (
+        typeof value === 'string'
+        && (key.startsWith('feedback.parent.') || key.startsWith('feedback.homeActivity.'))
+      ) {
         expect(findRestrictedParentTerms(value)).toEqual([]);
       }
     }

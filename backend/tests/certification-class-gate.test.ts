@@ -44,6 +44,7 @@ const { dbStore } = await import('../src/db.js');
 const {
   parseClassNumber,
   runCertificationEligibilityForStudent,
+  getCertificationEligibilityForStudent,
 } = await import('../src/services/certificationRecords.js');
 const {
   CLASS_TOP_LEVEL,
@@ -94,6 +95,75 @@ test('parseClassNumber: returns null for invalid, empty, or missing labels', () 
   assert.equal(parseClassNumber('Class'), null);
   assert.equal(parseClassNumber('Standard 3'), null);
   assert.equal(parseClassNumber('Unknown'), null);
+});
+
+test('eligibility preview ignores legacy strand-only reports and returns null when no S-code levels exist', async () => {
+  const studentId = 'stu_preview_no_scodes';
+  await dbStore.addStudent({
+    id: studentId,
+    name: 'Class 2 Legacy Preview Student',
+    age: 8,
+    classGroup: 'Class 2',
+    section: 'A',
+    schoolId: 'gps-mt-001',
+    currentLevel: 70,
+    currentSubLevel: 0,
+    targetLevel: 71,
+    levelHistory: [],
+  });
+  await dbStore.addEvaluationReport({
+    id: 'rep_preview_no_scodes',
+    studentId,
+    worksheetId: 'ws_preview_no_scodes',
+    timestamp: new Date().toISOString(),
+    score: 8,
+    totalQuestions: 10,
+    conceptMastery: {
+      'Number Sense': 'Satisfactory',
+      'Number Operations': 'Strong',
+      Shapes: 'Satisfactory',
+      Patterns: 'Satisfactory',
+    },
+  } as any);
+
+  const student = await dbStore.getStudentById(studentId);
+  assert.ok(student);
+  const preview = await getCertificationEligibilityForStudent(student);
+
+  assert.equal(preview, null);
+  assert.equal(await dbStore.getCertificationByStudentClassLevel(studentId, 2, 77), null);
+});
+
+test('eligibility preview reports incomplete S-code concepts without creating a certificate', async () => {
+  const studentId = 'stu_preview_incomplete_scodes';
+  await dbStore.addStudent({
+    id: studentId,
+    name: 'Class 2 Incomplete Student',
+    age: 8,
+    classGroup: 'Class 2',
+    section: 'A',
+    schoolId: 'gps-mt-001',
+    currentLevel: 70,
+    currentSubLevel: 0,
+    targetLevel: 71,
+    levelHistory: [],
+  });
+
+  const student = await dbStore.getStudentById(studentId);
+  assert.ok(student);
+  const preview = await getCertificationEligibilityForStudent(
+    student,
+    '2026-08-02T10:00:00.000Z',
+    { 'S5.1': 'Proficient', 'S5.4': 'Beginner' }
+  );
+
+  assert.ok(preview);
+  assert.equal(preview.classNumber, 2);
+  assert.equal(preview.level, 77);
+  assert.equal(preview.decision.outcome, 'incomplete');
+  assert.deepEqual(preview.decision.conceptLevels, { 'S5.1': 'Proficient', 'S5.4': 'Beginner' });
+  assert.ok(preview.decision.unassessedConcepts.includes('S5.8'));
+  assert.equal(await dbStore.getCertificationByStudentClassLevel(studentId, 2, 77), null);
 });
 
 // ─── 2. CLASS_TOP_LEVEL Verification ────────────────────────────────────────
