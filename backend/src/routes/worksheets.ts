@@ -738,6 +738,9 @@ export function registerWorksheetRoutes(app: express.Express) {
       return res.status(400).json({ error: 'studentId is required.' });
     }
 
+    // Tracks the lock id once it has been persisted so it can be rolled back if
+    // PDF generation fails (prevents the student from being permanently locked).
+    let writtenLockId: string | null = null;
     try {
       const students = await dbStore.getStudents();
       const student = students.find(s => s.id === studentId);
@@ -802,6 +805,7 @@ export function registerWorksheetRoutes(app: express.Express) {
         });
       }
       await dbStore.addStudentCycleLock(lockAttempt.lock);
+      writtenLockId = lockAttempt.lock.id;
 
       try {
         // Levels_backend has no assessment-mode contract. Keep Balvatika papers
@@ -845,6 +849,16 @@ export function registerWorksheetRoutes(app: express.Express) {
       }
     } catch (err: any) {
       console.error('Level worksheet generation failed:', err);
+      if (writtenLockId) {
+        try { await dbStore.removeStudentCycleLock(writtenLockId); }
+        catch (rollbackErr) { console.error('Lock rollback failed:', rollbackErr); }
+      }
+      if (err.name === 'UnknownLevelError') {
+        return res.status(422).json({
+          success: false,
+          error: `Worksheet templates for level ${err.levelId ?? 'unknown'} are not yet available. The worksheet template library currently covers levels 1–59. This is tracked in the 59→109 template migration.`,
+        });
+      }
       res.status(500).json({ success: false, error: err.message });
     }
   });
