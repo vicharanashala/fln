@@ -40,32 +40,38 @@ This is a focused review of the repository and the areas related to my onboardin
 - **Other services:** `ai-services/` contains the Python evaluation and OCR pipeline.
 - **Authentication:** The primary backend uses signed JWTs and bcrypt-backed password checks (`backend/src/auth.ts`). API routes use the established auth helpers to enforce role and school scope.
 - **Assessment workflow:** The repository includes student and school management, algorithmic worksheet generation (`backend/src/levelGenerator.ts`), PDF rendering, scanning/evaluation paths (`backend/src/routes/evaluation.ts`), and analytics.
-- **Baseline verification:** *(Run `npm run lint --workspaces --if-present` locally and replace this line with the exact result.)*
+- **Baseline verification (`npm run lint --workspaces --if-present`):** Both workspaces passed TypeScript checking (`tsc --noEmit`) with zero errors after running `npm install`.
+
+  ```text
+  > @fln/frontend@0.0.0 lint
+  > tsc --noEmit
+
+  > @fln/backend@0.0.0 lint
+  > tsc --noEmit
+  
 
 ## 4. Gaps Observed in the Code
 
+### Gap 1: Answer-specification validators for accepted equivalent forms are not yet implemented
 
-### Gap 1: Normalized text/choice validators are not separated for deterministic scoring
+- **Where:** `backend/src/answerMatching.ts` (`normalizeAnswer` line 20, `answersMatch` line 48, `matchesChoiceLetter` line 94), `backend/src/answerMatching.test.ts`, and `backend/src/routes/evaluation.ts` (lines 1074–1081, where `questionResults` sets `isCorrect` using an inline `.trim().toLowerCase()` check and `matchesChoiceLetter`).
+- **What:** Basic normalization and choice-letter matching helpers already exist in `backend/src/answerMatching.ts`. However, issue #369 requires more specific validators for the **answer specification**, including each question's accepted equivalent forms.
+- **Why it matters:** Without answer-specification validation covering accepted equivalent forms, deterministic scoring in `POST /api/evaluation/submit` can miss valid equivalent responses or fail to reject malformed answer specs before scoring runs.
+- **Status:** Open; targeted for my follow-up work on issue #369.
 
-- **Where:** `backend/src/routes/evaluation.ts` *(verify exact scoring/validation lines in your clone)*.
-- **What:** Raw transcribed answers from OCR or manual entry (extra whitespace, casing differences, punctuation, or choice formatting like `"a)"` vs `"A"`) need pure, reusable normalization and choice-validation helpers before deterministic scoring.
-- **Why it matters:** Without isolated validators, small formatting differences can cause false negatives during scoring and make evaluation behavior harder to unit-test.
-- **Status:** Open; targeted by my work on issue #369.
+### Gap 2: `'not enough evidence'` is not represented as a top-level reporting status
 
-### Gap 2: `'not enough evidence'` is not represented as a reporting status
-
-- **Where:** `backend/src/db.ts` and evaluation/reporting modules *(verify exact status type/enum lines in your clone)*.
-- **What:** Mastery and reporting statuses do not explicitly account for cases where a student has too few valid or readable answers to judge a concept reliably.
-- **Why it matters:** Forcing sparse evidence into a mastery or failure state can mislead teachers about what a child actually knows.
-- **Status:** Open; targeted by my work on issue #384.
+- **Where:** `backend/src/misconceptionFingerprint.ts` (around line 1711, where the `insufficient-evidence` verdict exists), `backend/src/db.ts` (line 558, `export interface EvaluationReport`), and `backend/src/routes/evaluation.ts` (lines 1061–1089 in `POST /api/evaluation/submit` where `const report: EvaluationReport` is constructed, and lines 1302–1383 in `PATCH /api/evaluation/:reportId/override` where `recommendedLevel` is recomputed at line 1379).
+- **What:** While an `insufficient-evidence` verdict already exists inside `backend/src/misconceptionFingerprint.ts` (around line 1711), that verdict is scoped to internal misconception-fingerprint detection. In `backend/src/routes/evaluation.ts`, both `POST /api/evaluation/submit` and `PATCH /api/evaluation/:reportId/override` always emit a numeric `score` and derived `recommendedLevel` / `recommendedSubLevel` with no top-level `'not enough evidence'` **report status** when valid or readable answers are below threshold.
+- **Why it matters:** Forcing sparse evidence into a mastery or remediation level in evaluation reports can mislead teachers about what a child actually knows.
+- **Status:** Open; targeted for my follow-up work on issue #384.
 
 ### Gap 3: No deterministic positive report template for parents and teachers
 
-- **Where:** Evaluation reporting modules *(verify exact report-generation path in your clone)*.
-- **What:** There is no dedicated, deterministic template that converts verified concept evidence into a clear, encouraging, plain-language summary for parents and teachers.
-- **Why it matters:** Raw scores and error tags are hard for families and non-technical stakeholders to act on. A deterministic template keeps feedback consistent and strictly grounded in recorded evidence.
-- **Status:** Open; targeted by my work on issue #383.
-
+- **Where:** `backend/src/routes/evaluation.ts` (line 1068, where `report.narrative` is set directly from `evaluation.narrative` returned by `evaluateAIWorksheet(...)`, and line 1011 where `existingReport.narrative` is returned).
+- **What:** There is no dedicated, deterministic template that converts verified concept evidence into a clear, encouraging, plain-language summary for parents and teachers. Currently, the report relies on the AI-generated `narrative` field returned by `evaluateAIWorksheet`.
+- **Why it matters:** Raw scores and error tags are hard for families and non-technical stakeholders to act on. A deterministic template keeps feedback consistent, positive, and strictly grounded in recorded evidence.
+- **Status:** Open; targeted for my follow-up work on issue #383.
 ## 5. Ideas for the Project
 
 ### Idea 1: Add pure, unit-tested text and choice validators
