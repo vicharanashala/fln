@@ -5,9 +5,7 @@
 **Fork:** https://github.com/rakshanadevimurali/fln
 ---
 
-**Closes:** _pending — no onboarding issue exists in the repository yet_
-
-> **Note on the `Closes` line:** the Parikshak check reads this line from the PR description, not from this file. There is no onboarding issue on the tracker yet, so a maintainer has to open one first. Once it exists, replace the line above with `Closes #<issue number>` here and put the same line in the PR description.
+Closes #706
 
 ## 1. What is FLN?
 
@@ -66,7 +64,6 @@ The system is built as a monorepo with frontend (React), backend (Node/Express),
 - JWT token-based authentication (`backend/src/auth.ts`)
 - Role-based access control for 7 role types (superadmin, national, state, district, block, school, teacher/volunteer)
 - Secure login with bcrypt password hashing
-- Aadhaar tokenization vault for student data privacy (`backend/src/modules/vault/`)
 
 **Dashboard & UI:**
 - Role-specific dashboards for all user types
@@ -104,7 +101,6 @@ The system is built as a monorepo with frontend (React), backend (Node/Express),
 - Certification tracking
 
 **Data Security:**
-- Aadhaar tokenization with in-process vault
 - Secure token storage and validation
 
 **Code Quality:**
@@ -117,29 +113,26 @@ The system is built as a monorepo with frontend (React), backend (Node/Express),
 
 ## 4. Gaps Observed in the Code
 
-### **Gap 1: Hardcoded Level Cap (IN REVIEW — Issue #706)**
-- **Where:** `backend/src/routes/students.ts` (lines 990, 1035, 1116, 1207, 1338), `backend/src/routes/evaluation.ts` (lines 1206, 1505, 1550), `backend/src/gemini.ts` (line 505), `backend/src/gradeLevelCalculator.ts` (line 62)
+### **Gap 1: Hardcoded Level Cap (OPEN — Issue #706)**
+- **Where:** `backend/src/routes/students.ts` (lines 948, 996, 1077, 1168, 1299), `backend/src/routes/evaluation.ts` (line 736), `backend/src/gemini.ts` (line 505), `backend/src/gradeLevelCalculator.ts` (line 62)
 - **What:** Student progression was capped at level 59 using hardcoded `Math.min(59, calculatedLevel)` throughout the backend, despite the curriculum expanding to 109 levels
 - **Why it matters:** Class 2+ students (levels 60-109) who scored perfectly on diagnostics were incorrectly placed at level 59 instead of advancing properly. This affected 60% of curriculum levels and prevented proper student progression tracking.
-- **Status:** 🔍 In review. PR #943 (opened 2026-11-28) replaces the ten caps with `LEVEL_COUNT`. Issue #706 is still open and the PR is not merged.
+- **Status:** 📋 Open. PR #943 was closed on Dec 17 by the repository's 48-hour merge-conflict rule (not merged). Issue #706 remains open. The fix has been redone as PR #1008 (`fix/706-max-level-v2`), which is now in review.
 
 ### **Gap 2: DoS Vulnerability via Large Request Bodies (PLANNED — Issue #755)**
-- **Where:** `backend/src/index.ts` (lines 247-248)
+- **Where:** `backend/src/index.ts` (lines 185-186)
 - **What:** ALL API routes accept 100 MB request bodies, including unauthenticated endpoints like `/api/auth/login`
 - **Why it matters:** Attackers can send multiple large requests to exhaust server memory before authentication even runs, creating a Denial of Service vulnerability. Security risk for production deployment.
 - **Status:** 📋 Planned for implementation
 
 ### **Gap 3: Test Files That CI Never Runs (PLANNED — Issue #759)**
-- **Where:** `scripts/ci/pr-checks.sh`, `run_backend_tests()` (line 90). It runs the `test:*` scripts listed in `backend/package.json`, then `npm test`, so a test file with no script is never run by any pull request. Eight files are in that state on `main` today:
+- **Where:** `scripts/ci/pr-checks.sh`, `run_backend_tests()`. It runs the `test:*` scripts listed in `backend/package.json`, then `npm test`, so a test file with no script is never run by any pull request. Five files are in that state on `main` today:
   - `backend/tests/paper-generator.test.ts` (the regression test for the 4-question PDF cap, #631)
   - `backend/tests/user-scoping.test.ts`
-  - `backend/tests/mfa-enrollment.test.ts`
-  - `backend/tests/svg-asset-catalog.test.ts`
   - `backend/tests/teacher-roster-pagination.test.cjs`
   - `backend/tests/repo-health.test.cjs`
   - `backend/src/scanQuality.test.ts`
-  - `backend/src/modules/vault/tests/binary-roundtrip.test.ts`
-- **What:** Nine files were in this state when #759 was written; `backend/tests/question-template-download.test.ts` has since been given a script, so eight are left. All eight pass when run by hand (checked in #759).
+- **What:** Since #759 was written, `svg-asset-catalog.test.ts` gained a script and `mfa-enrollment.test.ts` and `binary-roundtrip.test.ts` were deleted from the repo. `main` today has 67 test files and 73 `test:*` scripts. All five pass when run by hand.
 - **Why it matters:** A test that CI does not run protects nothing. `paper-generator.test.ts` guards the 4-question PDF cap from #631, so a PR can break PDF generation and still show green. The rule that a test only runs once someone adds a `test:*` line to `backend/package.json` is also what makes two PRs adding such a line conflict in the same place.
 - **Status:** 📋 Planned for implementation
 
@@ -158,7 +151,7 @@ The system is built as a monorepo with frontend (React), backend (Node/Express),
 
 ### **Idea 2: Automated End-to-End Browser Tests for Critical Paths**
 - **What:** Implement automated end-to-end browser tests for core workflows (login → generate worksheet → evaluate → certify)
-- **Why:** The backend does have a test suite: `backend/tests/` holds 55 files and `backend/package.json` defines 58 `test:*` scripts, all of which `scripts/ci/pr-checks.sh` runs together with `npm test`. What none of it covers is the app running in a browser, so a flow can break between the frontend and the API and every check still passes. (`CONTRIBUTING.md` still says there are no automated tests and `CLAUDE.md` says there is no test suite beyond `backend/src/__checks__/`; both lines are out of date, and they are where the earlier wording of this idea came from.)
+- **Why:** The backend does have a test suite: `backend/tests/` holds files and `backend/package.json` defines 73 `test:*` scripts, all of which `scripts/ci/pr-checks.sh` runs together with `npm test`. Main today has 67 test files total across `backend/tests/` and `backend/src/`. What none of it covers is the app running in a browser, so a flow can break between the frontend and the API and every check still passes. (`CONTRIBUTING.md` still says there are no automated tests and `CLAUDE.md` says there is no test suite beyond `backend/src/__checks__/`; both lines are out of date, and they are where the earlier wording of this idea came from.)
 - **How:**
  - Use Playwright or Cypress for E2E tests
  - Test each role's critical path
@@ -185,7 +178,7 @@ The system is built as a monorepo with frontend (React), backend (Node/Express),
   - Add rollback capability for failed migrations
 
 ### **Idea 5: Detailed Audit Logging for Security-Critical Operations**
-- **What:** Log all authentication attempts, role changes, Aadhaar detokenization requests, and admin actions with timestamps, IP addresses, and user IDs
+- **What:** Log all authentication attempts, role changes, and admin actions with timestamps, IP addresses, and user IDs
 - **Why:** Currently no audit trail for security investigations. If there's unauthorized access or data breach, no way to trace what happened. Critical for compliance and security.
 - **How:**
   - Create audit log collection in MongoDB
@@ -198,7 +191,7 @@ The system is built as a monorepo with frontend (React), backend (Node/Express),
 
 ## 6. Your Contribution
 
-One pull request is raised and in review (#943). The two proposed next are #755 and #759.
+PR #943 (the original fix for #706) was closed by the merge-conflict rule on Dec 17; a fresh fix has been raised as PR #1008 (`fix/706-max-level-v2`). The two proposed next are #755 and #759.
 
 ---
 
@@ -207,9 +200,9 @@ One pull request is raised and in review (#943). The two proposed next are #755 
 ### **Issue #706: Replace the Hardcoded 59 Level Cap with LEVEL_COUNT**
 
 **Type:** Backend Refactoring / Bug Fix 
-**Status:** 🔍 Pull request in review (opened 2026-11-28, not merged) 
-**Branch:** `fix/max-level-constant` 
-**PR Link:** https://github.com/vicharanashala/fln/pull/943
+**Status:** 📋 Open — PR #943 was closed Dec 17 by the 48-hour merge-conflict rule; fresh fix is PR #1008 
+**Branch:** `fix/706-max-level-v2` 
+**PR Link:** https://github.com/vicharanashala/fln/pull/1008
 
 **Problem:**
 Student progression was capped at level 59 across the backend, despite the curriculum expanding to 109 levels. This caused students in Class 2+ (levels 60-109) who scored perfectly on diagnostics to be incorrectly placed at level 59 instead of advancing properly.
@@ -231,13 +224,15 @@ No new constant is needed. `scripts/ci/check-levels.ts` fails new code that uses
 
 1. **Imports:** `LEVEL_COUNT` in the three files that did not already have it (`students.ts`, `evaluation.ts`, `gradeLevelCalculator.ts`); `gemini.ts` already imported it.
 
-2. **Replaced ten hardcoded caps:**
- - `backend/src/routes/students.ts` lines 990, 1035, 1116, 1207, 1338 (5)
- - `backend/src/routes/evaluation.ts` lines 1206, 1505, 1550 (3)
+2. **Replaced eight hardcoded caps** (current `main` line numbers):
+ - `backend/src/routes/students.ts` lines 948, 996, 1077, 1168, 1299 (5)
+ - `backend/src/routes/evaluation.ts` line 736 (1)
  - `backend/src/gemini.ts` line 505 (1)
  - `backend/src/gradeLevelCalculator.ts` line 62 (1)
 
-3. **Testing:** the reviewer's check on #943, through the real `/diagnostic/submit` route, confirms the fix: a Class 2 student scoring 10/10 on a paper covering levels 61-70 is placed at 71 (`main` gives 59), and a level 109 student stays at 109. A test under `backend/tests/` for the all-correct case is the remaining ask on #943.
+ **Not changed — scan-path diagnostic reset (`evaluation.ts` lines 1035–1080):** this code path sets `recommendedLevel` using `(classNumber − 1) × 10 + Math.ceil(percentage / 10)`, which cannot exceed ~40 for any class (Class 4 at 100% = 40). The `Math.min(59, …)` there never fires, so swapping the constant changes nothing for that path.
+
+3. **Testing:** the reviewer's check on #943, through the real `/diagnostic/submit` route, confirms the fix: a Class 2 student scoring 10/10 on a paper covering levels 61-70 is placed at 71 (`main` gives 59), and a level 109 student stays at 109. A test under `backend/tests/` for the all-correct case is the remaining ask on PR #1008.
 
 **Open item:** a student placed above 59 can now be given a level but cannot yet be printed a worksheet (Idea 1). The missing templates above 59 and the print lock are older problems, but this change sends those students into them, so the reviewer asked for the result to be posted on #706 and agreed with the maintainers.
 
@@ -252,30 +247,32 @@ Currently, ALL API routes accept 100 MB request bodies, including unauthenticate
 
 **Current Code:**
 ```typescript
-// backend/src/index.ts, lines 247-248
+// backend/src/index.ts, lines 185-186
 app.use(express.json({ limit: '100mb' })); // 100 MB for ALL routes!
 app.use(express.urlencoded({ limit: '100mb', extended: true }));
 ```
 
 **Proposed Solution:**
-Implement tiered body size limits where only the four routes that receive a scan or a bulk file accept large bodies, while all other routes (especially unauthenticated ones) are limited to 1 MB.
+Implement tiered body size limits where only the five routes that receive a scan or a bulk file accept large bodies, while all other routes (especially unauthenticated ones) are limited to 1 MB.
 
 **Implementation Plan:**
 
 1. **Name the large-body routes:**
- - `POST /api/icr/check-quality` (`backend/src/routes/evaluation.ts` line 555)
- - `POST /api/icr/evaluate-cloud` (line 581)
- - `POST /api/icr/evaluate-bulk` (line 799)
- - `POST /api/students/bulk-import` (`backend/src/routes/students.ts` line 465)
+ - `POST /api/icr/check-quality` (`backend/src/routes/evaluation.ts` line 101)
+ - `POST /api/icr/evaluate-cloud` (`backend/src/routes/evaluation.ts` line 127)
+ - `POST /api/icr/evaluate-bulk` (`backend/src/routes/evaluation.ts` line 325)
+ - `POST /api/students/bulk-import` (`backend/src/routes/students.ts` line 426)
+ - `POST /api/question-templates/import` (`backend/src/routes/questionTemplates.ts` line 591)
 
-2. **Apply tiered limits in `backend/src/index.ts`, replacing lines 247-248:**
+2. **Apply tiered limits in `backend/src/index.ts`, replacing lines 185-186:**
  ```typescript
  // Large bodies only where a scan or a bulk file is uploaded
  const LARGE_BODY_PATHS = [
  '/api/icr/check-quality', // Scan quality check
  '/api/icr/evaluate-cloud', // Cloud evaluation
  '/api/icr/evaluate-bulk', // Bulk scan evaluation
- '/api/students/bulk-import' // Student CSV import
+ '/api/students/bulk-import', // Student CSV import
+ '/api/question-templates/import' // Template bulk import
  ];
  app.use(LARGE_BODY_PATHS, express.json({ limit: '100mb' }));
  app.use(express.json({ limit: '1mb' }));
