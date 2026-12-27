@@ -60,6 +60,7 @@ import fs from 'fs';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { ROOT_DIR, PYTHON_BIN, AI_SERVICES_DIR } from './config';
+import { applyBodyParsers } from './bodyLimits';
 
 // Safety net: the MongoDB driver occasionally rejects a connection AFTER
 // connectDB() has returned (the client class keeps background pools
@@ -182,27 +183,7 @@ async function startServer() {
 
   const app = express();
   app.set('trust proxy', 1);
-  // Routes that accept large base64 payloads (images, bulk imports); everything else is 1 MB.
-  const LARGE_BODY_PATHS = [
-    '/api/icr/check-quality',
-    '/api/icr/evaluate-cloud',
-    '/api/icr/evaluate-bulk',
-    '/api/students/bulk-import',
-    '/api/question-templates/import',
-    '/api/scan-tests',
-  ];
-  const jsonSmall = express.json({ limit: '1mb' });
-  const jsonLarge = express.json({ limit: '100mb' });
-  const urlencodedSmall = express.urlencoded({ limit: '1mb', extended: true });
-  const urlencodedLarge = express.urlencoded({ limit: '100mb', extended: true });
-  app.use((req, res, next) => {
-    const large = LARGE_BODY_PATHS.some((p) => req.path === p || req.path.startsWith(p));
-    return (large ? jsonLarge : jsonSmall)(req, res, next);
-  });
-  app.use((req, res, next) => {
-    const large = LARGE_BODY_PATHS.some((p) => req.path === p || req.path.startsWith(p));
-    return (large ? urlencodedLarge : urlencodedSmall)(req, res, next);
-  });
+  applyBodyParsers(app);
 
   // Serve Puppeteer output PDF sheets statically
   app.use('/output', express.static(path.join(ROOT_DIR, 'output')));
