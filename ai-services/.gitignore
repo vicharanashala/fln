@@ -3,4 +3,4 @@ __pycache__/
 evaluation_reports/
 .env
 student_responses/
-
+scratch/

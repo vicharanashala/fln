@@ -114,7 +114,7 @@ run_backend_tests() {
   done < <(bash "$ROOT/scripts/ci/test-discovery.sh")
   if [ ${#ts_args[@]} -gt 0 ]; then
     printf -- '--- backend tsx --test (%d ts/check files)\n' "${#ts_args[@]}"
-    npx tsx --test "${ts_args[@]}" || { echo "FAILED: tsx --test"; rc=1; }
+    npx tsx --test --test-concurrency=1 "${ts_args[@]}" || { echo "FAILED: tsx --test"; rc=1; }
   fi
   # __checks__ use assert+process.exit (not node:test); discovery skips them so
   # the three safe ones are listed here explicitly to avoid regressing their coverage
@@ -125,6 +125,10 @@ run_backend_tests() {
   # balvatika-worksheet-routes.test.ts needs esbuild + bcrypt native stub
   printf -- '--- backend test:assessment-mode-routes\n'
   npm run test:assessment-mode-routes --workspace @fln/backend --silent || { echo "FAILED: test:assessment-mode-routes"; rc=1; }
+  # students-search-index.test.ts requires Atlas *_ci search indexes; excluded
+  # from discovery but its test: script skips gracefully without MONGODB_URI
+  printf -- '--- backend test:search-index\n'
+  npm run test:search-index --workspace @fln/backend --silent || { echo "FAILED: test:search-index"; rc=1; }
   # npm test covers panel-isolation, question-template-assessment-mode, and
   # diagnostic-results-entry (which needs an esbuild bundle step)
   printf -- '--- backend npm test\n'
