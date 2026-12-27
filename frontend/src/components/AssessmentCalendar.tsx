@@ -297,7 +297,6 @@ export const AssessmentCalendar: React.FC = () => {
               <ul className="list-disc pl-5 space-y-2.5">
                 <li><strong>No Internet Setting:</strong> Schools with poor network flags are authorized to download PDF papers early, or request printed block dispatch 5 days in advance.</li>
                 <li><strong>Oral Scribing:</strong> Scribing answers manually is approved for Class 2 students when physical scanning is unavailable.</li>
-                <li><strong>Aadhar Obfuscation:</strong> Ensure physical worksheets masking procedures are followed before upload. Strictly avoid raw identity exposures.</li>
                 <li><strong>Lock Override:</strong> In emergencies, Block Admins can authorize manual locks overrides up to 12 hours before assessment schedule starts.</li>
               </ul>
             </div>

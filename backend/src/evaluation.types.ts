@@ -92,6 +92,8 @@ export interface EvaluationReport {
   id: string;
   studentId: string;
   worksheetId: string;
+  /** The next paper these results are for (see Student.assignedPaperId); absent for a normal diagnostic. */
+  paperId?: string;
    /** Assessment cycle that produced this report (absent on legacy/diagnostic reports). */
   cycle?: CycleName;
   score: number;

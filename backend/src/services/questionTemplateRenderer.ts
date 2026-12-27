@@ -42,6 +42,7 @@
 import { randomUUID } from 'crypto';
 import { Question, QuestionTemplate, dbStore } from '../db';
 import { getLevelForConcept } from '../config/curriculumMap';
+import { isKnownThemeId } from '../svgAssetCatalog';
 import { QuestionFamily } from '../types/questionTemplateParams';
 
 /** What one render produces, before it is stamped with ids/level metadata. */
@@ -533,6 +534,26 @@ function pickTheme(svgThemeIds: string[] | undefined, seed: string): string | un
 }
 
 /**
+ * Drawings for a counting question whose template names no picture, for "any set of objects".
+ * Without them the question would print asterisks where the child should see things to count.
+ */
+const COUNTING_PICTURE_THEMES = ['fruits', 'animals', 'toys', 'vegetables', 'transport', 'school'];
+
+/**
+ * The picture theme for a question: the template's own choice, else, for a counting question
+ * (the only family that prints asterisks), a drawing that agrees with what the words count.
+ * A template about a subject with no drawings keeps its asterisks rather than show the wrong thing.
+ */
+function themeFor(t: QuestionTemplate, seed: string): string | undefined {
+  const chosen = pickTheme(t.svgThemeIds, seed);
+  if (chosen || t.questionFamily !== 'counting') return chosen;
+  const subject = t.subjectCategory;
+  if (subject && subject !== 'mixed') return isKnownThemeId(subject) ? subject : undefined;
+  const themes = COUNTING_PICTURE_THEMES.filter(isKnownThemeId);
+  return themes.length > 0 ? themes[hashString(seed) % themes.length] : undefined;
+}
+
+/**
  * Render one template into one question.
  *
  * Returns null (with a warning) when the row carries neither a usable legacy
@@ -551,7 +572,7 @@ export function renderTemplateQuestion(t: QuestionTemplate, seed: string): Rende
       question: stem,
       answer: answerSpec,
       answer_type: /^\d+$/.test(answerSpec) ? 'number' : 'text',
-      svgAsset: pickTheme(t.svgThemeIds, seed),
+      svgAsset: themeFor(t, seed),
     };
   }
 
@@ -573,7 +594,7 @@ export function renderTemplateQuestion(t: QuestionTemplate, seed: string): Rende
   return {
     ...rendered,
     question: `${rendered.question} (${answerHint(intent)})`,
-    svgAsset: pickTheme(t.svgThemeIds, seed),
+    svgAsset: themeFor(t, seed),
   };
 }
 
@@ -644,8 +665,9 @@ export async function generateQuestionsFromTemplates(
     const rendered = renderTemplateQuestion(template, seed);
     if (!rendered) continue;
 
-    // Same words and same picture as an earlier question: draw another.
-    const key = `${rendered.question}\u0000${rendered.svgAsset ?? ''}`;
+    // Same words and same picture as an earlier question: draw another. A picture the template did not
+    // choose (the automatic one for a counting question) is not part of the question's identity.
+    const key = `${rendered.question}\u0000${template.svgThemeIds?.length ? rendered.svgAsset ?? '' : ''}`;
     if (seen.has(key)) continue;
     seen.add(key);
 

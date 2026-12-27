@@ -5,10 +5,10 @@ import { usePanelData } from './panels/usePanelData';
 import { AdaptiveTestPanel } from './panels/AdaptiveTestPanel';
 import { TestHistoryPanel } from './panels/TestHistoryPanel';
 import { WorksheetTemplatesPanel } from './panels/WorksheetTemplatesPanel';
+import { TemplateBuilderPanel } from './panels/templateBuilder/TemplateBuilderPanel';
+import { TemplateChecksPanel } from './panels/TemplateChecksPanel';
 import { SystemSettingsPanel } from './panels/SystemSettingsPanel';
 import { StudentListPanel } from './panels/StudentListPanel';
-import { AadhaarRevealPanel } from './panels/AadhaarRevealPanel';
-import { SecurityPanel } from './panels/SecurityPanel';
 import { DiagnosticTestPanel } from './panels/DiagnosticTestPanel';
 import { PerformancePanel } from './panels/PerformancePanel';
 import { WorksheetsPanel } from './panels/WorksheetsPanel';
@@ -32,11 +32,9 @@ interface PanelViewsProps {
   currentUser: User;
   token: string;
   /**
-   * Routes the admin to a different panel (e.g. `security`) when
-   * a sub-flow needs to hand off. The Aadhaar reveal dialog uses
-   * this to send admins to the Security panel when they don't have
-   * an enrolled authenticator yet. Optional so other entry points
-   * (where the sub-flow is never reached) don't need to thread it.
+   * Routes the user to a different panel when a sub-flow needs to hand
+   * off. Optional so entry points that never hand off don't need to
+   * thread it.
    */
   onSelectView?: (view: string) => void;
 }
@@ -78,7 +76,7 @@ export const PanelViews: React.FC<PanelViewsProps> = ({ activePanel, currentUser
   // ===================== VOLUNTEER PANELS =====================
   if (panel === 'assigned_schools') return <AssignedSchoolsPanel schools={schools} students={students} />;
 
-  if (panel === 'student_progress') return <StudentProgressPanel students={students} />;
+  if (panel === 'student_progress') return <StudentProgressPanel students={students} token={token} />;
 
   if (panel === 'attendance') return <AttendancePanel students={students} reportsList={reportsList} />;
 
@@ -112,34 +110,15 @@ export const PanelViews: React.FC<PanelViewsProps> = ({ activePanel, currentUser
 
   if (panel === 'worksheet_templates') return <WorksheetTemplatesPanel />;
 
+  if (panel === 'template_builder') return <TemplateBuilderPanel />;
+  if (panel === 'template_checks') return <TemplateChecksPanel token={token} />;
+
   if (panel === 'content') return <ContentPanel />;
 
   if (panel === 'analytics') return <AnalyticsPanel currentUser={currentUser} schools={schools} schoolsLoading={schoolsLoading} schoolsError={schoolsError} onRetrySchools={refreshSchools} students={students} getDistrictStats={getDistrictStats} getBlockStats={getBlockStats} />;
 
   if (panel === 'system_settings') return <SystemSettingsPanel />;
   if (panel === 'question_bank') return <QuestionBankPanel currentUser={currentUser} token={token} />;
-
-  // Admin-only Step-Up Aadhaar Reveal (see backend/src/routes/aadhaarDetokenize.ts).
-  // The panel itself enforces role gating as a defence-in-depth; the menu
-  // also gates visibility to admin roles in Layout.tsx.
-  if (panel === 'aadhaar_reveal') {
-    return (
-      <AadhaarRevealPanel
-        students={students}
-        currentUser={currentUser}
-        token={token}
-        onSelectView={onSelectView}
-      />
-    );
-  }
-
-  // Account-level Authenticator enrollment (admin roles only — see
-  // Layout.tsx). The SecurityPanel is the ONLY place a QR is rendered;
-  // the per-student reveal dialog never renders a QR or calls the
-  // enroll endpoint. See CLAUDE.md "Hard invariant" on TOTP factors.
-  if (panel === 'security') {
-    return <SecurityPanel currentUser={currentUser} token={token} />;
-  }
 
   if (panel === 'certification_reviews') {
     return (

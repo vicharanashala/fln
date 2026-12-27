@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import { MongoClient } from 'mongodb';
 import { questionBankId } from './db';
 import { escapeStraySvgText } from './utils/svgEscape';
+import { seedTagsForLegacyLevel, validateCrosswalkInvariants } from './config/legacy59Crosswalk';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const QUESTION_BANK_PATH = path.join(__dirname, '../../data/questionBank.json');
@@ -24,6 +25,9 @@ const QUESTION_BANK_PATH = path.join(__dirname, '../../data/questionBank.json');
  * must never overwrite them). Same division of authority as seedCurriculumLevels.
  */
 async function seed() {
+  // Validate 59-to-93 crosswalk invariants before seeding
+  validateCrosswalkInvariants();
+
   const uri = process.env.MONGODB_URI;
   if (!uri) {
     console.error('MONGODB_URI not set');
@@ -57,17 +61,6 @@ async function seed() {
   const collection = client.db().collection('questionBank');
 
   // Migrate rows seeded before questionId existed.
-  //
-  // The previous seeder wrote rows with no stable id, so an existing
-  // deployment has 1202 of them with `questionId` unset. The unique index
-  // below would then fail to build with a bare
-  //   E11000 duplicate key ... dup key: { questionId: null }
-  // which stops the deploy with nothing an operator can act on.
-  //
-  // Those rows are safe to drop: they predate review state entirely, so they
-  // carry no human decision to lose, and every one of them is re-inserted from
-  // the JSON immediately below with a proper id. Anything that DOES carry a
-  // decision has a questionId by definition and is left alone.
   const legacyRows = await collection.countDocuments({ questionId: { $exists: false } });
   if (legacyRows > 0) {
     const withDecisions = await collection.countDocuments({
@@ -91,15 +84,28 @@ async function seed() {
 
   await collection.createIndex({ questionId: 1 }, { unique: true });
   await collection.createIndex({ level: 1 });
+  await collection.createIndex({ mappedLevel: 1 });
+  await collection.createIndex({ conceptId: 1 });
   await collection.createIndex({ level: 1, sectionType: 1 });
   await collection.createIndex({ reviewStatus: 1 });
 
-  const ops = [...seen.entries()].map(([questionId, q]) => ({
+  // Content is refreshed from the JSON file on every run. The tags (mappedLevel, conceptId) and
+  // the review status are written on INSERT only, so re-running never overwrites a person's
+  // decision. A legacy level that is not in the crosswalk is left untagged (null), never given
+  // its own number as a level.
+  const entries = [...seen.entries()].map(([questionId, q]) => ({
+    questionId,
+    q,
+    legacyLevel: Number(q.level),
+    tags: seedTagsForLegacyLevel(Number(q.level)),
+  }));
+
+  const ops = entries.map(({ questionId, q, legacyLevel, tags }) => ({
     updateOne: {
       filter: { questionId },
       update: {
         $set: {
-          level: Number(q.level),
+          level: legacyLevel,
           levelTitle: q.levelTitle,
           section: q.section,
           sectionType: q.sectionType,
@@ -110,7 +116,8 @@ async function seed() {
         },
         $setOnInsert: {
           questionId,
-          mappedLevel: null,
+          mappedLevel: tags.mappedLevel,
+          conceptId: tags.conceptId,
           reviewStatus: 'untagged',
         },
       },
@@ -119,6 +126,18 @@ async function seed() {
   }));
 
   const result = await collection.bulkWrite(ops, { ordered: false });
+
+  // Rows nobody has reviewed yet (still 'untagged') follow the crosswalk, so a row seeded earlier
+  // gets the current tags. Rows a person mapped or retired are not in this filter.
+  await collection.bulkWrite(
+    entries.map(({ questionId, tags }) => ({
+      updateOne: {
+        filter: { questionId, reviewStatus: 'untagged' },
+        update: { $set: { mappedLevel: tags.mappedLevel, conceptId: tags.conceptId } },
+      },
+    })),
+    { ordered: false },
+  );
   const inserted = result.upsertedCount;
   const updated = result.modifiedCount;
 

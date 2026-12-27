@@ -1,17 +1,17 @@
 /**
- * Aadhaar Reveal — student search index regression test.
+ * Student search index regression test.
  *
  * Run:  cd backend && tsx --test tests/students-search-index.test.ts
  *
  * Locks in the fix for the 1.5 GB / 68k-row COLLSCAN problem. The
- * Aadhaar Reveal panel calls /api/students?q=... to filter the roster.
+ * The roster search calls /api/students?q=... to filter the roster.
  * Pre-fix, the route built an unanchored case-insensitive regex
  * (`new RegExp(escaped, 'i')`) over six fields. None of those fields
  * were indexed with a collation-aware B-tree, so every search
  * keystroke COLLSCAN'd the 86,402-doc collection. The fix:
  *
- *   1. Add 6 collation-aware indexes (name_ci, displayId_ci,
- *      aadharMasked_ci, schoolId_ci, classGroup_ci, section_ci)
+ *   1. Add 5 collation-aware indexes (name_ci, displayId_ci,
+ *      schoolId_ci, classGroup_ci, section_ci)
  *      with collation { locale: 'en', strength: 2 }.
  *   2. Change the $or filter from a regex to a BSON range
  *      ({ $gte: prefix, $lt: prefix + '￿' }) per branch.
@@ -34,7 +34,6 @@ import { MongoClient } from 'mongodb';
 const REQUIRED_CI_INDEXES = [
   'name_ci',
   'displayId_ci',
-  'aadharMasked_ci',
   'schoolId_ci',
   'classGroup_ci',
   'section_ci',
@@ -44,8 +43,6 @@ const PRE_EXISTING_INDEXES = [
   'id_1',
   'schoolId_1',
   'teacherId_1',
-  'aadharMasked_1',
-  'aadhaarIdentityId_1',
 ];
 
 async function tryConnect() {
@@ -65,7 +62,7 @@ const client = await tryConnect();
 const dbName = process.env.MONGODB_DB_NAME || 'csfaq_triage';
 const students = client?.db(dbName).collection('students');
 
-test('REGRESSION: students collection has all 6 `*_ci` collation-aware indexes', { skip: !client }, async () => {
+test('REGRESSION: students collection has all 5 `*_ci` collation-aware indexes', { skip: !client }, async () => {
   const indexes = await students!.indexes();
   const indexNames = new Set(indexes.map((ix: any) => ix.name));
   for (const want of REQUIRED_CI_INDEXES) {
@@ -85,11 +82,11 @@ test('REGRESSION: pre-existing students indexes still present (no regression)', 
   }
 });
 
-test('REGRESSION: search `q="is"` uses index OR with 6 IXSCANs (not COLLSCAN)', { skip: !client }, async () => {
+test('REGRESSION: search `q="is"` uses index OR with 5 IXSCANs (not COLLSCAN)', { skip: !client }, async () => {
   // The production query shape from db.ts:
   //   filter.$or = [
   //     { name:        { $gte: prefix, $lt: upper } },
-  //     ... (6 branches total)
+  //     ... (5 branches total)
   //   ];
   //   cursor.collation({ locale: 'en', strength: 2 });
   const prefix = 'is';
@@ -98,7 +95,6 @@ test('REGRESSION: search `q="is"` uses index OR with 6 IXSCANs (not COLLSCAN)', 
     $or: [
       { name:        { $gte: prefix, $lt: upper } },
       { displayId:   { $gte: prefix, $lt: upper } },
-      { aadharMasked:{ $gte: prefix, $lt: upper } },
       { schoolId:    { $gte: prefix, $lt: upper } },
       { classGroup:  { $gte: prefix, $lt: upper } },
       { section:     { $gte: prefix, $lt: upper } },
@@ -114,7 +110,7 @@ test('REGRESSION: search `q="is"` uses index OR with 6 IXSCANs (not COLLSCAN)', 
   assert.ok(plan.includes('IXSCAN'), `expected IXSCAN in plan, got: ${plan}`);
   // 2. The plan MUST NOT COLLSCAN — that's the pre-fix bug.
   assert.ok(!plan.includes('COLLSCAN'), `plan should not COLLSCAN, got: ${plan}`);
-  // 3. The plan MUST use 6 IXSCAN branches (one per $or clause).
+  // 3. The plan MUST use 5 IXSCAN branches (one per $or clause).
   const ixscanCount = (plan.match(/IXSCAN/g) || []).length;
   assert.ok(
     ixscanCount >= REQUIRED_CI_INDEXES.length,
@@ -150,7 +146,6 @@ test('REGRESSION: search `q="is"` WITHOUT collation falls back to COLLSCAN (prov
     $or: [
       { name:        { $gte: prefix, $lt: upper } },
       { displayId:   { $gte: prefix, $lt: upper } },
-      { aadharMasked:{ $gte: prefix, $lt: upper } },
       { schoolId:    { $gte: prefix, $lt: upper } },
       { classGroup:  { $gte: prefix, $lt: upper } },
       { section:     { $gte: prefix, $lt: upper } },
@@ -174,7 +169,6 @@ test('REGRESSION: search `q="is"` returns matches in single-digit ms', { skip: !
     $or: [
       { name:        { $gte: prefix, $lt: upper } },
       { displayId:   { $gte: prefix, $lt: upper } },
-      { aadharMasked:{ $gte: prefix, $lt: upper } },
       { schoolId:    { $gte: prefix, $lt: upper } },
       { classGroup:  { $gte: prefix, $lt: upper } },
       { section:     { $gte: prefix, $lt: upper } },
@@ -202,7 +196,6 @@ test('REGRESSION: case-insensitive match — "IS" returns the same rows as "is"'
     $or: [
       { name:        { $gte: q, $lt: q + '￿' } },
       { displayId:   { $gte: q, $lt: q + '￿' } },
-      { aadharMasked:{ $gte: q, $lt: q + '￿' } },
       { schoolId:    { $gte: q, $lt: q + '￿' } },
       { classGroup:  { $gte: q, $lt: q + '￿' } },
       { section:     { $gte: q, $lt: q + '￿' } },

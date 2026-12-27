@@ -149,6 +149,31 @@ function analyzeRasterMetrics(raster: DecodedRaster): {
 export function analyzeScanQuality(imageBuffer: Buffer, mimeType?: string): ScanQualityResult {
   const reasons: string[] = [];
 
+  // A PDF is a stack of pages, not a pixel raster: brightness, contrast and
+  // blur cannot be measured until each page is rasterized, which the OCR step
+  // does itself. Check only that it is a real PDF of a sane size. A scanner
+  // saves a multi-page paper as one PDF, so refusing PDFs would refuse the
+  // normal way to upload a two-page diagnostic.
+  if (mimeType && mimeType.toLowerCase() === 'application/pdf') {
+    const looksLikePdf = imageBuffer.length >= 5 && imageBuffer.subarray(0, 5).toString('latin1') === '%PDF-';
+    if (!looksLikePdf || imageBuffer.length < 1024 || imageBuffer.length > 25 * 1024 * 1024) {
+      return {
+        status: 'reject',
+        checks: { resolution: 'fail', orientation: 'pass' },
+        reasons: ['The file is not a readable PDF, or its size is outside 1 KB to 25 MB.'],
+        canOverride: false,
+        metrics: { width: 0, height: 0 },
+      };
+    }
+    return {
+      status: 'pass',
+      checks: { resolution: 'pass', orientation: 'pass' },
+      reasons: [],
+      canOverride: false,
+      metrics: { width: 0, height: 0 },
+    };
+  }
+
   // Check supported MIME type
   if (mimeType) {
     const normalized = mimeType.toLowerCase();

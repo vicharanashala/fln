@@ -4,8 +4,8 @@ import { apiFetch } from '../services/apiClient';
 import {
   Menu, X, Search, Bell, Sun, Moon, LogOut, ChevronRight, ChevronLeft, ChevronDown,
   LayoutDashboard, BookOpen, UserCheck, Calendar, ShieldCheck, HelpCircle, Settings, Users,
-  School, GraduationCap, MapPin, BarChart3, ClipboardList, ShieldAlert, KeyRound, Clock, Database, Home, Award,
-  Fingerprint, Ticket as TicketIcon, ScrollText
+  School, GraduationCap, MapPin, BarChart3, ClipboardList, ShieldAlert, Clock, Database, Home, Award,
+  Fingerprint, Ticket as TicketIcon, ScrollText, LayoutTemplate
 } from 'lucide-react';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { TicketModal } from './tickets/TicketModal';
@@ -155,7 +155,8 @@ export const Layout: React.FC<LayoutProps> = ({
           icon: GraduationCap,
           subItems: [
             { name: 'Student List', view: 'student_list' },
-            { name: 'Student Profile', view: 'student_profile' }
+            { name: 'Student Profile', view: 'student_profile' },
+            { name: 'Class Progress', view: 'student_progress' }
           ]
         });
         list.push({ name: 'Worksheets', view: 'worksheets', icon: ClipboardList });
@@ -204,23 +205,17 @@ export const Layout: React.FC<LayoutProps> = ({
         list.push({ name: 'Teachers', view: 'teachers', icon: Users });
         list.push({ name: 'Performance', view: 'performance', icon: BarChart3 });
         list.push({ name: 'Analytics', view: 'analytics', icon: BarChart3 });
-        list.push({ name: 'Aadhaar Reveal', view: 'aadhaar_reveal', icon: ShieldCheck });
-        list.push({ name: 'Security', view: 'security', icon: KeyRound });
         break;
 
       case UserRole.DISTRICT_ADMIN:
         list.push({ name: 'Blocks', view: 'blocks', icon: MapPin });
         list.push({ name: 'Schools', view: 'schools', icon: School });
         list.push({ name: 'Analytics', view: 'analytics', icon: BarChart3 });
-        list.push({ name: 'Aadhaar Reveal', view: 'aadhaar_reveal', icon: ShieldCheck });
-        list.push({ name: 'Security', view: 'security', icon: KeyRound });
         break;
 
       case UserRole.ADMIN:
         list.push({ name: 'Districts', view: 'districts', icon: MapPin });
         list.push({ name: 'Analytics', view: 'analytics', icon: BarChart3 });
-        list.push({ name: 'Aadhaar Reveal', view: 'aadhaar_reveal', icon: ShieldCheck });
-        list.push({ name: 'Security', view: 'security', icon: KeyRound });
         list.push({ name: 'Certification Reviews', view: 'certification_reviews', icon: Award });
         break;
 
@@ -228,12 +223,12 @@ export const Layout: React.FC<LayoutProps> = ({
         list.push({ name: 'Users', view: 'users', icon: Users });
         list.push({ name: 'Schools', view: 'schools', icon: School });
         list.push({ name: 'Worksheet Templates', view: 'worksheet_templates', icon: ClipboardList });
+        list.push({ name: 'Template Builder', view: 'template_builder', icon: LayoutTemplate });
+        list.push({ name: 'Template Checks', view: 'template_checks', icon: ShieldCheck });
         list.push({ name: 'Content', view: 'content', icon: BookOpen });
         list.push({ name: 'Question Bank', view: 'question_bank', icon: Database });
         list.push({ name: 'Analytics', view: 'analytics', icon: BarChart3 });
         list.push({ name: 'System Settings', view: 'system_settings', icon: Settings });
-        list.push({ name: 'Aadhaar Reveal', view: 'aadhaar_reveal', icon: ShieldCheck });
-        list.push({ name: 'Security', view: 'security', icon: KeyRound });
         list.push({ name: 'Audit Logs', view: 'logbook', icon: ShieldCheck });
         list.push({ name: 'Certification Reviews', view: 'certification_reviews', icon: Award });
         break;

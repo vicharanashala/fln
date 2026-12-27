@@ -63,7 +63,6 @@ function student(id: string, level = 5): Student {
     schoolId: 'sch1',
     currentLevel: level,
     targetLevel: level + 2,
-    aadharMasked: 'XXXX-XXXX-0000',
     levelHistory: [],
   };
 }

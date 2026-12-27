@@ -225,17 +225,17 @@ describe('Safe CSV helpers (issue #747)', () => {
     });
 
     it('StudentListPanel extractInvalidStudentRows exercises actual invalid student mapping', () => {
-      const headers = ['name', 'section', 'age', 'classGroup', 'aadharNumber', 'address', 'reason'];
+      const headers = ['name', 'section', 'age', 'classGroup', 'address', 'reason'];
       const parsedRows = [
-        { name: '=Malicious Student', section: 'A', age: 7, classGroup: 'Class 2', aadharNumber: '999988887777', address: 'Village, Sector 1' },
-        { name: 'Valid Student', section: 'B', age: 8, classGroup: 'Class 3', aadharNumber: '111122223333', address: 'Town' },
-        { name: '+Second Invalid', section: 'C', age: 9, classGroup: 'Class 4', aadharNumber: '444455556666', address: 'City' },
+        { name: '=Malicious Student', section: 'A', age: 7, classGroup: 'Class 2', address: 'Village, Sector 1' },
+        { name: 'Valid Student', section: 'B', age: 8, classGroup: 'Class 3', address: 'Town' },
+        { name: '+Second Invalid', section: 'C', age: 9, classGroup: 'Class 4', address: 'City' },
       ];
       // Invalid rows interleaved: row 1 and row 3 are invalid, row 2 is valid
       const invalidRows = [parsedRows[0], parsedRows[2]];
       const csvResults = {
         results: [
-          { row: 1, status: 'failed', reason: 'Invalid Aadhaar' },
+          { row: 1, status: 'failed', reason: 'Invalid Class' },
           { row: 2, status: 'success' },
           { row: 3, status: 'failed', reason: 'Invalid Age' },
         ],
@@ -248,25 +248,23 @@ describe('Safe CSV helpers (issue #747)', () => {
         'A',
         7,
         'Class 2',
-        '999988887777',
         'Village, Sector 1',
-        'Invalid Aadhaar',
+        'Invalid Class',
       ]);
       expect(rows[1]).toEqual([
         '+Second Invalid',
         'C',
         9,
         'Class 4',
-        '444455556666',
         'City',
         'Invalid Age',
       ]);
 
       const csv = buildCsv(headers, rows);
       expect(csv).toBe(
-        '"name","section","age","classGroup","aadharNumber","address","reason"\r\n' +
-        '"\'=Malicious Student","A","7","Class 2","999988887777","Village, Sector 1","Invalid Aadhaar"\r\n' +
-        '"\'+Second Invalid","C","9","Class 4","444455556666","City","Invalid Age"'
+        '"name","section","age","classGroup","address","reason"\r\n' +
+        '"\'=Malicious Student","A","7","Class 2","Village, Sector 1","Invalid Class"\r\n' +
+        '"\'+Second Invalid","C","9","Class 4","City","Invalid Age"'
       );
     });
   });

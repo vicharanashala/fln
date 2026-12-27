@@ -154,9 +154,9 @@ export const BulkIcrScan: React.FC<BulkIcrScanProps> = ({
         const providerMsg = data.error || `Bulk OCR HTTP ${res.status}`;
         let adminHint = '';
         if (res.status === 503) {
-          adminHint = ' Admin must set the OLLAMA_API_KEY (or ICR_CLOUD_API_KEY_OLLAMA_GEMMA4) env var or POST a key to /api/icr/cloud-config.';
+          adminHint = ' The scanning key is not set on the server. Ask the admin to set one (OLLAMA_API_KEY, or GEMINI_API_KEY with VISION_PROVIDER=google).';
         } else if (res.status === 502) {
-          adminHint = ' Ollama Cloud dropped or refused the connection. Retry usually helps; check the Ollama status page.';
+          adminHint = ' The scanning service dropped or refused the request. If the message above says high demand, wait a minute and retry; otherwise ask the admin to check the key and plan.';
         } else if (res.status === 413) {
           adminHint = ' PDF too large for the bulk endpoint. Split the batch in half and try again.';
         }
@@ -182,12 +182,12 @@ export const BulkIcrScan: React.FC<BulkIcrScanProps> = ({
       <div className="space-y-2">
         <BigButton
           icon={<CloudIcon />}
-          title="Run Bulk OCR (whole class) with Ollama Gemma 4"
+          title="Run Bulk OCR (whole class) with Gemma 4"
           subtitle={
             ollamaReady
-              ? `Server has OLLAMA_API_KEY configured. Will split into ${pagesPerStudent}-page chunks.`
+              ? `Scanning key is set on the server. Will split into ${pagesPerStudent}-page chunks.`
               : ollamaMissing
-              ? 'No API key — ask admin to set OLLAMA_API_KEY (or ICR_CLOUD_API_KEY_OLLAMA_GEMMA4).'
+              ? 'No scanning key — ask the admin to set one (OLLAMA_API_KEY, or GEMINI_API_KEY with VISION_PROVIDER=google).'
               : 'Checking server configuration…'
           }
           timeTaken={state === 'done' ? timeTaken : null}

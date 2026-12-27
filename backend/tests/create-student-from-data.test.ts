@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 
 // Isolate DB from the real repository data.
 const scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fln-student-create-test-'));
@@ -17,20 +16,6 @@ process.env.JWT_SECRET = 'dev-insecure-secret-change-me';
 const { dbStore } = await import('../src/db');
 const { JWT_SECRET } = await import('../src/auth');
 const { registerStudentRoutes } = await import('../src/routes/students');
-const { __setTokenizeAadhaarImpl } = await import('../src/aadhaarVault');
-
-__setTokenizeAadhaarImpl(async (rawAadhar, ctx) => {
-  const digits = String(rawAadhar).replace(/[^0-9]/g, '');
-
-  return {
-    token: crypto.randomUUID(),
-    last4: digits.slice(-4),
-    tokenType: 'AADHAAR',
-    identityId: `test-${digits.slice(-4)}`,
-    auditId: ctx.requestId ?? 'test-audit',
-    keyVersion: 'test-key',
-  };
-});
 
 await dbStore.init();
 
@@ -83,7 +68,6 @@ test('test setup works', async () => {
     classGroup: 'Class 2',
     section: 'A',
     age: 7,
-    aadharNumber: '111122223333',
   });
 
   assert.equal(res.status, 200);
@@ -99,10 +83,9 @@ test('rejects missing required fields', async () => {
     classGroup: 'Class 2',
     section: 'A',
     age: 7,
-    aadharNumber: '222233334444',
   };
 
-  for (const field of ['name', 'classGroup', 'section', 'aadharNumber']) {
+  for (const field of ['name', 'classGroup', 'section']) {
     const body = { ...base };
     delete body[field as keyof typeof body];
 
@@ -125,7 +108,6 @@ test('rejects missing schoolId for superadmin', async () => {
       classGroup: 'Class 2',
       section: 'A',
       dob: '2019-05-05',
-      aadharNumber: '5555 6666 7777',
     }),
   });
 
@@ -139,7 +121,6 @@ test('rejects invalid classGroup', async () => {
     classGroup: 'Class 99',
     section: 'A',
     age: 7,
-    aadharNumber: '333344445555',
   });
 
   assert.equal(res.status, 400);
@@ -160,7 +141,6 @@ test('derives age from a valid dob', async () => {
     classGroup: 'Class 3',
     section: 'A',
     dob,
-    aadharNumber: '444455556666',
   });
 
   assert.equal(res.status, 200);
@@ -173,7 +153,6 @@ test('rejects invalid dob format', async () => {
     classGroup: 'Class 3',
     section: 'A',
     dob: '01-01-2019',
-    aadharNumber: '555566667777',
   });
 
   assert.equal(res.status, 400);
@@ -186,7 +165,6 @@ test('accepts explicit age when dob is not provided', async () => {
     classGroup: 'Class 4',
     section: 'A',
     age: 10,
-    aadharNumber: '666677778888',
   });
 
   assert.equal(res.status, 200);
@@ -199,7 +177,6 @@ test('rejects explicit age outside 1-20 when dob is absent', async () => {
     classGroup: 'Class 4',
     section: 'B',
     age: 21,
-    aadharNumber: '777788889999',
   });
 
   assert.equal(res.status, 400);
@@ -207,88 +184,8 @@ test('rejects explicit age outside 1-20 when dob is absent', async () => {
 });
 
 
-test('rejects invalid Aadhaar length', async () => {
-  const res = await api({
-    name: 'Invalid Aadhaar Test',
-    classGroup: 'Class 2',
-    section: 'B',
-    age: 8,
-    aadharNumber: '12345678901',
-  });
 
-  assert.equal(res.status, 400);
-  assert.match(res.json.error, /Invalid Aadhaar number/);
-});
 
-test('normalizes Aadhaar before registration', async () => {
-  const res = await api({
-    name: 'Aadhaar Normalization Test',
-    classGroup: 'Class 2',
-    section: 'C',
-    age: 8,
-    aadharNumber: '1234-5678-9012',
-  });
-
-  assert.equal(res.status, 200);
-  assert.equal(res.json.aadharMasked, 'XXXX-XXXX-9012');
-});
-
-test('rejects duplicate Aadhaar registration', async () => {
-  const aadhaar = '888899990000';
-
-  const first = await api({
-    name: 'Duplicate Aadhaar First',
-    classGroup: 'Class 3',
-    section: 'B',
-    age: 9,
-    aadharNumber: aadhaar,
-  });
-
-  assert.equal(first.status, 200);
-
-  const second = await api({
-    name: 'Duplicate Aadhaar Second',
-    classGroup: 'Class 3',
-    section: 'B',
-    age: 9,
-    aadharNumber: aadhaar,
-  });
-
-  assert.equal(second.status, 400);
-  assert.match(second.json.error, /already registered/);
-});
-test('rejects duplicate Aadhaar within the same bulk import', async () => {
-  const aadhaar = '999900001111';
-
-  const res = await fetch(`${BASE}/api/students/bulk-import`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: authHeader(),
-    },
-    body: JSON.stringify({ rows: [
-        {
-          name: 'Batch Duplicate One',
-          classGroup: 'Class 2',
-          section: 'D',
-          age: 8,
-          aadharNumber: aadhaar,
-        },
-        {
-          name: 'Batch Duplicate Two',
-          classGroup: 'Class 2',
-          section: 'D',
-          age: 8,
-          aadharNumber: aadhaar,
-        },
-      ],
-    }),
-  });
-
-  const json = await res.json();
-
-  assert.equal(res.status, 200, `got ${res.status}: ${JSON.stringify(json)}`); assert.equal(json.created, 1); assert.equal(json.failed, 1); const failedRow = (json.results || []).find((r: any) => r.status === 'failed'); assert.ok(failedRow); assert.match(String(failedRow.reason || ''), /already registered/i);
-});
 
 test('rejects a dob that gives an age above 20', async () => {
   const res = await api({
@@ -296,7 +193,6 @@ test('rejects a dob that gives an age above 20', async () => {
     classGroup: 'Class 3',
     section: 'A',
     dob: '1990-01-01',
-    aadharNumber: '999900001111',
   });
 
   assert.equal(res.status, 400);
@@ -309,9 +205,41 @@ test('rejects a dob in the future', async () => {
     classGroup: 'Class 3',
     section: 'A',
     dob: '2099-01-01',
-    aadharNumber: '999900002222',
   });
 
   assert.equal(res.status, 400);
   assert.match(res.json.error, /Computed age .* out of range/);
+});
+
+test('registers a student with no identity number', async () => {
+  const res = await api({ name: 'No Identity Test', classGroup: 'Class 2', section: 'A', age: 7 });
+
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal('aadharMasked' in res.json, false);
+  assert.equal('aadhaarTokenId' in res.json, false);
+});
+
+test('ignores an identity number sent by an old client and never stores it', async () => {
+  const res = await api({ name: 'Old Client Test', classGroup: 'Class 2', section: 'A', age: 7, aadharNumber: '123456789012' });
+
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  const stored = await dbStore.getStudentById(res.json.id);
+  assert.equal(JSON.stringify(stored).includes('123456789012'), false);
+  assert.equal('aadharMasked' in (stored as object), false);
+});
+
+test('bulk import creates rows without an identity number', async () => {
+  const res = await fetch(`${BASE}/api/students/bulk-import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: authHeader() },
+    body: JSON.stringify({ rows: [
+      { name: 'Bulk One', classGroup: 'Class 2', section: 'D', age: 8 },
+      { name: 'Bulk Two', classGroup: 'Class 2', section: 'D', age: 8 },
+    ] }),
+  });
+  const json = await res.json();
+
+  assert.equal(res.status, 200, JSON.stringify(json));
+  assert.equal(json.created, 2);
+  assert.equal(json.failed, 0);
 });

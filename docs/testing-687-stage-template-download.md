@@ -97,7 +97,7 @@ password, or ask the team for credentials for an already-seeded local database.
 Changing the seed password later does not reset hashes in an existing database.
 Do not delete/reseed an existing database just to make login work.
 
-This test does not need Gemini or Aadhaar tokenization. Do not test registration
+This test does not need Gemini. Do not test registration
 or upload real student information as part of this issue.
 
 ### Step 3: Start the primary backend — Terminal A

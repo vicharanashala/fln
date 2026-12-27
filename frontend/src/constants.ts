@@ -401,7 +401,6 @@ export const INITIAL_STUDENTS: any[] = [
     level: 7, // Level 7
     status: 'On Track',
     score: 75,
-    aadharMasked: 'XXXX-XXXX-4921',
     teacherId: 'gps-mt-001.t01@fln.org',
     schoolId: 'gps-mt-001',
     lastAssessed: '2026-07-04',
@@ -433,7 +432,6 @@ export const INITIAL_STUDENTS: any[] = [
     level: 15,
     status: 'Advanced',
     score: 88,
-    aadharMasked: 'XXXX-XXXX-9831',
     teacherId: 'gps-mt-001.t01@fln.org',
     schoolId: 'gps-mt-001',
     lastAssessed: '2026-07-03',
@@ -465,7 +463,6 @@ export const INITIAL_STUDENTS: any[] = [
     level: 4,
     status: 'At Risk',
     score: 52,
-    aadharMasked: 'XXXX-XXXX-1120',
     teacherId: 'gps-mt-001.t01@fln.org',
     schoolId: 'gps-mt-001',
     lastAssessed: '2026-07-01',
@@ -497,7 +494,6 @@ export const INITIAL_STUDENTS: any[] = [
     level: 2,
     status: 'Intervention',
     score: 38,
-    aadharMasked: 'XXXX-XXXX-2831',
     teacherId: 'gps-mt-001.t01@fln.org',
     schoolId: 'gps-mt-001',
     lastAssessed: '2026-07-04',
@@ -529,7 +525,6 @@ export const INITIAL_STUDENTS: any[] = [
     level: 1,
     status: 'New',
     score: 0,
-    aadharMasked: 'XXXX-XXXX-5821',
     teacherId: 'gps-mt-001.t01@fln.org',
     schoolId: 'gps-mt-001',
     lastAssessed: 'N/A'
@@ -543,7 +538,6 @@ export const INITIAL_STUDENTS: any[] = [
     level: 1,
     status: 'New',
     score: 0,
-    aadharMasked: 'XXXX-XXXX-1932',
     teacherId: 'gps-mt-001.t01@fln.org',
     schoolId: 'gps-mt-001',
     lastAssessed: 'N/A'
@@ -558,7 +552,6 @@ export const INITIAL_STUDENTS: any[] = [
     level: 4,
     status: 'On Track',
     score: 65,
-    aadharMasked: 'XXXX-XXXX-7721',
     teacherId: 'gps-mt-001.t01@fln.org',
     schoolId: 'gps-mt-001',
     lastAssessed: '2026-06-30',
@@ -589,7 +582,6 @@ export const INITIAL_STUDENTS: any[] = [
     level: 8,
     status: 'Advanced',
     score: 84,
-    aadharMasked: 'XXXX-XXXX-3382',
     teacherId: 'gps-mt-001.t01@fln.org',
     schoolId: 'gps-mt-001',
     lastAssessed: '2026-07-02',
@@ -864,7 +856,7 @@ export const INITIAL_LOGS: any[] = [
     id: 'log-014',
     time: '2026-07-04 11:30 AM',
     type: 'Student Enrolled',
-    details: 'Collected and enrolled details for Aarav Gupta with masked Aadhar.',
+    details: 'Collected and enrolled details for Aarav Gupta.',
     level: 'volunteer',
     scope: 'gps-mt-001'
   }

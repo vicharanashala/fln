@@ -73,7 +73,7 @@ Existing tools are either grade-uniform, manual/paper-heavy, or lack a governanc
 2. **Level, not grade.** Worksheets always target the student's latest AI-assigned FLN level.
 3. **Pedagogy is core-team-first.** All feedback (tickets) and auto-flags feed a Superadmin review queue; no change is applied without approval.
 4. **One data model, two field modes.** High-strength (Teacher) and low-strength (Volunteer) schools share Student/Worksheet/Submission/Report schema.
-5. **Identity is mandatory & protected.** Aadhar/Birth Certificate number is a unique student key, masked for every role except Superadmin.
+5. **No government ID.** Aadhaar and similar IDs are not collected; the system-generated Student ID is the unique key.
 6. **Single generation flow, gated by locks.** Four roles can generate; pairwise locks prevent duplicate papers per class/session.
 
 ---
@@ -110,7 +110,7 @@ Full detail in [SRS §7–§13](SRS.md). Product-level summary:
 |------|-------------|
 | Auth & Roles | JWT, 7 roles, server-resolved role, strict data scoping (SRS §13.1 matrix) |
 | Curriculum | Per-level Markdown, core-team maintained; each question → exactly one competency + difficulty band |
-| Students | Unique persistent Student ID; masked Aadhar/BC; level/target/history |
+| Students | Unique persistent Student ID; level/target/history |
 | Assessments | Baseline/Mid-Year/End-Year per fixed calendar; syllabus coverage per cycle; level updated after each |
 | Generation | Single AI flow, one worksheet/student at current level; validated Worksheet JSON; two pairwise locks (R-11) |
 | Assets | Categorized SVG library; missing → same-category substitution, logged, never blocking |

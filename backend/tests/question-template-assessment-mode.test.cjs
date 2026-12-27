@@ -120,11 +120,18 @@ test('Backend routes source: POST and PATCH handlers return 400 for unknown asse
 test('Frontend QuestionTemplatePanel source: Mode filter and table use legacy fallback', () => {
   const src = readSource(PANEL_SOURCE);
 
-  // Displayed mode uses fallback
+  // Displayed mode: the table cell hands the (possibly missing) mode to the badge,
+  // and the badge shows a missing mode as "written".
   assert.match(
     src,
-    /\{t\.assessmentMode\s*\?\?\s*'written'\}/,
-    'Table cell must display legacy questions as "written"',
+    /<AssessmentModeBadge\s+mode=\{t\.assessmentMode\}\s*\/>/,
+    'Table cell must render the mode badge with the template mode',
+  );
+  const badgeSrc = readSource(path.join(path.dirname(PANEL_SOURCE), 'AssessmentModeBadge.tsx'));
+  assert.match(
+    badgeSrc,
+    /mode\s*\?\?\s*'written'/,
+    'Badge must display legacy questions as "written"',
   );
 
   // Filtering logic uses fallback

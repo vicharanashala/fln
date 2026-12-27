@@ -14,6 +14,3 @@ GET /api/worksheets/download-batch/:batchId anon  # no login; proxies the batch 
 # ---- crashes (5xx) ----
 GET /api/worksheets/download-batch/:batchId teacher     # 502 when the worksheet service is not running; should answer 503 with a message
 GET /api/worksheets/download-batch/:batchId superadmin  # same
-GET /api/me/mfa/factors superadmin                # vault module is not wired when there is no Mongo
-POST /api/me/mfa/enroll superadmin                # same
-DELETE /api/me/mfa/factors/:factorId superadmin   # same

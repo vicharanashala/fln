@@ -9,15 +9,38 @@ import React, { useState, useEffect } from 'react';
 import { Student, User } from '../../types';
 import { PageHeader } from './PanelShared';
 import { ShieldAlert, CheckCircle2, Upload, FileText } from 'lucide-react';
-import { apiFetch } from '../../services/apiClient';
+import { apiFetch, withBase } from '../../services/apiClient';
 import { parseCSVText, FLNLevelReferenceModal } from '../RoleDashboards';
 import { BulkDiagnosticWorkflow } from '../BulkDiagnosticWorkflow';
+import { ResultsEntryCard } from './ResultsEntryCard';
 
 interface DiagnosticTestPanelProps {
   students: Student[];
   currentUser: User;
   token: string;
   refreshStudents: () => void;
+}
+
+/** Classes in teaching order, so the class filter lists them the way a teacher expects. */
+const CLASS_ORDER = ['Preschool 1', 'Preschool 2', 'Balvatika', 'Class 1', 'Class 2', 'Class 3', 'Class 4'];
+const classRank = (classGroup: string) => {
+  const i = CLASS_ORDER.indexOf(classGroup);
+  return i === -1 ? CLASS_ORDER.length : i;
+};
+const isBalvatika = (classGroup: string) => classGroup.trim().toLowerCase() === 'balvatika';
+const isPreschool = (classGroup: string) => /^preschool/i.test(classGroup.trim());
+
+/** Save a PDF that arrived as base64 (the paper and its answer key come back in the response). */
+function downloadBase64Pdf(base64: string, fileName: string) {
+  const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+  const url = window.URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => window.URL.revokeObjectURL(url), 30000);
 }
 
 export const DiagnosticTestPanel: React.FC<DiagnosticTestPanelProps> = ({ students, currentUser, token, refreshStudents }) => {
@@ -55,6 +78,10 @@ export const DiagnosticTestPanel: React.FC<DiagnosticTestPanelProps> = ({ studen
   // reads it (TDZ would crash the whole component on render).
   const [studentLocks, setStudentLocks] = useState<Record<string, { generatedByEmail: string; createdAt: string }>>({});
   const pendingStudents = students.filter(s => !studentLocks[s.id]);
+  // Which class's children the list shows. A teacher with Balvatika and Class 1 in one school picks one at a time.
+  const [classFilter, setClassFilter] = useState('all');
+  const classesPresent = [...new Set(pendingStudents.map(s => s.classGroup))].sort((a, b) => classRank(a) - classRank(b) || a.localeCompare(b));
+  const visibleStudents = classFilter === 'all' ? pendingStudents : pendingStudents.filter(s => s.classGroup === classFilter);
 
   const refreshLocks = () => {
     apiFetch('/api/students/locks', { headers: { Authorization: `Bearer ${token}` } })
@@ -113,6 +140,33 @@ export const DiagnosticTestPanel: React.FC<DiagnosticTestPanelProps> = ({ studen
         failed.push({ studentId, studentName: '(unknown)', reason: 'Student not found in local list.' });
         continue;
       }
+      // Preschool has no diagnostic yet. The old generator reads the class number from the name and would print a Class 1 paper.
+      if (isPreschool(target.classGroup)) {
+        failed.push({ studentId: target.id, studentName: target.name, reason: `${target.classGroup} has no diagnostic paper yet.` });
+        continue;
+      }
+      // Balvatika: a short paper from the approved templates, one question from each of five levels of the class.
+      if (isBalvatika(target.classGroup)) {
+        try {
+          const res = await apiFetch(`/api/students/${encodeURIComponent(target.id)}/class-diagnostic`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ questions: 5 }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            failed.push({ studentId: target.id, studentName: target.name, reason: data.error || `HTTP ${res.status}` });
+            continue;
+          }
+          const base = target.name.replace(/\s+/g, '_');
+          downloadBase64Pdf(data.paperPdfBase64, `${base}_diagnostic.pdf`);
+          downloadBase64Pdf(data.keyPdfBase64, `${base}_answer_key.pdf`);
+          succeeded.push({ studentId: target.id, studentName: target.name, mockMode: false });
+        } catch {
+          failed.push({ studentId: target.id, studentName: target.name, reason: 'Network error.' });
+        }
+        continue;
+      }
       try {
         const res = await apiFetch('/api/diagnostic/single', {
           method: 'POST',
@@ -127,19 +181,26 @@ export const DiagnosticTestPanel: React.FC<DiagnosticTestPanelProps> = ({ studen
           // we do NOT keep the URL around for re-download.
           if (pdfUrl) {
             try {
-              const pdfRes = await fetch(pdfUrl, { headers: { Authorization: `Bearer ${token}` } });
-              if (pdfRes.ok) {
-                const blob = await pdfRes.blob();
-                const blobUrl = window.URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = blobUrl;
-                a.download = `${target.name.replace(/\s+/g, '_')}_diagnostic.pdf`;
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
-                // Defer revoke so the browser has time to start the download
-                setTimeout(() => window.URL.revokeObjectURL(blobUrl), 30000);
+              // withBase: the backend returns a root-relative path ("/output/..."),
+              // but the app can be served under a sub-path ("/fln/"). Without it the
+              // request goes to the main site and comes back as an HTML page.
+              const pdfRes = await fetch(withBase(pdfUrl), { headers: { Authorization: `Bearer ${token}` } });
+              // Only save it if it really is a PDF. A "200 OK" web page saved as .pdf
+              // is what produced "Failed to load PDF document".
+              if (!pdfRes.ok || !(pdfRes.headers.get('content-type') || '').toLowerCase().includes('pdf')) {
+                failed.push({ studentId: target.id, studentName: target.name, reason: 'The PDF could not be fetched from the server. Re-try.' });
+                continue;
               }
+              const blob = await pdfRes.blob();
+              const blobUrl = window.URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = blobUrl;
+              a.download = `${target.name.replace(/\s+/g, '_')}_diagnostic.pdf`;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              // Defer revoke so the browser has time to start the download
+              setTimeout(() => window.URL.revokeObjectURL(blobUrl), 30000);
             } catch {
               // Download trigger failed; the paper is still on the server.
               // Don't add to succeeded list because the teacher has no copy.
@@ -174,10 +235,10 @@ export const DiagnosticTestPanel: React.FC<DiagnosticTestPanelProps> = ({ studen
     setSingleError('');
   };
   const toggleAllPending = () => {
-    if (selectedStudentIds.length === pendingStudents.length) {
+    if (selectedStudentIds.length === visibleStudents.length) {
       setSelectedStudentIds([]);
     } else {
-      setSelectedStudentIds(pendingStudents.map(s => s.id));
+      setSelectedStudentIds(visibleStudents.map(s => s.id));
     }
     setMultiResult(null);
     setSingleError('');
@@ -207,7 +268,7 @@ export const DiagnosticTestPanel: React.FC<DiagnosticTestPanelProps> = ({ studen
         {showCsvImport && (
           <div className="border-t border-slate-100 dark:border-slate-800 pt-4 space-y-3">
             <p className="text-[10px] text-slate-400 dark:text-slate-500">
-              Required columns: <code className="bg-slate-100 dark:bg-slate-800 px-1 rounded">name, section, age, classGroup, aadharNumber, address</code>
+              Required columns: <code className="bg-slate-100 dark:bg-slate-800 px-1 rounded">name, section, age, classGroup, address</code>
             </p>
             {csvError && (
               <div className="p-3 text-xs bg-red-50 dark:bg-red-950 text-red-700 dark:text-red-300 rounded-lg border border-red-100 dark:border-red-800 font-medium">⚠️ {csvError}</div>
@@ -241,6 +302,10 @@ export const DiagnosticTestPanel: React.FC<DiagnosticTestPanelProps> = ({ studen
         <BulkDiagnosticWorkflow user={currentUser} token={token} userRole={currentUser.role} />
       </div>
 
+      {/* Results without a scanner: mark the printed paper, get the level,
+          print the personalized worksheet. */}
+      <ResultsEntryCard students={students} token={token} refreshStudents={refreshStudents} />
+
       {/* One paper per selected student. Same generator as the bulk job, so the
           answer regions the scanner reads back are stored either way. Select
           1 or N — the route processes one student per call, but the UI loops
@@ -250,25 +315,44 @@ export const DiagnosticTestPanel: React.FC<DiagnosticTestPanelProps> = ({ studen
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
-              Select students ({selectedStudentIds.length} of {pendingStudents.length} pending)
+              Select students ({selectedStudentIds.length} of {visibleStudents.length} pending)
             </label>
-            {pendingStudents.length > 0 && (
+            {visibleStudents.length > 0 && (
               <button
                 type="button"
                 onClick={toggleAllPending}
                 className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400 hover:underline"
               >
-                {selectedStudentIds.length === pendingStudents.length ? 'Deselect all' : 'Select all pending'}
+                {selectedStudentIds.length === visibleStudents.length ? 'Deselect all' : 'Select all pending'}
               </button>
             )}
           </div>
-          {pendingStudents.length === 0 ? (
+          {classesPresent.length > 1 && (
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Class">
+              {['all', ...classesPresent].map(c => {
+                const count = c === 'all' ? pendingStudents.length : pendingStudents.filter(s => s.classGroup === c).length;
+                const on = classFilter === c;
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => { setClassFilter(c); setSelectedStudentIds([]); setMultiResult(null); setSingleError(''); }}
+                    className={`text-xs font-semibold px-3 py-1.5 rounded-full border cursor-pointer ${on ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700'}`}
+                  >
+                    {c === 'all' ? 'All classes' : c} ({count})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {visibleStudents.length === 0 ? (
             <p className="text-xs text-slate-400 dark:text-slate-500 text-center py-6 border border-dashed border-slate-200 dark:border-slate-700 rounded-lg">
               All students have a diagnostic on file. See Completed Diagnostics below.
             </p>
           ) : (
             <div className="max-h-64 overflow-y-auto border border-slate-200 dark:border-slate-700 rounded-lg divide-y divide-slate-100 dark:divide-slate-800">
-              {pendingStudents.map(s => (
+              {visibleStudents.map(s => (
                 <label
                   key={s.id}
                   className="flex items-center gap-3 px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer"

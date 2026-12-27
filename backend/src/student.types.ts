@@ -2,6 +2,15 @@
 
 import type { Question } from './curriculum.types';
 
+/** The child's history on one level: every graded paper that had a question from it. */
+export interface LevelRecord {
+  attempts: number;
+  passes: number;
+  fails: number;
+  lastResult: 'passed' | 'failed';
+  lastAt: string;
+}
+
 export interface Student {
   id: string;
   name: string;
@@ -13,9 +22,6 @@ export interface Student {
   currentLevel: number | null;
   currentSubLevel?: number | null;
   targetLevel: number | null;
-  aadharMasked: string; // Masked identifier only; the plaintext Aadhaar is never stored in MongoDB.
-  aadhaarTokenId?: string; // Opaque token returned by Aadhaar Vault.
-  aadhaarIdentityId?: string; // Deterministic identity id used for duplicate detection.
   // Clean numeric ID for teacher-facing display (roster, profile, printed
   // worksheets) — see backend/src/displayId.ts. Derived from the same
   // non-sensitive state/district/block/school/class/sequence hierarchy
@@ -24,9 +30,22 @@ export interface Student {
   displayId?: string;
   levelHistory: { level: number; subLevel?: number; date: string; reason: string }[];
   assignedDiagnosticQuestions?: Question[];
+  /**
+   * Set when the assigned paper is a "next paper" built from the child's weak levels.
+   * Lets the same-day duplicate check tell this paper's results apart from an earlier one.
+   */
+  assignedPaperId?: string;
+  /**
+   * Levels the child has missed and not yet cleared. They stay until a later graded paper has
+   * every question at that level right, and they are always part of the child's next paper.
+   * Absent on children graded before this existed; services/pendingLevels.ts derives it then.
+   */
+  pendingLevels?: number[];
+  /** How the child has done on each level they were asked about, by level number. */
+  levelRecords?: Record<string, LevelRecord>;
   // Extended profile — optional, filled in by the student's own school/teacher.
   // guardianContact and address are PII and are redacted for roles beyond
-  // superadmin/school/teacher (same treatment as aadharMasked, §13.2 R-6).
+  // superadmin/school/teacher (§13.2 R-6).
   gender?: 'Male' | 'Female' | 'Other';
   dob?: string;
   guardianName?: string;

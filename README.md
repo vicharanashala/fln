@@ -203,32 +203,6 @@ the built-in default.** Never deploy with the default value, and never print the
 actual password value in a commit, doc, or issue — that's exactly how it ended up
 published here before (see the git history on this line).
 
-### Aadhaar tokenization (in-process vault)
-
-Student registration tokenizes the 12-digit Aadhaar through the in-process
-vault module at [`backend/src/modules/vault/`](backend/src/modules/vault/) —
-the FLN backend never stores plaintext Aadhaar and never exposes Vault
-service JWTs to the browser (see
-[`backend/src/aadhaarVault.ts`](backend/src/aadhaarVault.ts) and
-[`backend/src/routes/students.ts`](backend/src/routes/students.ts)). The
-module is wired unconditionally at boot; no feature flag, no separate
-process, no service-JWT exchange.
-
-The vault requires the following configuration settings:
-
-- `MONGODB_URI` — the FLN backend's existing Mongo connection, which must point to a MongoDB replica set (e.g. MongoDB Atlas or a local replica set). The vault reuses this connection; the module fails fast with `VAULT_DB_REQUIRES_REPLICA_SET` (503) if pointed at a standalone `mongod` because multi-document transactions (`session.withTransaction(...)`) are unsupported there.
-- `LOCAL_DEV_MASTER_KEY` — base64-encoded key with at least 32 decoded bytes (generate with `openssl rand -base64 32`). The per-record DEK wrap subkey is derived from this master key via `HKDF-SHA-256(master, salt=context, info="aadhaar-vault/dek-wrap")`. Production deployments are expected to swap `LocalDevKeyManager` for a real KMS provider; the port is stable.
-- `VAULT_ALLOW_UNSAFE_KEY_PROVIDER=true` — required in production (`NODE_ENV=production`) because the current implementation only supports the local-development key provider (`LocalDevKeyManager`). In production mode, the key provider refuses to construct unless this flag is explicitly set to `'true'` to acknowledge the risk. Note that using the local-development key provider stores the master key in process environment variables, allowing anyone with access to the process environment to derive DEKs; deployment owners must review these security implications before production use.
-
-Until these settings are configured, the server logs startup warnings and `POST /api/students` and `POST /api/students/bulk-import` fail with `VaultError NOT_CONFIGURED` (by design — fail-closed with no plaintext fallback).
-
-End-to-end contract is enforced by the integration test suite at
-[`backend/tests/aadhaar-hardening.test.ts`](backend/tests/aadhaar-hardening.test.ts)
-and [`backend/tests/aadhaar-detokenize.test.ts`](backend/tests/aadhaar-detokenize.test.ts)
-(run with `npm test` from `backend/`), and by the read-only at-rest audit
-at [`backend/scripts/audit-aadhaar-at-rest.ts`](backend/scripts/audit-aadhaar-at-rest.ts)
-(`npm run audit:aadhaar`).
-
 ## Rules
  Contributor Onboarding — Onboarding Document (Mandatory)
 
@@ -365,7 +339,6 @@ High-altitude map of the code-bearing directories and the contracts each one car
 ### Subdirectories & System Boundaries
 - Backend: [./backend/README.md](./backend/README.md) - the API server (`src/`), the Puppeteer batch worksheet renderer (`fln-backend/`) and operator scripts.
   - [./backend/src/README.md](./backend/src/README.md) - Express + MongoDB server: auth, paper generation, evaluation, certification.
-  - [./backend/src/modules/vault/README.md](./backend/src/modules/vault/README.md) - Aadhaar tokenization vault.
   - [./backend/fln-backend/README.md](./backend/fln-backend/README.md) - standalone Puppeteer batch worksheet generator.
 - Frontend: [./frontend/README.md](./frontend/README.md) - React 19 + Vite SPA; backend traffic goes through `src/services/apiClient.ts`, with one direct `fetch` of a PDF URL in `src/components/panels/DiagnosticTestPanel.tsx:130`. Standalone worksheet generators live in [./frontend/public/worksheets/README.md](./frontend/public/worksheets/README.md).
 - AI services: [./ai-services/README.md](./ai-services/README.md) - Python evaluation pipeline and personalized next-phrase exam generator. These are run by hand from the command line. The backend calls only `ai-services/scripts/pdf_rasterize.py` (`backend/src/routes/evaluation.ts:150,659`); nothing in `backend/` or `frontend/` references `run_pipeline.py`, `personalized_evaluation_pipeline.py` or the numbered stage scripts.
@@ -374,7 +347,6 @@ High-altitude map of the code-bearing directories and the contracts each one car
 ### Global Invariants
 - Backend and frontend share data by generated snapshot, never by import; the curriculum registry in `backend/src/config` and `frontend/src/data` must stay in step.
 - Scope and authorization are enforced by the backend; the frontend only hides UI.
-- Aadhaar values and token IDs stay out of API responses and logs, and reversal goes only through the vault's TOTP step-up flow.
 - Generated files (skill-level map, curriculum summary, levels docs) are regenerated from source, not hand-edited.
 - The PR gate (`scripts/ci/pr-checks.sh`) runs only the sections you select and continues after a failure. ESLint, level, route and smoke checks use baselines, so only new problems fail and fixed entries are removed from the baseline. Type checks (`tsc --noEmit` per workspace, `pr-checks.sh:82-83`) have no baseline: any type error fails.
 

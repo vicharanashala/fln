@@ -4,14 +4,24 @@ import type { UserRole } from './identity.types';
 
 // --- SRS R-7: Certification Engine ---
 
+/** Legacy evaluation-report mastery labels; retained only for old report payloads. */
 export type MasteryLevel = 'Strong' | 'Satisfactory' | 'Needs Practice';
 
+/** User-facing per-concept level used by the certification record. */
+export type ConceptLevel = 'Beginner' | 'Progressive' | 'Proficient';
+
+export type AssessmentMode = 'written' | 'observed' | 'both';
+
 export interface CompetencyRequirement {
-  classNumber: number;        // 2-4 (per SRS §3)
-  level: number;              // typically 5
-  topic: string;              // e.g. 'Number Operations'
-  meetsThreshold: MasteryLevel;
-  isMandatory: boolean;
+  /** 0 = Balvatika; 1–3 = Class 1–3. */
+  classNumber: number;
+  /** Top curriculum level in the class band: 46, 60, 77 or 91. */
+  level: number;
+  /** Stable S-code concept identity. */
+  conceptId: string;
+  assessmentMode: AssessmentMode;
+  /** Core concepts gate completion; non-core concepts remain reportable. */
+  isCore: boolean;
 }
 
 export type CertificationStatus = 'active' | 'review_needed' | 'revoked';
@@ -22,13 +32,12 @@ export interface Certification {
   classNumber: number;
   level: number;
   decisionSnapshot: {
-    outcome: 'eligible' | 'not_eligible' | 'insufficient_evidence';
+    outcome: 'complete' | 'incomplete';
     evaluatedAt: string;
     classNumber: number;
     level: number;
-    metTopics: string[];
-    missingTopics: string[];
-    unassessedTopics: string[];
+    conceptLevels: Record<string, ConceptLevel>;
+    unassessedConcepts: string[];
   };
   status: CertificationStatus;
   version: number;            // monotonic per (studentId, classNumber, level)
@@ -68,30 +77,7 @@ export interface LogEntry {
     | 'conduct'
     | 'scan'
     | 'verify'
-    | 'ticket'
-    // Vault audit actions (the vault is the only writer of these
-    // — see backend/src/modules/vault/audit/logbook-entry.ts). The
-    // `logbook` collection is the single audit sink; there is no
-    // separate `vault_audit_log` table. The Aadhaar vault command
-    // and the surrounding route layer use the existing
-    // `dbStore.addLog` / `dbStore.addLogInSession` path, so these
-    // values are visible in the same `logbook` queries the rest
-    // of the FLN backend already runs.
-    | 'tokenize'
-    | 'detokenize'
-    | 'step_up_request'
-    | 'step_up_approve'
-    | 'mfa_enroll'
-    | 'mfa_verify'
-    // NEW (Wave 2A): account-level MFA enrollment lifecycle
-    // events. The vault command and the FLN route layer both
-    // write rows that carry these activityType values. The
-    // mapping lives in
-    // `backend/src/modules/vault/audit/logbook-entry.ts`.
-    | 'mfa_enrollment_initiated'
-    | 'mfa_enrollment_verified'
-    | 'mfa_enrollment_failed'
-    | 'mfa_enrollment_revoked';
+    | 'ticket';
   status: 'Success' | 'Failed' | 'Delayed';
   details: string;
 }

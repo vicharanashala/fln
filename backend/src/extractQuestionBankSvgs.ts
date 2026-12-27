@@ -13,7 +13,7 @@
 // Output: frontend/public/assets/svg/legacy-question-bank/<id>.svg (one
 // file per question) + manifest.json mapping id -> filename + basic
 // metadata. Kept in its OWN directory, separate from the reusable
-// authoring-theme catalog under assets/svg/questions/ -- these are 1,202
+// picture library in svg-library/ -- these are 1,202
 // unique, one-off legacy illustrations, not a small set of reusable themes
 // with variants, and mixing the two concepts into one manifest would make
 // both harder to reason about.

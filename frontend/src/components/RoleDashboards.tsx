@@ -69,11 +69,6 @@ export function parseCSVText(text: string): Record<string, any>[] {
     'class': 'classGroup',
     'classgroup': 'classGroup',
     'section': 'section',
-    'aadhar': 'aadharNumber',
-    'aadharnumber': 'aadharNumber',
-    'id': 'aadharNumber',
-    'idcard': 'aadharNumber',
-    'id card': 'aadharNumber',
     'dob': 'dob',
     'date of birth': 'dob',
     'date-of-birth': 'dob',
@@ -133,17 +128,6 @@ export function parseCSVText(text: string): Record<string, any>[] {
           const month = dmyMatch[2].padStart(2, '0');
           const year = dmyMatch[3];
           val = `${year}-${month}-${day}`;
-        }
-      }
-
-      // Normalize aadharNumber (scientific notation)
-      if (h === 'aadharNumber' && val) {
-        if (/^\d+(\.\d+)?[eE]\+?\d+$/.test(val)) {
-          try {
-            val = Number(val).toFixed(0);
-          } catch (e) {
-            // fallback
-          }
         }
       }
 

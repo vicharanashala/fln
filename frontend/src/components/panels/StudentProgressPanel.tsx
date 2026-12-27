@@ -1,20 +1,102 @@
-// Extracted from frontend/src/components/PanelViews.tsx (issue #144, PR 4).
-import React from 'react';
+// Class progress for the teacher: every child with their level, the levels they still have to
+// clear, how many they have cleared and when they were last assessed. A row opens the child's
+// full progress by level.
+import React, { useEffect, useMemo, useState } from 'react';
+import { apiFetch } from '../../services/apiClient';
 import { Student } from '../../types';
 import { PageHeader } from './PanelShared';
+import { LevelProgress } from './LevelProgress';
 import { GraduationCap } from 'lucide-react';
 
-export const StudentProgressPanel: React.FC<{ students: Student[] }> = ({ students }) => {
+interface Summary { pending: number[]; clearedCount: number; lastAssessedAt: string | null }
+
+export const StudentProgressPanel: React.FC<{ students: Student[]; token: string }> = ({ students, token }) => {
+  const [open, setOpen] = useState<string | null>(null);
+  const [onlyRequired, setOnlyRequired] = useState(false);
+  const [summaries, setSummaries] = useState<Record<string, Summary>>({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const idsKey = students.map(s => s.id).join(',');
+  useEffect(() => {
+    if (students.length === 0) { setLoading(false); return; }
+    let cancelled = false;
+    setLoading(true);
+    setError('');
+    (async () => {
+      try {
+        // The server works the levels out from each child's graded papers, so children graded before levels were stored are right too.
+        const res = await apiFetch('/api/students/progress-summary', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ studentIds: students.slice(0, 500).map(s => s.id) }),
+        });
+        const body = await res.json();
+        if (cancelled) return;
+        if (!res.ok) setError(body.error || 'Could not load the class progress.');
+        else setSummaries(body.summaries ?? {});
+      } catch {
+        if (!cancelled) setError('Network error loading the class progress.');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idsKey, token]);
+
+  const rows = useMemo(() => {
+    const list = students.map(s => {
+      const sum = summaries[s.id];
+      return { s, pending: [...(sum?.pending ?? [])].sort((a, b) => a - b), clearedCount: sum?.clearedCount ?? 0, last: sum?.lastAssessedAt ?? null };
+    });
+    const shown = onlyRequired ? list.filter(r => r.pending.length > 0) : list;
+    // Children with the most required levels first: they are the ones who need the teacher.
+    return [...shown].sort((a, b) => b.pending.length - a.pending.length || a.s.name.localeCompare(b.s.name));
+  }, [students, summaries, onlyRequired]);
+
   return (
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-6 shadow-sm space-y-4">
-        <PageHeader title="Student Progress Tracking" desc="Monitor FLN level advancement across assigned schools" icon={<GraduationCap className="h-5 w-5" />} />
-        <div className="space-y-3">{students.sort((a, b) => b.currentLevel - a.currentLevel).map(s => (
-          <div key={s.id} className="flex items-center gap-4 p-3 border border-slate-200 dark:border-slate-700 rounded-lg">
-            <div className="flex-1"><div className="font-medium text-sm">{s.name}</div><div className="text-xs text-slate-400 dark:text-slate-500">{s.classGroup}</div></div>
-            <div className="w-40"><div className="flex justify-between text-[10px] text-slate-500 dark:text-slate-400 mb-1"><span>L{s.currentLevel}</span><span>Target L{s.targetLevel}</span></div><div className="w-full h-1.5 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden"><div className="h-full bg-emerald-500 rounded-full" style={{ width: `${(s.currentLevel / s.targetLevel) * 100}%` }} /></div></div>
-            <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded ${s.levelHistory.length > 0 ? 'text-green-700 dark:text-green-300 bg-green-50 dark:bg-green-950 border border-green-200 dark:border-green-800' : 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-800'}`}>{s.levelHistory.length > 0 ? 'Placed' : 'Pending'}</span>
-          </div>
-        ))}</div>
-      </div>
+    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-6 shadow-sm space-y-4">
+      <PageHeader title="Class Progress" desc="Required and cleared levels for every child, from their graded papers" icon={<GraduationCap className="h-5 w-5" />} />
+      <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200 cursor-pointer">
+        <input type="checkbox" checked={onlyRequired} onChange={e => setOnlyRequired(e.target.checked)} />
+        Only children with required levels
+      </label>
+      {error && <p className="text-sm text-amber-600 dark:text-amber-400">{error}</p>}
+      {loading ? (
+        <p className="text-sm text-slate-500 dark:text-slate-400">Loading class progress…</p>
+      ) : rows.length === 0 ? (
+        <p className="text-sm text-slate-500 dark:text-slate-400">{onlyRequired ? 'No child has a required level.' : 'No students to show.'}</p>
+      ) : (
+        <div className="space-y-2">
+          {rows.map(({ s, pending, clearedCount, last }) => (
+            <div key={s.id} className="border border-slate-200 dark:border-slate-700 rounded-lg">
+              <button
+                onClick={() => setOpen(open === s.id ? null : s.id)}
+                aria-expanded={open === s.id}
+                className="w-full flex flex-wrap items-center gap-x-4 gap-y-1 p-3 text-left cursor-pointer"
+              >
+                <div className="flex-1 min-w-[10rem]">
+                  <div className="font-medium text-sm text-slate-900 dark:text-white">{s.name}</div>
+                  <div className="text-xs text-slate-400 dark:text-slate-500">{s.classGroup} {s.section} · {s.currentLevel != null ? `Level ${s.currentLevel}` : 'not placed yet'}</div>
+                </div>
+                <div className="flex flex-wrap gap-1 min-w-[8rem]">
+                  {pending.length === 0
+                    ? <span className="text-xs text-slate-400 dark:text-slate-500">no required levels</span>
+                    : pending.map(l => <span key={l} className="rounded bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 text-[10px] font-mono font-bold">L{l}</span>)}
+                </div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 w-28">{clearedCount} cleared</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 w-28">{last ? new Date(last).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : 'not assessed'}</div>
+              </button>
+              {open === s.id && (
+                <div className="border-t border-slate-200 dark:border-slate-700 p-4">
+                  <LevelProgress studentId={s.id} token={token} />
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 };
