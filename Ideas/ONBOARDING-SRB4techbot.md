@@ -94,23 +94,21 @@ This is a focused review of the repository and the areas related to my onboardin
 
 ## 6. My Contributions
 
-I am targeting issues #369, #384, and #383 for my initial contributions. They are described below as scoped onboarding work
+The items below reflect only the work completed so far during onboarding:
+
 ### Onboarding Document (`Ideas/ONBOARDING-SRB4techbot.md`)
 
-- Prepared this onboarding summary covering the FLN domain, system workflow, current repository layout, observed gaps, and grounded ideas for the deterministic scoring and reporting pipeline.
-- Submitted on branch `docs/onboarding-srb4techbot`.
+- Prepared and revised this onboarding summary covering the FLN domain, system workflow, current repository layout, verified gaps (incorporating feedback on `backend/src/answerMatching.ts`, `backend/src/misconceptionFingerprint.ts`, `backend/src/db.ts`, and `backend/src/routes/evaluation.ts`), and grounded ideas for issues #369, #384, and #383.
+- Submitted on branch `docs/onboarding-srb4techbot` in [PR #986](https://github.com/vicharanashala/fln/pull/986).
 
-### Issue #369: Implement normalized text/choice validators
+### Local Environment & Baseline Lint Verification
 
-- **Branch:** `feat/normalized-text-validators`
-- **Scope:** Add isolated text/choice normalization and validation helpers with unit tests for deterministic scoring.
+- Installed monorepo dependencies with `npm install`.
+- Ran `npm run lint --workspaces --if-present`; both `@fln/frontend` and `@fln/backend` passed `tsc --noEmit` with zero errors:
 
-### Issue #384: Add `'not enough evidence'` status
+  ```text
+  > @fln/frontend@0.0.0 lint
+  > tsc --noEmit
 
-- **Branch:** `feat/not-enough-evidence-status`
-- **Scope:** Add the `'not enough evidence'` status and minimum-evidence guard so sparse/unreadable responses are not misclassified.
-
-### Issue #383: Add parent/teacher positive report template from deterministic evidence
-
-- **Branch:** `feat/positive-report-template`
-- **Scope:** Add a deterministic, strength-first report template consuming recorded evidence (including `'not enough evidence'` items) with unit tests.
+  > @fln/backend@0.0.0 lint
+  > tsc --noEmit
