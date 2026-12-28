@@ -42,43 +42,44 @@ This is a focused review of the repository and the areas related to my onboardin
 - **Assessment workflow:** The repository includes student and school management, algorithmic worksheet generation (`backend/src/levelGenerator.ts`), PDF rendering, scanning/evaluation paths (`backend/src/routes/evaluation.ts`), and analytics.
 - **Baseline verification (`npm run lint --workspaces --if-present`):** Both workspaces passed TypeScript checking (`tsc --noEmit`) with zero errors after running `npm install`.
 
-  ```text
+```text
   > @fln/frontend@0.0.0 lint
   > tsc --noEmit
 
   > @fln/backend@0.0.0 lint
-  > tsc --noEmit
+  > tsc --noEmit```
   
 
 ## 4. Gaps Observed in the Code
 
 ### Gap 1: Answer-specification validators for accepted equivalent forms are not yet implemented
 
-- **Where:** `backend/src/answerMatching.ts` (`normalizeAnswer` line 20, `answersMatch` line 48, `matchesChoiceLetter` line 94), `backend/src/answerMatching.test.ts`, and `backend/src/routes/evaluation.ts` (lines 1074–1081, where `questionResults` sets `isCorrect` using an inline `.trim().toLowerCase()` check and `matchesChoiceLetter`).
+- **Where:** `backend/src/answerMatching.ts` (`normalizeAnswer` line 20, `answersMatch` line 48, `matchesChoiceLetter` line 94), `backend/src/answerMatching.test.ts`, and `backend/src/routes/evaluation.ts` (lines 694–695, where `isCorrect` is computed using an inline `.trim().toLowerCase()` check and `matchesChoiceLetter`).
 - **What:** Basic normalization and choice-letter matching helpers already exist in `backend/src/answerMatching.ts`. However, issue #369 requires more specific validators for the **answer specification**, including each question's accepted equivalent forms.
 - **Why it matters:** Without answer-specification validation covering accepted equivalent forms, deterministic scoring in `POST /api/evaluation/submit` can miss valid equivalent responses or fail to reject malformed answer specs before scoring runs.
 - **Status:** Open; targeted for my follow-up work on issue #369.
 
 ### Gap 2: `'not enough evidence'` is not represented as a top-level reporting status
 
-- **Where:** `backend/src/misconceptionFingerprint.ts` (around line 1711, where the `insufficient-evidence` verdict exists), `backend/src/db.ts` (line 558, `export interface EvaluationReport`), and `backend/src/routes/evaluation.ts` (lines 1061–1089 in `POST /api/evaluation/submit` where `const report: EvaluationReport` is constructed, and lines 1302–1383 in `PATCH /api/evaluation/:reportId/override` where `recommendedLevel` is recomputed at line 1379).
+- **Where:** `backend/src/misconceptionFingerprint.ts` (around line 1711, where the `insufficient-evidence` verdict exists), `backend/src/evaluation.types.ts` (line 91, `EvaluationReport`), and `backend/src/routes/evaluation.ts` (in `POST /api/evaluation/submit` where `report` is constructed, and in `PATCH /api/evaluation/:reportId/override` starting at line 920).
 - **What:** While an `insufficient-evidence` verdict already exists inside `backend/src/misconceptionFingerprint.ts` (around line 1711), that verdict is scoped to internal misconception-fingerprint detection. In `backend/src/routes/evaluation.ts`, both `POST /api/evaluation/submit` and `PATCH /api/evaluation/:reportId/override` always emit a numeric `score` and derived `recommendedLevel` / `recommendedSubLevel` with no top-level `'not enough evidence'` **report status** when valid or readable answers are below threshold.
 - **Why it matters:** Forcing sparse evidence into a mastery or remediation level in evaluation reports can mislead teachers about what a child actually knows.
 - **Status:** Open; targeted for my follow-up work on issue #384.
 
 ### Gap 3: No deterministic positive report template for parents and teachers
 
-- **Where:** `backend/src/routes/evaluation.ts` (line 1068, where `report.narrative` is set directly from `evaluation.narrative` returned by `evaluateAIWorksheet(...)`, and line 1011 where `existingReport.narrative` is returned).
+- **Where:** `backend/src/routes/evaluation.ts` (lines 621 and 683, where `narrative` is returned/populated directly from `evaluateAIWorksheet(...)` rather than a deterministic formatter).
 - **What:** There is no dedicated, deterministic template that converts verified concept evidence into a clear, encouraging, plain-language summary for parents and teachers. Currently, the report relies on the AI-generated `narrative` field returned by `evaluateAIWorksheet`.
 - **Why it matters:** Raw scores and error tags are hard for families and non-technical stakeholders to act on. A deterministic template keeps feedback consistent, positive, and strictly grounded in recorded evidence.
 - **Status:** Open; targeted for my follow-up work on issue #383.
+
 ## 5. Ideas for the Project
 
-### Idea 1: Add pure, unit-tested text and choice validators
+### Idea 1: Extend `backend/src/answerMatching.ts` with answer-specification validators
 
-- **What:** Introduce small, side-effect-free normalization and choice-validation utilities for Stage 8 deterministic scoring.
-- **Why:** Prevents false negatives from minor whitespace, casing, or choice-wrapper variations and makes scoring logic straightforward to test without a live database.
-- **How:** Add a dedicated helper module (matching the repo's scoring layout) exporting functions for trimming, collapsing whitespace, case normalization, and choice parsing, backed by unit tests for blank, mixed-case, and invalid inputs (issue #369).
+- **What:** Build on the existing `normalizeAnswer`, `answersMatch`, and `matchesChoiceLetter` helpers in `backend/src/answerMatching.ts` to add validators for answer specifications and accepted equivalent forms.
+- **Why:** Reuses the repository's existing matching logic rather than introducing a duplicate module, and directly addresses the remaining scope of issue #369.
+- **How:** Add answer-specification validation functions directly in `backend/src/answerMatching.ts` covering accepted equivalent forms, and expand `backend/src/answerMatching.test.ts` with unit tests for valid, equivalent, and invalid specifications.
 
 ### Idea 2: Guard reporting with a `'not enough evidence'` status
 
@@ -111,4 +112,4 @@ The items below reflect only the work completed so far during onboarding:
   > tsc --noEmit
 
   > @fln/backend@0.0.0 lint
-  > tsc --noEmit
+  > tsc --noEmit'''
