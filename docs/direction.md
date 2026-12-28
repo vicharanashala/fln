@@ -1,0 +1,23 @@
+# FLN: where this is headed
+
+[← Back to the README](../README.md)
+
+## Where This Is Headed
+
+This is the thinking behind why issues get raised the way they do on this repo. If a PR contradicts a point below, that's usually why it gets sent back — read this before proposing a design, not just before writing code.
+
+**1. FLN stays level-based, but the prerequisite structure is being redesigned as a DAG with clauses, not a tree.** A tree gives each level exactly one parent; the actual pedagogy has *alternative* minimal prerequisite sets (failing a level can mean missing that level's own content, *or* missing one of several different combinations of earlier levels). This is what lets two students with the same score be diagnosed differently. Code that assumes one-parent-per-level is encoding the old, wrong model. The concrete rule: a **hard prerequisite is AND** (all required), **multiple valid routes to the same concept are OR** (a real alternative pathway, not a hedge for uncertainty — e.g. multiplication via skip-counting OR via times-tables). Balvatika itself has almost no OR cases — most of its nodes are independent with no prerequisite edges at all — the OR case matters more from Class 1 onward. Backward-mapping depth (how far below a failed level to place a student on a wrong answer) follows a **half-split rule** from Knowledge Space Theory: move the student roughly halfway down the prerequisite chain below the failed level, proportional to chain length, not a fixed count or straight to the bottom. Not yet implemented — depends on the topological-sort work over the DAG.
+
+**2. The level number is a display label, not the canonical ID — treat it as one that can move.** The target model gives every concept an immutable internal ID; the 1–109 level number, the S-strand code, and the legacy 1–59 and 1–93 numbers are all versioned aliases of it, kept specifically so the numbering can be corrected by curriculum research without another storage migration. Today's code hasn't fully caught up to this (see [The Level Framework](curriculum.md#the-level-framework) — `questionBankId()` still bakes the level number directly into stored IDs), which is itself one of the things being migrated away from, not a pattern to extend.
+
+**3. Scoring and progression are deterministic and auditable; an LLM never silently decides them.** Gemini (or any model) can assist with generation, tagging, and explanations, but pass/fail/certification decisions run on deterministic rules, and a wrong answer that doesn't match a known misconception pattern stays "unclassified" until a human confirms it — the system never invents a diagnosis for a case it hasn't seen before.
+
+**4. Wrong answers are evidence to build the diagnostic model from, not a catalogue to hardcode up front.** The plan is deliberately vertical-slice-first: prove one 8–12 concept chain end-to-end with a human doing the diagnosis manually, collect real wrong-answer data from that, and only then automate classification — rather than authoring all 109 levels of content or inventing a full misconception catalogue speculatively before any real student has used it. If you're proposing to "finish" the level framework or the misconception model in one PR, check whether that's actually the current priority; it usually isn't.
+
+**5. Question authoring is being decoupled from the legacy generators.** See [`docs/question-authoring-and-assets.md`](question-authoring-and-assets.md) for the current intent-based authoring flow (PRs #428/#431) and where question/SVG content actually lives in the database — don't assume the old hardcoded generator logic is still the only path.
+
+**6. New code must be modular and plug-and-play, because the source of truth above is expected to keep changing.** If the Levels turn out to be wrong, or the prerequisite DAG gets revised, or a concept gets re-tagged, that should mean editing data/config in one place — not rebuilding or re-threading logic through the repository. Don't hardcode a level number, a prerequisite edge, or a misconception rule somewhere it can't be swapped independently of the rest of the system.
+
+**7. Stop designing around what the codebase already does.** Where the existing implementation and the intended pedagogy disagree, the pedagogy wins — the code is expected to change to match the design, not the other way around. Corollary: don't spend a review cycle defending existing code just because it's already there.
+
+If you're picking up level-framework, curriculum, or scoring/diagnosis work, check with a maintainer first — this area is mid-redesign and the source of truth is expected to keep changing.
