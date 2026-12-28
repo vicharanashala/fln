@@ -25,6 +25,7 @@ const { JWT_SECRET } = await import('../src/auth');
 const { CURRICULUM_MAPPING } = await import('../src/config/curriculumMap');
 const { registerStudentRoutes } = await import('../src/routes/students');
 const { registerNextPaperRoutes } = await import('../src/routes/nextPaper');
+const { registerDiagnosticBulkRoutes } = await import('../src/routes/diagnosticBulk');
 const { paperLevels } = await import('../src/services/nextPaper');
 const { applyResults } = await import('../src/services/pendingLevels');
 const { classLevelRange, spreadLevels } = await import('../src/services/classDiagnostic');
@@ -37,6 +38,7 @@ const app = express();
 app.use(express.json({ limit: '5mb' }));
 registerStudentRoutes(app);
 registerNextPaperRoutes(app);
+registerDiagnosticBulkRoutes(app);
 const server: http.Server = await new Promise(resolve => {
   const s = app.listen(0, '127.0.0.1', () => resolve(s as http.Server));
 });
@@ -352,6 +354,65 @@ test('next paper: submitting the same results again is still treated as a retry'
 });
 
 // ---- both routes
+
+// ---- scanning: the answer key and grading for papers made by the new buttons
+
+test('a multiple-choice question is stored the way grading expects: the option text, as a choice question', async () => {
+  const id = await child({ level: null, classGroup: 'Balvatika' });
+  await api('POST', `/api/students/${id}/class-diagnostic`, TEACHER, {});
+  const stored = (await dbStore.getStudentById(id))!.assignedDiagnosticQuestions!;
+  for (const q of stored) {
+    assert.equal(q.answer_type, 'choice', q.question_id);
+    assert.equal(q.choices!.length, 4);
+    assert.ok(q.choices!.includes(q.answer), 'the answer is one of the options, not a letter');
+    assert.equal(/^[A-D]$/.test(q.answer), false);
+    // The option kept is the one the layout's own key points at (its letter), not just any option.
+    const letter = q.layout!.answers[0];
+    assert.equal(q.answer, q.layout!.choices![letter.charCodeAt(0) - 65], `Q: ${q.question_id}`);
+  }
+});
+
+test('the scanner can read the answer key of a paper built by the new buttons', async () => {
+  const id = await child({ level: null, classGroup: 'Balvatika' });
+  const none = await api('GET', `/api/diagnostic/student/${id}/answer-key`, TEACHER);
+  assert.equal(none.status, 404, 'no paper yet: the existing endpoint finds no key');
+
+  await api('POST', `/api/students/${id}/class-diagnostic`, TEACHER, {});
+  const res = await api('GET', `/api/diagnostic/student/${id}/answer-key`, TEACHER);
+  assert.equal(res.status, 200, JSON.stringify(res.json).slice(0, 200));
+  assert.equal(res.json.questions.length, 5);
+  assert.deepEqual(res.json.questions.map((q: any) => q.question_id), ['Q1', 'Q2', 'Q3', 'Q4', 'Q5']);
+  assert.ok(res.json.questions.every((q: any) => typeof q.answer === 'string' && q.answer !== '' && q.question.length > 0), 'every row has its prompt and its right answer');
+  assert.ok(res.json.answerKey.every((q: any) => typeof q.answer === 'string' && q.answer !== ''));
+  assert.deepEqual(res.json.answerKey.map((q: any) => q.qid), ['Q1', 'Q2', 'Q3', 'Q4', 'Q5']);
+
+  assert.equal((await api('GET', `/api/diagnostic/student/${id}/answer-key`, null)).status, 401);
+  assert.equal((await api('GET', `/api/diagnostic/student/${id}/answer-key`, otherSchoolTeacher)).status, 403);
+});
+
+test('a child whose paper came from an older generator gets no key from this lookup', async () => {
+  const id = await child({ level: null, classGroup: 'Balvatika' });
+  await api('POST', `/api/students/${id}/class-diagnostic`, TEACHER, {});
+  // An older generator assigns questions without a paper id, which clears it.
+  await dbStore.assignDiagnosticPaperToStudent(id, [{ question_id: 'Q1', question: 'Old paper', answer: '3', answer_type: 'text', topic: 't', subtopic: '', difficulty: 'easy', source_level: 10 }] as any);
+  const res = await api('GET', `/api/diagnostic/student/${id}/answer-key`, TEACHER);
+  assert.equal(res.status, 404, 'the old paper has its own stored key; this lookup must not answer for it');
+});
+
+test('a scanned sheet for a new paper is graded right: the letter, the option text, and a wrong answer', async () => {
+  const id = await child({ level: null, classGroup: 'Balvatika' });
+  await api('POST', `/api/students/${id}/class-diagnostic`, TEACHER, {});
+  const stored = (await dbStore.getStudentById(id))!.assignedDiagnosticQuestions!;
+  const letterOf = (q: any) => 'ABCD'[q.choices.indexOf(q.answer)];
+  const wrongOf = (q: any) => q.choices.find((c: string) => c !== q.answer);
+
+  // Q1 by letter, Q2 by option text, Q3 wrong, Q4 blank, Q5 by letter.
+  const answers = { Q1: letterOf(stored[0]), Q2: stored[1].answer, Q3: wrongOf(stored[2]), Q4: '', Q5: letterOf(stored[4]) };
+  const res = await api('POST', `/api/students/${id}/diagnostic/submit`, TEACHER, { answers });
+  assert.equal(res.status, 200, JSON.stringify(res.json).slice(0, 300));
+  assert.equal(res.json.report.score, 3, 'Q1, Q2 and Q5 are right');
+  assert.deepEqual(res.json.report.failedLevels, [stored[2].source_level, stored[3].source_level].sort((a, b) => a - b));
+});
 
 test('who may build a paper: needs a login and access to the child', async () => {
   const id = await child({ level: 19, classGroup: 'Balvatika' });
