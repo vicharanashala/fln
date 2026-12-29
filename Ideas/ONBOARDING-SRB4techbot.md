@@ -47,7 +47,8 @@ This is a focused review of the repository and the areas related to my onboardin
   > tsc --noEmit
 
   > @fln/backend@0.0.0 lint
-  > tsc --noEmit```
+  > tsc --noEmit
+```
   
 
 ## 4. Gaps Observed in the Code
@@ -99,7 +100,7 @@ The items below reflect only the work completed so far during onboarding:
 
 ### Onboarding Document (`Ideas/ONBOARDING-SRB4techbot.md`)
 
-- Prepared and revised this onboarding summary covering the FLN domain, system workflow, current repository layout, verified gaps (incorporating feedback on `backend/src/answerMatching.ts`, `backend/src/misconceptionFingerprint.ts`, `backend/src/db.ts`, and `backend/src/routes/evaluation.ts`), and grounded ideas for issues #369, #384, and #383.
+- Prepared and revised this onboarding summary covering the FLN domain, system workflow, current repository layout, verified gaps (incorporating feedback on `backend/src/answerMatching.ts`, `backend/src/misconceptionFingerprint.ts`, `backend/src/evaluation.types.ts`, and `backend/src/routes/evaluation.ts`), and grounded ideas for issues #369, #384, and #383.
 - Submitted on branch `docs/onboarding-srb4techbot` in [PR #986](https://github.com/vicharanashala/fln/pull/986).
 
 ### Local Environment & Baseline Lint Verification
