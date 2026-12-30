@@ -67,12 +67,12 @@ This is a focused review of the repository and the areas related to my onboardin
 - **Why it matters:** Forcing sparse evidence into a mastery or remediation level in evaluation reports can mislead teachers about what a child actually knows.
 - **Status:** Open; targeted for my follow-up work on issue #384.
 
-### Gap 3: No deterministic positive report template for parents and teachers
+### Gap 3: Deterministic parent report exists separately, while `POST /api/evaluation/submit` still uses an AI narrative
 
-- **Where:** `backend/src/routes/evaluation.ts` (lines 621 and 683, where `narrative` is returned/populated directly from `evaluateAIWorksheet(...)` rather than a deterministic formatter).
-- **What:** There is no dedicated, deterministic template that converts verified concept evidence into a clear, encouraging, plain-language summary for parents and teachers. Currently, the report relies on the AI-generated `narrative` field returned by `evaluateAIWorksheet`.
-- **Why it matters:** Raw scores and error tags are hard for families and non-technical stakeholders to act on. A deterministic template keeps feedback consistent, positive, and strictly grounded in recorded evidence.
-- **Status:** Open; targeted for my follow-up work on issue #383.
+- **Where:** `backend/src/services/feedbackReport.ts`, `buildParentCopyData` in `frontend/src/utils/feedbackView.ts`, and the "Parent Copy" view in `StudentFeedbackTab.tsx` (merged on 22 Dec in PR #991 / #846), alongside `backend/src/routes/evaluation.ts` (lines 621 and 683, where `POST /api/evaluation/submit` still uses the AI-generated `evaluation.narrative`).
+- **What:** A deterministic, per-concept parent feedback report is now on `main` (PR #991). However, `POST /api/evaluation/submit` still populates `report.narrative` directly from `evaluateAIWorksheet(...)` rather than reusing or wiring into that deterministic feedback report.
+- **Why it matters:** Having the main evaluation submission path still rely on a free-form AI narrative means reports generated there can be inconsistent compared with the new deterministic "Parent Copy" view.
+- **Status:** Partially addressed by PR #991 (#846); remaining work on issue #383 covers aligning/connecting deterministic evidence-based reporting across the submission flow.
 
 ## 5. Ideas for the Project
 
@@ -88,11 +88,11 @@ This is a focused review of the repository and the areas related to my onboardin
 - **Why:** Avoids misclassifying students when items are skipped or unreadable after OCR.
 - **How:** Update the status union/enum, add a minimum-evidence guard before assigning a mastery verdict, and ensure downstream report formatting handles it neutrally (issue #384).
 
-### Idea 3: Build a deterministic strength-first report template
+### Idea 3: Reuse the existing deterministic feedback report in `POST /api/evaluation/submit`
 
-- **What:** Add a pure template function that formats deterministic concept evidence into a concise, positive parent/teacher report.
-- **Why:** Gives teachers and parents consistent, actionable feedback without relying on free-form AI generation.
-- **How:** Accept structured evidence (strengths, developing areas, and `'not enough evidence'` items from #384) and render neutral, supportive sections with no pass/fail labels, covered by unit tests for strong, mixed, and sparse profiles (issue #383).
+- **What:** Build on the deterministic per-concept report already merged in PR #991 (`backend/src/services/feedbackReport.ts`, `buildParentCopyData` in `frontend/src/utils/feedbackView.ts`, and `StudentFeedbackTab.tsx`) instead of creating a second template.
+- **Why:** Avoids duplicating reporting logic and keeps feedback consistent and strictly grounded in recorded evidence (including `'not enough evidence'` items from #384) across both views.
+- **How:** Reuse the deterministic formatter from `backend/src/services/feedbackReport.ts` where `POST /api/evaluation/submit` currently sets `report.narrative` (lines 621 and 683), backed by unit tests for strong, mixed, and sparse profiles (issue #383).
 
 ## 6. My Contributions
 
@@ -113,4 +113,5 @@ The items below reflect only the work completed so far during onboarding:
   > tsc --noEmit
 
   > @fln/backend@0.0.0 lint
-  > tsc --noEmit'''
+  > tsc --noEmit
+  ```
