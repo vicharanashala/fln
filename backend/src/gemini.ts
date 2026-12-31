@@ -1,6 +1,7 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { Question } from "./db";
 import { LEVEL_COUNT } from "./config/skillLevelMap";
+import { PRINTABLE_LEVEL_CAP } from './config/printableLevels';
 import { matchesChoiceLetter } from './answerMatching';
 
 // Valid Gemini model IDs, primary first then fallbacks (used by generateContentWithRetry).
@@ -500,7 +501,7 @@ Provide a clean narrative feedback summary.`;
   } else {
     // If they got all questions correct, place them at highest level + 1.
     const maxLevel = Math.max(...questions.map(q => q.source_level), 0);
-    recommendedLevel = Math.min(LEVEL_COUNT, maxLevel + 1);
+    recommendedLevel = Math.min(PRINTABLE_LEVEL_CAP, maxLevel + 1);
   }
 
   return {

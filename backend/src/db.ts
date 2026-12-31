@@ -1647,7 +1647,8 @@ export class DBStore {
     if (this.mongoDb) await this.mongoDb.collection('studentCycleLocks').deleteOne({ id });
     if (this.data) {
       this.data.studentCycleLocks = this.data.studentCycleLocks.filter(l => l.id !== id);
-      await this.save();
+      // With MongoDB the lock is already deleted; there is no data file to write.
+      if (!this.mongoDb) await this.save();
     }
   }
   async addGenerationWindow(window: WorksheetGenerationWindow) {

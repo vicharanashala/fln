@@ -13,7 +13,7 @@ import { runCertificationEligibility } from '../services/certificationRecords';
 import { invalidateFingerprintCache } from './misconceptions';
 import { assignStudentToArchetype } from '../studentArchetypeService';
 import { CURRICULUM_MAPPING } from '../config/curriculumMap';
-import { LEVEL_COUNT } from '../config/skillLevelMap';
+import { PRINTABLE_LEVEL_CAP } from '../config/printableLevels';
 import { directPrerequisites, describeConcept } from '../competencyPrerequisites';
 import { callVisionModel, visionProvider, visionModelName, visionLabel, visionEnvKey } from '../services/visionModel';
 import { analyzeScanQuality } from '../scanQuality';
@@ -733,7 +733,7 @@ export function registerEvaluationRoutes(app: express.Express) {
     await dbStore.updateStudent(student.id, {
       currentLevel: recommendedLevel,
       currentSubLevel: newSubLevel,
-      targetLevel: Math.min(LEVEL_COUNT, recommendedLevel + 1),
+      targetLevel: Math.min(PRINTABLE_LEVEL_CAP, recommendedLevel + 1),
       levelHistory
     });
 
@@ -1031,7 +1031,7 @@ export function registerEvaluationRoutes(app: express.Express) {
     // turning a score into a level.
     const classMatch = student.classGroup.match(/\d+/);
     const classNumber = classMatch ? parseInt(classMatch[0], 10) : 1;
-    const recommendedLevel = Math.max(1, Math.min(LEVEL_COUNT, (classNumber - 1) * 10 + Math.ceil(percentage / 10)));
+    const recommendedLevel = Math.max(1, Math.min(PRINTABLE_LEVEL_CAP, (classNumber - 1) * 10 + Math.ceil(percentage / 10)));
     const recommendedSubLevel = percentage >= 80 ? 0 : percentage >= 50 ? 1 : 2;
 
     const updatedReport = await dbStore.updateEvaluationReport(report.id, {
@@ -1076,7 +1076,7 @@ export function registerEvaluationRoutes(app: express.Express) {
       await dbStore.updateStudent(student.id, {
         currentLevel: recommendedLevel,
         currentSubLevel: recommendedSubLevel,
-        targetLevel: Math.min(LEVEL_COUNT, recommendedLevel + 1),
+        targetLevel: Math.min(PRINTABLE_LEVEL_CAP, recommendedLevel + 1),
         levelHistory,
       });
     }
