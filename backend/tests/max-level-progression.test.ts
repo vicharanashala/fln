@@ -6,13 +6,14 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Worksheet } from '../src/db';
 
-// Regression tests for #706: the hardcoded cap of 59 is replaced by LEVEL_COUNT.
+// Students are not moved above the highest level that worksheets exist for
+// (PRINTABLE_LEVEL_CAP). Lifting that cap is #706.
 //
-// Test 1: a Class 2 all-correct diagnostic places the student at level 70, not 59.
+// Test 1: a Class 2 all-correct diagnostic places the student at level 59, not 70.
 //         Route: POST /api/students/:id/diagnostic/submit
 //
 // Test 2: a student at level 59 who submits all-correct standard worksheet answers
-//         advances to level 60 via the real evaluation route.
+//         stays at level 59 via the real evaluation route.
 //         Route: POST /api/evaluation/submit
 //
 // Both tests use real HTTP routes with no mocks.
@@ -82,7 +83,7 @@ const diagQuestions = [
   diagQuestion(69, 'S5.10', '1/2'),
 ];
 
-test('#706 all-correct Class 2 diagnostic places student above level 59', async () => {
+test('all-correct Class 2 diagnostic places the student at the printable cap', async () => {
   const answers = Object.fromEntries(diagQuestions.map(q => [q.question_id, q.answer]));
 
   const response = await fetch(`${baseUrl}/api/students/${studentId}/diagnostic/submit`, {
@@ -93,21 +94,21 @@ test('#706 all-correct Class 2 diagnostic places student above level 59', async 
   assert.equal(response.status, 200, 'diagnostic/submit returned non-200');
   const body = await response.json() as any;
 
-  // Highest assessed level is 69; placement must be 70, not capped at 59.
-  assert.equal(body.report.recommendedLevel, 70,
-    `expected recommendedLevel 70, got ${body.report.recommendedLevel} — cap not removed`);
+  // Highest assessed level is 69, but there are no worksheets above 59.
+  assert.equal(body.report.recommendedLevel, 59,
+    `expected recommendedLevel 59, got ${body.report.recommendedLevel}`);
   assert.equal(body.report.score, diagQuestions.length, 'all questions should score correct');
 
   const students = await dbStore.getStudents();
   const student = students.find(s => s.id === studentId);
   assert.ok(student, 'student not found in db');
-  assert.equal(student!.currentLevel, 70,
-    `expected currentLevel 70, got ${student!.currentLevel}`);
-  assert.equal(student!.targetLevel, 71,
-    `expected targetLevel 71, got ${student!.targetLevel}`);
+  assert.equal(student!.currentLevel, 59,
+    `expected currentLevel 59, got ${student!.currentLevel}`);
+  assert.equal(student!.targetLevel, 59,
+    `expected targetLevel 59, got ${student!.targetLevel}`);
 });
 
-test('#706 student at level 59 who submits all-correct standard worksheet advances to 60', async () => {
+test('student at level 59 who submits an all-correct worksheet stays at 59', async () => {
   // Reset student to level 59 (test 1 may have left them at 70).
   await dbStore.updateStudent(studentId, { currentLevel: 59, currentSubLevel: 0 });
 
@@ -150,14 +151,13 @@ test('#706 student at level 59 who submits all-correct standard worksheet advanc
   assert.equal(response.status, 200, 'evaluation/submit returned non-200');
   const body = await response.json() as any;
 
-  // 2/2 correct at level 59 → 100% ≥ 80% → calculateStandardAdvancement must
-  // yield newLevel = Math.min(LEVEL_COUNT, 59+1) = 60, not capped at 59.
-  assert.equal(body.report.recommendedLevel, 60,
-    `expected recommendedLevel 60, got ${body.report.recommendedLevel} — cap not removed`);
+  // 2/2 correct at level 59 would advance to 60, which cannot be printed yet.
+  assert.equal(body.report.recommendedLevel, 59,
+    `expected recommendedLevel 59, got ${body.report.recommendedLevel}`);
 
   const students = await dbStore.getStudents();
   const student = students.find(s => s.id === studentId);
   assert.ok(student, 'student not found in db');
-  assert.equal(student!.currentLevel, 60,
-    `expected currentLevel 60, got ${student!.currentLevel}`);
+  assert.equal(student!.currentLevel, 59,
+    `expected currentLevel 59, got ${student!.currentLevel}`);
 });

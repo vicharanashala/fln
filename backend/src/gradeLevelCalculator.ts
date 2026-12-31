@@ -11,7 +11,7 @@
  * Gemini evaluates the student's answers.
  * This module determines the resulting FLN level/sub-level.
  */
-import { LEVEL_COUNT } from './config/skillLevelMap';
+import { PRINTABLE_LEVEL_CAP } from './config/printableLevels';
 
 export interface AdvancementResult {
   newLevel: number;
@@ -36,7 +36,7 @@ export interface EvaluatedQuestion {
  * - some questions wrong  -> Easier (1)
  * - all questions wrong   -> Remedial (2)
  *
- * The level is capped at LEVEL_COUNT (the highest curriculum level).
+ * The level is capped at PRINTABLE_LEVEL_CAP (the highest printable level).
  */
 export function calculateStandardAdvancement(
   currentLevel: number,
@@ -60,7 +60,7 @@ export function calculateStandardAdvancement(
   let newLevel = currentLevel;
 
   if (score >= 0.8) {
-    newLevel = Math.min(LEVEL_COUNT, currentLevel + 1);
+    newLevel = Math.min(PRINTABLE_LEVEL_CAP, currentLevel + 1);
   }
 
   let newSubLevel: number;

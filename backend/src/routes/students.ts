@@ -20,6 +20,7 @@ import { recordLevelResults } from '../services/pendingLevels';
 // here under its original name so this file's own call site doesn't change.
 import { computeRootCauseAnalysis as readPipelineDetail } from '../rootCauseAnalysis';
 import { LEVEL_COUNT } from '../config/skillLevelMap';
+import { PRINTABLE_LEVEL_CAP } from '../config/printableLevels';
 import { buildFeedbackReport, FeedbackScopeError } from '../services/feedbackReport';
 
 // ─── Response hygiene ───────────────────────────────────────────────────────
@@ -944,7 +945,7 @@ export function registerStudentRoutes(app: express.Express) {
     } else {
       // Genuinely all correct: advance one past the hardest level assessed.
       const maxLevel = Math.max(0, ...assessedLevels);
-      recommendedLevel = Math.min(LEVEL_COUNT, maxLevel + 1);
+      recommendedLevel = Math.min(PRINTABLE_LEVEL_CAP, maxLevel + 1);
       // Skip levels an earlier diagnostic already showed the child knows; stop at the
       // next level that failed or was never checked.
       recommendedLevel = await levelAfterPass(student.id, recommendedLevel, new Date().toISOString());
@@ -992,7 +993,7 @@ export function registerStudentRoutes(app: express.Express) {
         '3. Continue routine class participation and worksheet drills.',
         '',
         'MEDIUM-TERM (Next month):',
-        `- Target next milestone: Level ${Math.min(LEVEL_COUNT, recommendedLevel + 1)}.`,
+        `- Target next milestone: Level ${Math.min(PRINTABLE_LEVEL_CAP, recommendedLevel + 1)}.`,
         '',
         'The student demonstrated mastery in this attempt. No prerequisite remediation is required.',
         '',
@@ -1073,7 +1074,7 @@ export function registerStudentRoutes(app: express.Express) {
     await dbStore.updateStudent(student.id, {
       currentLevel: recommendedLevel,
       currentSubLevel: subLevel,
-      targetLevel: Math.min(LEVEL_COUNT, recommendedLevel + 1),
+      targetLevel: Math.min(PRINTABLE_LEVEL_CAP, recommendedLevel + 1),
       levelHistory
     });
 
@@ -1164,7 +1165,7 @@ export function registerStudentRoutes(app: express.Express) {
         '3. Continue routine class participation and worksheet drills.',
         '',
         'MEDIUM-TERM (Next month):',
-        `- Target next milestone: Level ${Math.min(LEVEL_COUNT, recommendedLevel + 1)}.`,
+        `- Target next milestone: Level ${Math.min(PRINTABLE_LEVEL_CAP, recommendedLevel + 1)}.`,
         '',
         'The student demonstrated mastery in this attempt. No prerequisite remediation is required.',
         '',
@@ -1295,7 +1296,7 @@ export function registerStudentRoutes(app: express.Express) {
         }
         if (failedFlnLevels.length > 0) {
           demonstratedLevel = Math.min(...failedFlnLevels);
-          nextDemonstratedLevel = Math.min(LEVEL_COUNT, demonstratedLevel + 1);
+          nextDemonstratedLevel = Math.min(PRINTABLE_LEVEL_CAP, demonstratedLevel + 1);
         }
       }
       const currentCfg = CURRICULUM_MAPPING[demonstratedLevel];

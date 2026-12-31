@@ -1,3 +1,4 @@
+import { PRINTABLE_LEVEL_CAP } from '../config/printableLevels';
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
@@ -853,10 +854,12 @@ export function registerWorksheetRoutes(app: express.Express) {
         try { await dbStore.removeStudentCycleLock(writtenLockId); }
         catch (rollbackErr) { console.error('Lock rollback failed:', rollbackErr); }
       }
-      if (err.name === 'UnknownLevelError') {
+      // The template error arrives as a plain Error with its name inside the message.
+      if (String(err?.message).includes('UnknownLevelError')) {
+        const level = String(err.message).match(/Unknown level id (\d+)/)?.[1] ?? 'this';
         return res.status(422).json({
           success: false,
-          error: `Worksheet templates for level ${err.levelId ?? 'unknown'} are not yet available. The worksheet template library currently covers levels 1–59. This is tracked in the 59→109 template migration.`,
+          error: `Worksheet templates for level ${level} are not ready yet. This button can print levels 1 to ${PRINTABLE_LEVEL_CAP} only.`,
         });
       }
       res.status(500).json({ success: false, error: err.message });
