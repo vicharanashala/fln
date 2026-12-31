@@ -93,7 +93,8 @@
     "test:seed-balvatika": "tsx --test tests/seed-balvatika-assessment-mode.test.ts",
     "test:ocr-response-review": "tsx --test src/services/scanExtraction.test.ts",
     "test:certification-role-access": "tsx --test tests/certification-role-access.test.ts",
-    "test:feedback-report": "tsx --test tests/feedback-report.test.ts"
+    "test:feedback-report": "tsx --test tests/feedback-report.test.ts",
+    "test:body-limits": "tsx --test tests/body-size-limits.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
