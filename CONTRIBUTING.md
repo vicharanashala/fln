@@ -72,7 +72,7 @@ In a second terminal, create your login, once. Use at least 8 characters with a 
 ```bash
 export MONGODB_URI=mongodb://127.0.0.1:27017
 export MONGODB_DB=fln_v2_local
-read -rsp "Password: " NEW_SUPERADMIN_PASSWORD && export NEW_SUPERADMIN_PASSWORD
+printf "Password: "; read -rs NEW_SUPERADMIN_PASSWORD; echo; export NEW_SUPERADMIN_PASSWORD
 npx tsx apps/api/scripts/create-superadmin.ts you@example.org "Your Name"
 unset NEW_SUPERADMIN_PASSWORD
 ```
@@ -163,7 +163,7 @@ This is a hard rule: a change to one feature must not break another. Each part o
 | `apps/web/src/screens` | one screen each | shared web files, packages |
 
 - **A new feature gets its own folder**, `src/features/<name>/` in its app, with one public entry file, `index.ts` or `index.tsx`. Other code imports that file only, never a file deeper in the folder.
-- **Write each rule and fixed list once** and use it everywhere. Do not add a second copy. Reviewers check this, because the module check cannot see copies.
+- **Write each rule and fixed list once** and use it everywhere. Do not add a second copy. Reviewers check this. A module check is coming later (task P1-14), and it will not be able to see copies.
 - **Moving code must not change what the app does.** Keep the existing tests unchanged unless they import a name that moved.
 - **Features never import from each other.** If two need the same code, move it to `packages/` or a shared folder.
 - **The web app and the API never import from each other.** They talk only through `/api`.
@@ -243,7 +243,7 @@ The description names the board task as `Task: P2-06`, with your task's id. Say 
 
 1. Wait for the green `check` on the pull request. If it is red, fix it with a new commit and push again.
 2. Ask Jinal mam for a review. Only Jinal mam merges, and only Jinal mam deploys. Contributors never run commands on a server.
-3. After every merge the whole pipeline runs again: check, build, start on a fresh database, call the main routes. If anything turns red, fix that before starting new work.
+3. After every merge `npm run check` runs again. Building, starting on a fresh database and calling the main routes will be added later (task P1-08). If anything turns red, fix that before starting new work.
 
 A task is done when its "done when" sentence is true and its pull request is merged. Only Jinal mam edits the board. Do not tick a task yourself: say it is done in your daily update, and she ticks it.
 
