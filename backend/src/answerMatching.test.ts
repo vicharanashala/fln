@@ -9,8 +9,13 @@
  * grader must accept, and genuine errors it must NOT quietly forgive.
  */
 import assert from 'node:assert';
-import { normalizeAnswer, answersMatch } from './answerMatching';
-
+import {
+  normalizeAnswer,
+  answersMatch,
+  matchesChoiceLetter,
+  validateAnswerSpec,
+  matchesAnswerSpec,
+} from './answerMatching';
 let passed = 0;
 let failed = 0;
 
@@ -80,6 +85,78 @@ test('does not reorder blanks', () => no('3,2', '2,3'));
 console.log('\nnon-numeric strings are not coerced');
 test('units are not stripped', () => no('7cm', '7'));
 test('exponent notation is not treated as a number', () => no('1e3', '1000'));
+
+console.log('\nmatchesChoiceLetter');
+const mcq = { answer: '9', choices: ['12', '9', '14', '7'], answer_type: 'choice' };
+test('matches uppercase, lowercase, punctuated, and parenthesized choice letters', () => {
+  assert.strictEqual(matchesChoiceLetter('B', mcq), true);
+  assert.strictEqual(matchesChoiceLetter('b.', mcq), true);
+  assert.strictEqual(matchesChoiceLetter('(B)', mcq), true);
+  assert.strictEqual(matchesChoiceLetter('b)', mcq), true);
+});
+test('rejects wrong choice letter', () => {
+  assert.strictEqual(matchesChoiceLetter('A', mcq), false);
+  assert.strictEqual(matchesChoiceLetter('E', mcq), false);
+});
+test('returns false for non-choice questions', () => {
+  assert.strictEqual(matchesChoiceLetter('B', { answer: '9', choices: ['12', '9'], answer_type: 'text' }), false);
+});
+
+console.log('\nvalidateAnswerSpec');
+test('accepts a valid normalized-text spec with equivalents', () => {
+  const res = validateAnswerSpec({
+    answer: '12',
+    acceptedEquivalents: ['twelve', '12.0'],
+  });
+  assert.strictEqual(res.valid, true);
+  assert.deepStrictEqual(res.errors, []);
+});
+test('rejects blank canonical answer', () => {
+  const res = validateAnswerSpec({ answer: '   ' });
+  assert.strictEqual(res.valid, false);
+  assert.ok(res.errors.length > 0);
+});
+test('rejects empty or duplicate accepted equivalents', () => {
+  const emptyRes = validateAnswerSpec({ answer: '7', acceptedEquivalents: ['  '] });
+  assert.strictEqual(emptyRes.valid, false);
+  const dupRes = validateAnswerSpec({ answer: '7', acceptedEquivalents: ['7.', 'seven', 'Seven'] });
+  assert.strictEqual(dupRes.valid, false);
+  assert.strictEqual(dupRes.errors.length, 2);
+});
+test('accepts a valid multiple-choice spec', () => {
+  const res = validateAnswerSpec({
+    answer: '9',
+    choices: ['12', '9', '14', '7'],
+    answer_type: 'choice',
+  });
+  assert.strictEqual(res.valid, true);
+});
+test('rejects choice spec with missing, duplicate, or unmatched choices', () => {
+  assert.strictEqual(validateAnswerSpec({ answer: '9', answer_type: 'choice', choices: [] }).valid, false);
+  assert.strictEqual(validateAnswerSpec({ answer: '9', answer_type: 'choice', choices: ['9', '9.'] }).valid, false);
+  assert.strictEqual(validateAnswerSpec({ answer: '9', answer_type: 'choice', choices: ['1', '2'] }).valid, false);
+});
+
+console.log('\nmatchesAnswerSpec');
+test('matches canonical answer and accepted equivalents', () => {
+  const spec = { answer: '12', acceptedEquivalents: ['twelve'] };
+  assert.strictEqual(matchesAnswerSpec('12', spec), true);
+  assert.strictEqual(matchesAnswerSpec('012', spec), true);
+  assert.strictEqual(matchesAnswerSpec('Twelve.', spec), true);
+  assert.strictEqual(matchesAnswerSpec('13', spec), false);
+  assert.strictEqual(matchesAnswerSpec('', spec), false);
+});
+test('matches choice letter when pointing to canonical or equivalent answer', () => {
+  const spec = {
+    answer: '12',
+    acceptedEquivalents: ['twelve'],
+    choices: ['9', 'twelve', '14', '7'],
+    answer_type: 'choice',
+  };
+  assert.strictEqual(matchesAnswerSpec('B', spec), true);
+  assert.strictEqual(matchesAnswerSpec('(b)', spec), true);
+  assert.strictEqual(matchesAnswerSpec('A', spec), false);
+});
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
 if (failed > 0) process.exit(1);

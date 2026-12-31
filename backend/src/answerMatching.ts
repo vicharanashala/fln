@@ -98,3 +98,127 @@ export function matchesChoiceLetter(submitted: unknown, question: ChoiceQuestion
   const picked = question.choices[m[1].charCodeAt(0) - 97];
   return picked !== undefined && answersMatch(picked, question.answer);
 }
+/**
+ * Answer specification for deterministic normalized-text and multiple-choice
+ * validation, including accepted equivalent forms per question.
+ *
+ * Extends ChoiceQuestion so existing callers remain compatible.
+ */
+export interface AnswerSpec extends ChoiceQuestion {
+  /** Optional equivalent forms accepted as correct (e.g. ["twelve", "12"]). */
+  acceptedEquivalents?: string[];
+}
+
+export interface AnswerSpecValidationResult {
+  valid: boolean;
+  errors: string[];
+}
+
+/**
+ * Validates that a question's answer specification is well-formed before
+ * deterministic scoring runs.
+ *
+ * Rules:
+ * - `answer` must be non-empty after normalization.
+ * - Any entry in `acceptedEquivalents` must be non-empty after normalization
+ *   and must not duplicate `answer` or an earlier equivalent.
+ * - When `answer_type === 'choice'`, `choices` must be a non-empty array of
+ *   non-empty strings, have no normalized duplicates, and contain at least one
+ *   option matching `answer` (or an accepted equivalent).
+ */
+export function validateAnswerSpec(spec: AnswerSpec): AnswerSpecValidationResult {
+  const errors: string[] = [];
+
+  const canonical = normalizeAnswer(spec.answer);
+  if (canonical === '') {
+    errors.push('Canonical answer must be non-empty.');
+  }
+
+  const seenAccepted = new Set<string>();
+  if (canonical !== '') {
+    seenAccepted.add(canonical);
+  }
+
+  if (spec.acceptedEquivalents !== undefined) {
+    if (!Array.isArray(spec.acceptedEquivalents)) {
+      errors.push('acceptedEquivalents must be an array of strings.');
+    } else {
+      for (let i = 0; i < spec.acceptedEquivalents.length; i++) {
+        const eq = normalizeAnswer(spec.acceptedEquivalents[i]);
+        if (eq === '') {
+          errors.push(`acceptedEquivalents[${i}] must be non-empty.`);
+        } else if (seenAccepted.has(eq)) {
+          errors.push(`acceptedEquivalents[${i}] duplicates an existing accepted answer: "${eq}".`);
+        } else {
+          seenAccepted.add(eq);
+        }
+      }
+    }
+  }
+
+  if (spec.answer_type === 'choice') {
+    if (!Array.isArray(spec.choices) || spec.choices.length === 0) {
+      errors.push('Choice questions must provide a non-empty choices array.');
+    } else {
+      const seenChoices = new Set<string>();
+      let matchesAnyAccepted = false;
+
+      for (let i = 0; i < spec.choices.length; i++) {
+        const opt = normalizeAnswer(spec.choices[i]);
+        if (opt === '') {
+          errors.push(`choices[${i}] must be non-empty.`);
+          continue;
+        }
+        if (seenChoices.has(opt)) {
+          errors.push(`choices[${i}] duplicates an earlier choice: "${opt}".`);
+        } else {
+          seenChoices.add(opt);
+        }
+
+        if (canonical !== '' && answersMatch(spec.choices[i], spec.answer)) {
+          matchesAnyAccepted = true;
+        } else if (
+          Array.isArray(spec.acceptedEquivalents) &&
+          spec.acceptedEquivalents.some((eq) => normalizeAnswer(eq) !== '' && answersMatch(spec.choices[i], eq))
+        ) {
+          matchesAnyAccepted = true;
+        }
+      }
+
+      if (canonical !== '' && !matchesAnyAccepted) {
+        errors.push('Choice questions must include the canonical answer (or an accepted equivalent) in choices.');
+      }
+    }
+  }
+
+  return { valid: errors.length === 0, errors };
+}
+
+/**
+ * Checks whether a submitted answer matches an AnswerSpec via:
+ * 1. Canonical answer match (`answersMatch`).
+ * 2. Any accepted equivalent form (`answersMatch`).
+ * 3. Choice letter match (`matchesChoiceLetter`) for choice questions.
+ */
+export function matchesAnswerSpec(submitted: unknown, spec: AnswerSpec): boolean {
+  if (normalizeAnswer(submitted) === '') return false;
+
+  if (answersMatch(submitted, spec.answer)) return true;
+
+  if (Array.isArray(spec.acceptedEquivalents)) {
+    for (const eq of spec.acceptedEquivalents) {
+      if (answersMatch(submitted, eq)) return true;
+    }
+  }
+
+  if (spec.answer_type === 'choice') {
+    if (matchesChoiceLetter(submitted, spec)) return true;
+    if (Array.isArray(spec.acceptedEquivalents)) {
+      for (const eq of spec.acceptedEquivalents) {
+        if (matchesChoiceLetter(submitted, { ...spec, answer: eq })) return true;
+      }
+    }
+  }
+
+  return false;
+}
