@@ -3,7 +3,8 @@ import express from 'express';
 // Per-path body-size limits. Each cap is set to the minimum that covers the
 // actual payload:
 //   - ICR scan/import routes: base64-encoded images/PDFs can reach ~24 MB raw
-//   - scan-tests: the route itself enforces MAX_BODY_BYTES ≈ 24 MB, so cap there
+//   - scan-tests: the route enforces MAX_BODY_BYTES (about 24.1 MiB), so allow 25mb
+//   - diagnostic-papers: the route allows 2,000,000 bytes, so allow 3mb
 //   - everything else: 1mb default
 export const BODY_LIMIT_MAP: Record<string, string> = {
   '/api/icr/check-quality': '100mb',
@@ -11,7 +12,8 @@ export const BODY_LIMIT_MAP: Record<string, string> = {
   '/api/icr/evaluate-bulk': '100mb',
   '/api/students/bulk-import': '100mb',
   '/api/question-templates/import': '100mb',
-  '/api/scan-tests': '24mb',
+  '/api/scan-tests': '25mb',
+  '/api/diagnostic-papers': '3mb',
 };
 
 const DEFAULT_LIMIT = '1mb';

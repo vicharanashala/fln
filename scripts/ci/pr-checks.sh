@@ -99,19 +99,24 @@ run_backend_tests() {
   # not node:test) and must be added explicitly below if safe to run in CI.
   #
   # All .ts files are passed to a single `npx tsx --test` invocation so tsx
-  # pays its startup cost once; .cjs files are run with node individually.
+  # pays its startup cost once; .cjs files are run one at a time, also with tsx,
+  # because some of them require() TypeScript sources, which Node 20 cannot load.
   # Each file still runs in its own subprocess — node:test spawns child
   # processes when multiple files are passed to --test (confirmed empirically).
-  local ts_args=()
+  local ts_args=() found
+  # A discovery script that fails, or finds nothing, must fail the check:
+  # otherwise no test runs and the check still reports success.
+  found=$(bash "$ROOT/scripts/ci/test-discovery.sh") || { echo "FAILED: test discovery"; return 1; }
+  [ -n "$found" ] || { echo "FAILED: test discovery found no files"; return 1; }
   while IFS= read -r f; do
     case "$f" in
       *.cjs)
         printf -- '--- backend %s\n' "$f"
-        node "$f" || { echo "FAILED: $f"; rc=1; } ;;
+        npx tsx "$f" || { echo "FAILED: $f"; rc=1; } ;;
       *)
         ts_args+=("$f") ;;
     esac
-  done < <(bash "$ROOT/scripts/ci/test-discovery.sh")
+  done <<< "$found"
   if [ ${#ts_args[@]} -gt 0 ]; then
     printf -- '--- backend tsx --test (%d ts/check files)\n' "${#ts_args[@]}"
     npx tsx --test --test-concurrency=1 "${ts_args[@]}" || { echo "FAILED: tsx --test"; rc=1; }

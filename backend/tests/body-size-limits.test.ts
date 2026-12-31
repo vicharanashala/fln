@@ -33,6 +33,9 @@ function buildApp() {
   app.post('/api/scan-tests', (req, res) =>
     res.status(200).json({ ok: true, fields: Object.keys(req.body ?? {}) }));
 
+  app.post('/api/diagnostic-papers', (req, res) =>
+    res.status(200).json({ ok: true, fields: Object.keys(req.body ?? {}) }));
+
   // Returns 400 when `templates` array is absent — 400 means body-parser accepted
   // the payload and route validation ran; 413 would mean the parser rejected it.
   app.post('/api/question-templates/import', (req, res) => {
@@ -132,7 +135,7 @@ describe('body-size-limits', () => {
   });
 
   it('1.9 MB body to /api/scan-tests → 200 and body fields reached the handler', async () => {
-    // scanTests.ts caps at MAX_BODY_BYTES ≈ 24 MB; BODY_LIMIT_MAP sets 24mb here
+    // scanTests.ts caps at MAX_BODY_BYTES (about 24.1 MiB); BODY_LIMIT_MAP sets 25mb here
     const payload = JSON.stringify({ files: ['A'.repeat(1.9 * 1024 * 1024)] });
     const { status, json } = await post(buildApp(), '/api/scan-tests', payload);
     assert.equal(status, 200);
@@ -147,6 +150,23 @@ describe('body-size-limits', () => {
     assert.equal(status, 400, 'Expected 400 (route validation), not 413 (body-parser rejection)');
   });
 
+  // --- the parser must not refuse a body that the route itself would accept ---
+  it('paper just under the 2,000,000 byte route cap reaches /api/diagnostic-papers', async () => {
+    const payload = JSON.stringify({ questions: 'x'.repeat(1_999_000) });
+    const { status } = await post(buildApp(), '/api/diagnostic-papers', payload);
+    assert.equal(status, 200);
+  });
+
+  it('largest scan test upload (18 MiB of files as base64) reaches /api/scan-tests', async () => {
+    // Same formula as MAX_BODY_BYTES in src/routes/scanTests.ts
+    const routeCap = Math.ceil((18 * 1024 * 1024 * 4) / 3) + 100_000;
+    const wrapper = JSON.stringify({ files: '' }).length;
+    const payload = JSON.stringify({ files: 'A'.repeat(routeCap - wrapper) });
+    assert.equal(Buffer.byteLength(payload), routeCap);
+    const { status } = await post(buildApp(), '/api/scan-tests', payload);
+    assert.equal(status, 200);
+  });
+
   // --- BODY_LIMIT_MAP coverage: every configured path resolves to its own limit ---
   it('BODY_LIMIT_MAP contains all expected paths with correct limits', () => {
     assert.equal(BODY_LIMIT_MAP['/api/icr/check-quality'], '100mb');
@@ -154,6 +174,7 @@ describe('body-size-limits', () => {
     assert.equal(BODY_LIMIT_MAP['/api/icr/evaluate-bulk'], '100mb');
     assert.equal(BODY_LIMIT_MAP['/api/students/bulk-import'], '100mb');
     assert.equal(BODY_LIMIT_MAP['/api/question-templates/import'], '100mb');
-    assert.equal(BODY_LIMIT_MAP['/api/scan-tests'], '24mb');
+    assert.equal(BODY_LIMIT_MAP['/api/scan-tests'], '25mb');
+    assert.equal(BODY_LIMIT_MAP['/api/diagnostic-papers'], '3mb');
   });
 });
