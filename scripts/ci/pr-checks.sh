@@ -99,7 +99,8 @@ run_backend_tests() {
   # not node:test) and must be added explicitly below if safe to run in CI.
   #
   # All .ts files are passed to a single `npx tsx --test` invocation so tsx
-  # pays its startup cost once; .cjs files are run with node individually.
+  # pays its startup cost once; .cjs files are run one at a time, also with tsx,
+  # because some of them require() TypeScript sources, which Node 20 cannot load.
   # Each file still runs in its own subprocess — node:test spawns child
   # processes when multiple files are passed to --test (confirmed empirically).
   local ts_args=() found
@@ -111,7 +112,7 @@ run_backend_tests() {
     case "$f" in
       *.cjs)
         printf -- '--- backend %s\n' "$f"
-        node "$f" || { echo "FAILED: $f"; rc=1; } ;;
+        npx tsx "$f" || { echo "FAILED: $f"; rc=1; } ;;
       *)
         ts_args+=("$f") ;;
     esac
