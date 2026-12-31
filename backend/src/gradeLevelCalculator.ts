@@ -11,6 +11,7 @@
  * Gemini evaluates the student's answers.
  * This module determines the resulting FLN level/sub-level.
  */
+import { LEVEL_COUNT } from './config/skillLevelMap';
 
 export interface AdvancementResult {
   newLevel: number;
@@ -35,7 +36,7 @@ export interface EvaluatedQuestion {
  * - some questions wrong  -> Easier (1)
  * - all questions wrong   -> Remedial (2)
  *
- * The level is capped at 59, matching the existing progression logic.
+ * The level is capped at LEVEL_COUNT (the highest curriculum level).
  */
 export function calculateStandardAdvancement(
   currentLevel: number,
@@ -59,7 +60,7 @@ export function calculateStandardAdvancement(
   let newLevel = currentLevel;
 
   if (score >= 0.8) {
-    newLevel = Math.min(59, currentLevel + 1);
+    newLevel = Math.min(LEVEL_COUNT, currentLevel + 1);
   }
 
   let newSubLevel: number;

@@ -50,6 +50,7 @@
     "test:readiness-band": "tsx src/__checks__/readyForClass1Band.check.ts",
     "test:balvatika-stage": "tsx --test src/config/curriculumMap.test.ts",
     "test:choice-error-tags": "tsx --test tests/choice-error-tags.test.ts",
+    "test:max-level": "tsx --test tests/max-level-progression.test.ts",
     "test:concept-mastery": "tsx --test tests/concept-mastery-diagnostic.test.ts",
     "test:analytics-scoping": "tsx --test tests/analytics-scoping.test.ts",
     "test:error-tags": "tsx src/__checks__/errorTags.check.ts",
