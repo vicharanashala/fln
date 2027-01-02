@@ -32,14 +32,14 @@ FLN is a comprehensive, personalized assessment platform built around a 109-leve
 - **Question Templates:** Stored questions mapped to specific levels with assessment modes (written/observed/both)
 - **Worksheets:** Auto-generated, personalized question papers based on student's current level
 - **Assessments:** Results from completed worksheets, evaluated automatically via AI
-- **Certifications:** Issued when students clear the FLN benchmark for their grade
+- **Certifications:** Certification records and eligibility rules exist, but no certificate is issued until #838 supplies concept-level evidence; eligibility is only re-evaluated on End-of-year worksheets
 
 **Data Flow:**
 1. Teacher generates a question paper (standard for new classes, personalized for profiled students)
 2. Paper is printed and distributed
 3. Students complete the assessment on paper
 4. Teacher scans completed sheets via phone/scanner
-5. System reads scanned sheets using Gemma 4 (ollama-gemma4); the written-answer submission path (`/api/evaluation/submit`) uses Gemini
+5. System reads scanned sheets using Gemma 4 (default: Ollama with `gemma4:cloud`; set `VISION_PROVIDER=google` for Google API with `gemma-4-31b-it`); the written-answer submission path (`/api/evaluation/submit`) uses Gemini
 6. Result: Pass → student advances (no certificate is issued yet — `runCertificationEligibility` is called without concept-level evidence, so no certificate is created until issue #838 is done); Fail → FLN level diagnosis + scheduled re-assessment at appropriate level
 7. Cycle repeats with increasingly personalized worksheets until student clears grade-level qualifier
 
@@ -52,7 +52,7 @@ The system is built as a monorepo with frontend (React), backend (Node/Express),
 ### Tech Stack
 - **Frontend:** React 19 + Vite + Tailwind CSS (port 5173)
 - **Backend:** Node.js + Express + TypeScript, native MongoDB driver (not Mongoose), JSON file fallback for local dev (port 3000)
-- **AI Services:** Python evaluation/OCR pipeline; scanned sheets are read by Gemma 4 (ollama-gemma4); Gemini handles written-answer evaluation (`/api/evaluation/submit`)
+- **AI Services:** Python evaluation/OCR pipeline; scanned sheets are read by Gemma 4 (default: Ollama with `gemma4:cloud`; set `VISION_PROVIDER=google` for Google API with `gemma-4-31b-it`); Gemini handles written-answer evaluation (`/api/evaluation/submit`)
 - **Database:** MongoDB (with JSON fallback for development)
 - **Authentication:** JWT-based with bcrypt password hashing, role-based access control
 
@@ -81,7 +81,7 @@ The system is built as a monorepo with frontend (React), backend (Node/Express),
 **OMR & Evaluation:**
 - Scan upload functionality (phone/scanner)
 - Python AI evaluation pipeline (`ai-services/`)
-- Gemma 4 (ollama-gemma4) for scan/OCR evaluation; Gemini for written-answer evaluation (`/api/evaluation/submit`)
+- Gemma 4 for scan/OCR evaluation (default: Ollama with `gemma4:cloud`; set `VISION_PROVIDER=google` for Google API with `gemma-4-31b-it`); Gemini for written-answer evaluation (`/api/evaluation/submit`)
 - ICR (Intelligent Character Recognition) quality checks
 - Bulk scan evaluation support
 
@@ -95,7 +95,7 @@ The system is built as a monorepo with frontend (React), backend (Node/Express),
 **Analytics & Reporting:**
 - Student progress analytics
 - Class-level performance metrics
-- Hierarchical data rollup (school → block → district → state → national)
+- Hierarchical data rollup (school → block → district → admin (state level))
 - Certification tracking
 
 **Data Security:**
@@ -114,7 +114,7 @@ The system is built as a monorepo with frontend (React), backend (Node/Express),
 ### **Gap 1: Hardcoded Level Cap — Issue #706 (PR #1008 merged; issue still open)**
 - **Where:** `backend/src/routes/students.ts` (lines 948, 996, 1077, 1168, 1299), `backend/src/routes/evaluation.ts` (lines 736, 1034, 1079), `backend/src/gemini.ts` (line 504), `backend/src/gradeLevelCalculator.ts` (line 63)
 - **What:** Student progression was capped at level 59 using hardcoded `Math.min(59, calculatedLevel)` throughout the backend, despite the curriculum expanding to 109 levels
-- **Why it matters:** Class 2+ students (levels 60-109) who scored perfectly on diagnostics were incorrectly placed at level 59 instead of advancing properly. Levels 60–109 are 50 of 109 levels, about 46% of the curriculum. `backend/src/config/printableLevels.ts` now sets `PRINTABLE_LEVEL_CAP = 59` deliberately until the level 60+ templates are ready, so progression is capped again on purpose at the printable boundary.
+- **Why it matters:** Class 2+ students (levels 61-109) who scored perfectly on diagnostics were incorrectly placed at level 59 instead of advancing properly. Levels 60–109 are 50 of 109 levels, about 46% of the curriculum. `backend/src/config/printableLevels.ts` now sets `PRINTABLE_LEVEL_CAP = 59` deliberately until the level 60+ templates are ready, so progression is capped again on purpose at the printable boundary.
 - **Status:** PR #943 closed Dec 17 (merge conflict); PR #1008 (`fix/706-max-level-v2`) merged Dec 31 (commit `1cb6de6e`). Issue #706 is still open — the remaining work is the worksheet templates above level 59 (Idea 1).
 
 ### **Gap 2: DoS Vulnerability via Large Request Bodies (RESOLVED — Issue #755)**
@@ -124,14 +124,14 @@ The system is built as a monorepo with frontend (React), backend (Node/Express),
 - **Status:** ✅ Merged as PR #1009 (`fix/755-request-limit-scoping`).
 
 ### **Gap 3: Test Files That CI Never Runs (RESOLVED — Issue #759)**
-- **Where:** `scripts/ci/pr-checks.sh`, `run_backend_tests()`. It runs the `test:*` scripts listed in `backend/package.json`, then `npm test`, so a test file with no script is never run by any pull request. Five files are in that state on `main` today:
+- **Where:** `scripts/ci/pr-checks.sh`, `run_backend_tests()`. It ran the `test:*` scripts listed in `backend/package.json`, then `npm test`, so a test file with no script was never run by any pull request. Five files were in that state:
   - `backend/tests/paper-generator.test.ts` (the regression test for the 4-question PDF cap, #631)
   - `backend/tests/user-scoping.test.ts`
   - `backend/tests/teacher-roster-pagination.test.cjs`
   - `backend/tests/repo-health.test.cjs`
   - `backend/src/scanQuality.test.ts`
-- **What:** Since #759 was written, `svg-asset-catalog.test.ts` gained a script and `mfa-enrollment.test.ts` and `binary-roundtrip.test.ts` were deleted from the repo. `main` today has 82 test files (70 in `backend/tests/` and 12 in `backend/src/`) and 75 `test:*` scripts. Four of the five pass when run by hand — `backend/tests/repo-health.test.cjs` fails because the changelog is out of date and because it looks for `Research/fln_L_to_S_crosswalk.json`, which has moved to `Research/02-93-levels/crosswalks/`.
-- **Why it matters:** A test that CI does not run protects nothing. `paper-generator.test.ts` guards the 4-question PDF cap from #631, so a PR can break PDF generation and still show green. The rule that a test only runs once someone adds a `test:*` line to `backend/package.json` is also what makes two PRs adding such a line conflict in the same place.
+- **What:** Since #759 was written, `svg-asset-catalog.test.ts` gained a script and `mfa-enrollment.test.ts` and `binary-roundtrip.test.ts` were deleted from the repo. `main` today has 82 test files (70 in `backend/tests/` and 12 in `backend/src/`) and 75 `test:*` scripts. Four of the five passed when run by hand — `backend/tests/repo-health.test.cjs` fails because the changelog is out of date and because it looks for `Research/fln_L_to_S_crosswalk.json`, which has moved to `Research/02-93-levels/crosswalks/`.
+- **Why it mattered:** A test that CI did not run protected nothing. `paper-generator.test.ts` guards the 4-question PDF cap from #631, so a PR could break PDF generation and still show green. That a test only ran once someone added a `test:*` line to `backend/package.json` was also what made two PRs adding such a line conflict in the same place.
 - **Status:** ✅ Merged as PR #1010 (`fix/759-ci-test-discovery`).
 
 ---
@@ -139,17 +139,17 @@ The system is built as a monorepo with frontend (React), backend (Node/Express),
 ## 5. Ideas for the Project
 
 ### **Idea 1: Worksheet Templates Above Level 59**
-- **What:** `frontend/public/worksheets/levels_main.html` builds the worksheet PDFs from a `LEVELS` table that still covers levels 1-59 only, and its `requireLevel()` (around line 8540) throws an explicit "levels 1 to 59 only" error for any id above the highest it knows. Add the templates for levels 60-109 so the cap in `PRINTABLE_LEVEL_CAP` can be lifted.
+- **What:** `frontend/public/worksheets/levels_main.html` builds the worksheet PDFs from a `LEVELS` table that still covers levels 1-59 only, and its `requireLevel()` (around line 8540) throws `UnknownLevelError` for any id above the highest it knows. `backend/src/routes/worksheets.ts` catches that and returns HTTP 422 with "Worksheet templates for level N are not ready yet. This button can print levels 1 to 59 only." Add the templates for levels 60-109 so the cap in `PRINTABLE_LEVEL_CAP` can be lifted.
 - **Why:** `PRINTABLE_LEVEL_CAP` is deliberately set to 59 (with a comment "Lifting that cap is #706") because the worksheet templates stop at 59. When a Class 2 student scores perfectly on a diagnostic, they should advance to level 71, but today both the placement and the print are capped at 59 — the print path fails with an explicit error rather than a 500 now, but it still fails. The reviewer's test on PR #943 showed the exact scenario: a student placed at 71 triggered `UnknownLevelError` at print time. Adding the templates is what would allow the maintainers to raise `PRINTABLE_LEVEL_CAP` and complete #706.
 - **How:**
  - Agree the approach with a maintainer first. The comment in the file itself says ids above 59 need "the reviewed 59→93 crosswalk and a re-keyed LEVELS table (migration step 3)".
  - Option A: re-key `LEVELS` with the reviewed crosswalk so levels 60-109 have templates.
- - Option B: make `POST /api/worksheets/generate-level-pdf` fall back to the nearest level it can build and say which level it used, instead of returning 500.
+ - Option B: make `POST /api/worksheets/generate-level-pdf` fall back to the nearest level it can build and say which level it used, instead of returning 422.
  - Either way, add a test that generates a PDF for a level 70 and a level 109 student.
 
 ### **Idea 2: Automated End-to-End Browser Tests for Critical Paths**
 - **What:** Implement automated end-to-end browser tests for core workflows (login → generate worksheet → evaluate → certify)
-- **Why:** The backend does have a test suite: `backend/tests/` holds files and `backend/package.json` defines 75 `test:*` scripts, all of which `scripts/ci/pr-checks.sh` runs together with `npm test`. Main today has 82 test files total (70 in `backend/tests/` and 12 in `backend/src/`). What none of it covers is the app running in a browser, so a flow can break between the frontend and the API and every check still passes. (`CONTRIBUTING.md` says there are no automated tests at the repository root; `CLAUDE.md` says there is no test suite beyond `backend/src/__checks__/` — both are out of date, and they are where the earlier wording of this idea came from.)
+- **Why:** The backend does have a test suite: `backend/tests/` holds files and `backend/package.json` defines 75 `test:*` scripts (for running individual tests by hand). `scripts/ci/pr-checks.sh` now runs discovered test files via `test-discovery.sh`, plus 5 explicit scripts, plus `npm test`. Main today has 82 test files total (70 in `backend/tests/` and 12 in `backend/src/`). What none of it covers is the app running in a browser, so a flow can break between the frontend and the API and every check still passes. (`CONTRIBUTING.md` says there are no automated tests at the repository root; `CLAUDE.md` says there is no test suite beyond `backend/src/__checks__/` — both are out of date, and they are where the earlier wording of this idea came from.)
 - **How:**
  - Use Playwright or Cypress for E2E tests
  - Test each role's critical path
@@ -158,7 +158,7 @@ The system is built as a monorepo with frontend (React), backend (Node/Express),
 
 ### **Idea 3: Component Library Extraction**
 - **What:** Extract reusable UI components (badges, tables, filters, dropdowns) into a shared component library with Storybook documentation
-- **Why:** The same UI patterns are written again in each panel, which is why the largest files keep growing: of the 39 panels in `frontend/src/components/panels/`, 13 render their own `<select>`. `frontend/src/components/IcrScanner.tsx` is already about 2,450 lines, `backend/src/routes/evaluation.ts` about 1,090 and `backend/src/routes/students.ts` about 1,470. A component library would reduce duplication, improve consistency, and make these files smaller.
+- **Why:** The same UI patterns are written again in each panel, which is why the largest files keep growing: `frontend/src/components/panels/` has 34 panel components (39 `.tsx` files minus 5 `.test.tsx`). Only `PanelShared.tsx` imports the shared `Table` helper, and only three files mention Table at all — the same pattern is not shared. `frontend/src/components/IcrScanner.tsx` is already about 2,454 lines, `backend/src/routes/evaluation.ts` about 1,090 and `backend/src/routes/students.ts` about 1,491. A component library would reduce duplication, improve consistency, and make these files smaller.
 - **How:**
  - Create `frontend/src/components/ui/` directory
  - Extract common patterns (Badge, Table, FilterDropdown, etc.)
@@ -179,7 +179,7 @@ The system is built as a monorepo with frontend (React), backend (Node/Express),
 - **Why:** An activity log exists, but it does not currently capture sign-in attempts or the requester's IP address. Without those, tracing unauthorized access or a data breach is incomplete.
 - **How:**
   - In `backend/src/routes/auth.ts`, call `dbStore.addLog` on every login attempt (success and failure) with the IP from `req.ip`
-  - Add `ip` and `success` fields to the existing `LogEntry` type in `backend/src/db.ts`
+  - Add `ip` and `success` fields to the existing `LogEntry` interface in `backend/src/operations.types.ts` (line 66)
   - Build admin UI to filter and view audit logs
   - Set up alerts for suspicious patterns (multiple failed logins from one IP, mass data exports)
 
@@ -201,7 +201,7 @@ PR #943 (the original fix for #706) was closed by the merge-conflict rule on Dec
 **PR Link:** https://github.com/vicharanashala/fln/pull/1008
 
 **Problem:**
-Student progression was capped at level 59 across the backend, despite the curriculum expanding to 109 levels. This caused students in Class 2+ (levels 60-109) who scored perfectly on diagnostics to be incorrectly placed at level 59 instead of advancing properly.
+Student progression was capped at level 59 across the backend, despite the curriculum expanding to 109 levels. This caused students in Class 2+ (levels 61-109) who scored perfectly on diagnostics to be incorrectly placed at level 59 instead of advancing properly.
 
 The root cause was that when the curriculum originally had 59 levels, developers wrote `Math.min(59, calculatedLevel)` throughout the backend. The curriculum later expanded to 109 levels, but the hardcoded 59 caps remained in student progression logic.
 
@@ -214,7 +214,7 @@ The root cause was that when the curriculum originally had 59 levels, developers
 **Solution Implemented:**
 Replaced the ten hardcoded `Math.min(59, ...)` caps so the cap follows the printable level boundary instead of a number left over from when the curriculum had 59 levels. The caps now use `PRINTABLE_LEVEL_CAP` (from `backend/src/config/printableLevels.ts`), which is deliberately set to 59 until the level 60+ worksheet templates are ready. The first version of the PR used a new `MAX_LEVEL` constant; the review asked to use an existing one, and the final branch uses `PRINTABLE_LEVEL_CAP`.
 
-No hardcoded 59 remains as a cap. `scripts/ci/check-levels.ts` fails new code that uses a retired count (59, 93) as a cap or loop bound.
+No hardcoded 59 remains as a level cap. `scripts/ci/check-levels.ts` fails new code that uses a retired count (59, 93) as a cap or loop bound.
 
 **Technical Details:**
 
@@ -296,9 +296,9 @@ found=$(bash "$ROOT/scripts/ci/test-discovery.sh") || { echo "FAILED: test disco
 - `manual-e2e-totp.cjs` — manual TOTP workflow, not a CI test
 - `backend/src/__checks__/` — assert+process.exit scripts; the three safe ones are listed explicitly in `pr-checks.sh`
 
-`.cjs` files are run with `npx tsx` (not `node`) because some of them `require()` TypeScript sources that Node 20 cannot load directly. This is why `teacher-roster-pagination.test.cjs` was silently failing before the merge.
+`.cjs` files are run with `npx tsx` (not `node`) because some of them `require()` TypeScript sources that Node 20 cannot load directly. For example, `roster-filters-persistence.test.cjs` requires `frontend/src/hooks/useRosterFilters.ts`; Node 20 cannot load a `.ts` file, so it failed loudly before the fix.
 
-The four files from Gap 3 that pass (paper-generator, user-scoping, teacher-roster-pagination, scanQuality) are now covered by discovery. Only `repo-health.test.cjs` remains excluded, deliberately, with the reason written in the script. The `test:*` scripts remain for running individual tests by hand.
+The four files from Gap 3 that pass (paper-generator, user-scoping, roster-filters-persistence, scanQuality) are now covered by discovery. Only `repo-health.test.cjs` remains excluded, deliberately, with the reason written in the script. The `test:*` scripts remain for running individual tests by hand.
 
 **Impact:**
 
