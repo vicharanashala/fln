@@ -19,9 +19,10 @@
 #   2. type check            — backend and frontend `tsc --noEmit`. This is also the
 #                              "did this break some other file?" check: tsc compiles
 #                              every importer of every changed export.
-#   3. tests                 — every `test:*` script in backend/package.json (auto-
-#                              discovered, so a new test script is picked up with no
-#                              edit here), `npm test` in backend, and frontend vitest
+#   3. tests                 — every *.test.ts / *.test.cjs discovered by
+#                              scripts/ci/test-discovery.sh (new test file runs in CI
+#                              automatically), plus __checks__ and special-build tests
+#                              run explicitly, `npm test` in backend, frontend vitest
 #   4. builds                — frontend `vite build` and backend bundle
 #   5. route smoke test      — boots the server with no database and calls every
 #                              parameterless GET route (see smoke-routes.sh)
@@ -90,13 +91,51 @@ fi
 
 # ------------------------------------------------------------------ 3. tests
 run_backend_tests() {
-  local rc=0 t
-  # Every test:* script is run. Add a script to backend/package.json and it is
-  # included automatically; a failing new test fails the PR.
-  for t in $(node -e 'const s=require("./backend/package.json").scripts;console.log(Object.keys(s).filter(k=>k.startsWith("test:")).join(" "))'); do
+  local rc=0
+  # scripts/ci/test-discovery.sh finds every *.test.ts, *.test.cjs under
+  # backend/tests/ and backend/src/, excluding files that need special build
+  # steps or external services. A new *.test.ts drops into CI automatically.
+  # __checks__ files are excluded by discovery (they use assert+process.exit,
+  # not node:test) and must be added explicitly below if safe to run in CI.
+  #
+  # All .ts files are passed to a single `npx tsx --test` invocation so tsx
+  # pays its startup cost once; .cjs files are run one at a time, also with tsx,
+  # because some of them require() TypeScript sources, which Node 20 cannot load.
+  # Each file still runs in its own subprocess — node:test spawns child
+  # processes when multiple files are passed to --test (confirmed empirically).
+  local ts_args=() found
+  # A discovery script that fails, or finds nothing, must fail the check:
+  # otherwise no test runs and the check still reports success.
+  found=$(bash "$ROOT/scripts/ci/test-discovery.sh") || { echo "FAILED: test discovery"; return 1; }
+  [ -n "$found" ] || { echo "FAILED: test discovery found no files"; return 1; }
+  while IFS= read -r f; do
+    case "$f" in
+      *.cjs)
+        printf -- '--- backend %s\n' "$f"
+        npx tsx "$f" || { echo "FAILED: $f"; rc=1; } ;;
+      *)
+        ts_args+=("$f") ;;
+    esac
+  done <<< "$found"
+  if [ ${#ts_args[@]} -gt 0 ]; then
+    printf -- '--- backend tsx --test (%d ts/check files)\n' "${#ts_args[@]}"
+    npx tsx --test --test-concurrency=1 "${ts_args[@]}" || { echo "FAILED: tsx --test"; rc=1; }
+  fi
+  # __checks__ use assert+process.exit (not node:test); discovery skips them so
+  # the three safe ones are listed here explicitly to avoid regressing their coverage
+  for t in test:error-tags test:readiness-band test:certification-seed; do
     printf -- '--- backend %s\n' "$t"
     npm run "$t" --workspace @fln/backend --silent || { echo "FAILED: $t"; rc=1; }
   done
+  # balvatika-worksheet-routes.test.ts needs esbuild + bcrypt native stub
+  printf -- '--- backend test:assessment-mode-routes\n'
+  npm run test:assessment-mode-routes --workspace @fln/backend --silent || { echo "FAILED: test:assessment-mode-routes"; rc=1; }
+  # students-search-index.test.ts requires Atlas *_ci search indexes; excluded
+  # from discovery but its test: script skips gracefully without MONGODB_URI
+  printf -- '--- backend test:search-index\n'
+  npm run test:search-index --workspace @fln/backend --silent || { echo "FAILED: test:search-index"; rc=1; }
+  # npm test covers panel-isolation, question-template-assessment-mode, and
+  # diagnostic-results-entry (which needs an esbuild bundle step)
   printf -- '--- backend npm test\n'
   npm test --workspace @fln/backend --silent || { echo "FAILED: npm test"; rc=1; }
   return $rc

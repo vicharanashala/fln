@@ -1643,6 +1643,14 @@ export class DBStore {
     if (this.data) this.data.studentCycleLocks.push(lock);
     return lock;
   }
+  async removeStudentCycleLock(id: string) {
+    if (this.mongoDb) await this.mongoDb.collection('studentCycleLocks').deleteOne({ id });
+    if (this.data) {
+      this.data.studentCycleLocks = this.data.studentCycleLocks.filter(l => l.id !== id);
+      // With MongoDB the lock is already deleted; there is no data file to write.
+      if (!this.mongoDb) await this.save();
+    }
+  }
   async addGenerationWindow(window: WorksheetGenerationWindow) {
     if (this.mongoDb) await this.mongoDb.collection('generationWindows').insertOne(window);
     if (this.data) this.data.generationWindows.push(window);

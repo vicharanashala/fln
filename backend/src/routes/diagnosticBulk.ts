@@ -16,6 +16,7 @@ import {
   printableQuestionsForStudent,
 } from '../services/assessmentMode';
 import { isBalvatikaStage } from '../config/curriculumMap';
+import { newPaperAnswerKey } from '../services/nextPaper';
 
 export function registerDiagnosticBulkRoutes(app: express.Express) {
   // Get active coordinators/administrators
@@ -803,6 +804,14 @@ export function registerDiagnosticBulkRoutes(app: express.Express) {
       const { jobId } = req.query;
 
       try {
+        // A paper built by the class diagnostic, the next paper or the class paper is stored on the child, not as
+        // a key record: serve its answers.
+        const student = await dbStore.getStudentById(studentId);
+        const newKey = student ? newPaperAnswerKey(student) : null;
+        if (student && newKey) {
+          if (!(await canAccessStudent(user, student))) return res.status(403).json({ error: 'Forbidden.' });
+          return res.json(newKey);
+        }
         const answerKey = await dbStore.getStudentDiagnosticAnswerKey(studentId, jobId as string);
         if (!answerKey) {
           return res.status(404).json({ error: 'Diagnostic answer key not found for this student.' });

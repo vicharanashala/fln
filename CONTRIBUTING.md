@@ -92,8 +92,8 @@ ai-services/      Python pipeline  → evaluation / level placement
 
 ## 7. How to ship a change
 
-0. **First PR only:** submit an **Onboarding Document** to the `Ideas/` folder with or before this branch — see the [README's Rules section](README.md#rules) for the required six sections.
-1. **Pick a listed issue — don't build anything self-invented.** Every PR must map to an issue or feature already on the tracker. Prefer [`intern-ready`](https://github.com/vicharanashala/fln/issues?q=is%3Aissue+is%3Aopen+label%3Aintern-ready)-labeled issues until Version 1 is clean end-to-end — anything touching pedagogical logic (levels, certification, diagnostic scoring) needs a maintainer's sign-off first.
+0. **First PR only:** submit an **Onboarding Document** to the `Ideas/` folder with or before this branch — see the [onboarding guide](docs/onboarding.md) for the required six sections.
+1. **Pick a listed issue — don't build anything self-invented.** Every PR must map to an issue or feature already on the tracker. Prefer [`intern-ready`](https://github.com/vicharanashala/fln/issues?q=is%3Aissue+is%3Aopen+label%3Aintern-ready)-labeled issues, when any are open, until Version 1 is clean end-to-end — anything touching pedagogical logic (levels, certification, diagnostic scoring) needs a maintainer's sign-off first.
 2. **Branch** off `main`, named `<type>/<short-name>` (`feat/`, `fix/`, `chore/`, `docs/`, `refactor/` — a colon (`feat: name`) is not valid in a git ref):
    ```bash
    git checkout -b feat/<short-name>      # or fix/<short-name>
@@ -143,3 +143,26 @@ Never commit real keys.
 - "Where does this go?" → §5 above, or [MIGRATION_PLAN.md](MIGRATION_PLAN.md)
 - "Is this a known issue?" → [AUDIT.md](AUDIT.md)
 - Otherwise → ask the team before guessing on anything involving auth, the database, or the level framework.
+
+---
+
+## 11. Branch names and review
+
+All branches must follow this naming convention (`/`, not `:` — a colon is not a valid character in a git branch name and git will refuse to create one):
+
+| Type | Branch Name Format | Example |
+|------|--------------------|---------|
+| Feature | `feat/<name-of-feature>` | `feat/auto-question-paper-generation` |
+| Fix | `fix/<name-of-fix>` | `fix/scanner-upload-crash-on-android` |
+| Chore | `chore/<name>` | `chore/split-backend-routes-batch-a` |
+| Docs | `docs/<name>` | `docs/repo-hygiene-changelog-readme` |
+| Refactor | `refactor/<name>` | `refactor/level-migration-59-to-93` |
+
+(`chore/`, `docs/`, and `refactor/` aren't new conventions — they're already how the repo's own recent branches are named; this table just documents what's actually in use.)
+
+**Process:**
+1. Create a branch using the convention above.
+2. Make your changes and commit with clear messages.
+3. Push the branch and **raise a Pull Request (PR)** against `main`, referencing the issue it addresses.
+4. **Review is two stages, in order: an automated first pass, then human review.** A bot pass may auto-reject a PR with a comment explaining why (fix and resubmit) — it never auto-approves. A PR that passes the automated pass is queued for human review; a maintainer merges it, not the contributor who opened it, and not necessarily the first human to look at it.
+5. If you're a new contributor, submit your [Onboarding Document](docs/onboarding.md) with or before your first PR.

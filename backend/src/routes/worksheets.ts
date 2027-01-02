@@ -1,3 +1,4 @@
+import { PRINTABLE_LEVEL_CAP } from '../config/printableLevels';
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
@@ -738,6 +739,9 @@ export function registerWorksheetRoutes(app: express.Express) {
       return res.status(400).json({ error: 'studentId is required.' });
     }
 
+    // Tracks the lock id once it has been persisted so it can be rolled back if
+    // PDF generation fails (prevents the student from being permanently locked).
+    let writtenLockId: string | null = null;
     try {
       const students = await dbStore.getStudents();
       const student = students.find(s => s.id === studentId);
@@ -802,6 +806,7 @@ export function registerWorksheetRoutes(app: express.Express) {
         });
       }
       await dbStore.addStudentCycleLock(lockAttempt.lock);
+      writtenLockId = lockAttempt.lock.id;
 
       try {
         // Levels_backend has no assessment-mode contract. Keep Balvatika papers
@@ -845,6 +850,18 @@ export function registerWorksheetRoutes(app: express.Express) {
       }
     } catch (err: any) {
       console.error('Level worksheet generation failed:', err);
+      if (writtenLockId) {
+        try { await dbStore.removeStudentCycleLock(writtenLockId); }
+        catch (rollbackErr) { console.error('Lock rollback failed:', rollbackErr); }
+      }
+      // The template error arrives as a plain Error with its name inside the message.
+      if (String(err?.message).includes('UnknownLevelError')) {
+        const level = String(err.message).match(/Unknown level id (\d+)/)?.[1] ?? 'this';
+        return res.status(422).json({
+          success: false,
+          error: `Worksheet templates for level ${level} are not ready yet. This button can print levels 1 to ${PRINTABLE_LEVEL_CAP} only.`,
+        });
+      }
       res.status(500).json({ success: false, error: err.message });
     }
   });
