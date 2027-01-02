@@ -158,7 +158,7 @@ The system is built as a monorepo with frontend (React), backend (Node/Express),
 
 ### **Idea 3: Component Library Extraction**
 - **What:** Extract reusable UI components (badges, tables, filters, dropdowns) into a shared component library with Storybook documentation
-- **Why:** The same UI patterns are written again in each panel, which is why the largest files keep growing: `frontend/src/components/panels/` has 34 panel components (39 `.tsx` files minus 5 `.test.tsx`). Only `PanelShared.tsx` imports the shared `Table` helper, and only three files mention Table at all — the same pattern is not shared. `frontend/src/components/IcrScanner.tsx` is already about 2,454 lines, `backend/src/routes/evaluation.ts` about 1,090 and `backend/src/routes/students.ts` about 1,491. A component library would reduce duplication, improve consistency, and make these files smaller.
+- **Why:** Most panels hand-roll their own markup instead of reusing shared components, which is why the largest files keep growing: `frontend/src/components/panels/` has 34 panel components (39 `.tsx` files minus 5 `.test.tsx`), and only `PanelShared.tsx` imports the shared `Table` helper — only three files mention Table at all. `frontend/src/components/IcrScanner.tsx` is already 2,454 lines, `backend/src/routes/evaluation.ts` about 1,090 and `backend/src/routes/students.ts` about 1,491. A component library would reduce duplication, improve consistency, and make these files smaller.
 - **How:**
  - Create `frontend/src/components/ui/` directory
  - Extract common patterns (Badge, Table, FilterDropdown, etc.)
@@ -298,7 +298,7 @@ found=$(bash "$ROOT/scripts/ci/test-discovery.sh") || { echo "FAILED: test disco
 
 `.cjs` files are run with `npx tsx` (not `node`) because some of them `require()` TypeScript sources that Node 20 cannot load directly. For example, `roster-filters-persistence.test.cjs` requires `frontend/src/hooks/useRosterFilters.ts`; Node 20 cannot load a `.ts` file, so it failed loudly before the fix.
 
-The four files from Gap 3 that pass (paper-generator, user-scoping, roster-filters-persistence, scanQuality) are now covered by discovery. Only `repo-health.test.cjs` remains excluded, deliberately, with the reason written in the script. The `test:*` scripts remain for running individual tests by hand.
+The four files from Gap 3 that pass (paper-generator, user-scoping, teacher-roster-pagination, scanQuality) are now covered by discovery. Only `repo-health.test.cjs` remains excluded, deliberately, with the reason written in the script. The `test:*` scripts remain for running individual tests by hand.
 
 **Impact:**
 
