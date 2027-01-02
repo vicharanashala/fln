@@ -3,6 +3,7 @@
 **GitHub:** rakshanadevimurali  
 **Repository:** https://github.com/vicharanashala/fln  
 **Fork:** https://github.com/rakshanadevimurali/fln
+
 ---
 
 ## 1. What is FLN?
@@ -212,9 +213,9 @@ The root cause was that when the curriculum originally had 59 levels, developers
 - Affected ~46% of the curriculum levels (levels 60–109 are 50 of 109)
 
 **Solution Implemented:**
-Replaced the ten hardcoded `Math.min(59, ...)` caps so the cap follows the printable level boundary instead of a number left over from when the curriculum had 59 levels. The caps now use `PRINTABLE_LEVEL_CAP` (from `backend/src/config/printableLevels.ts`), which is deliberately set to 59 until the level 60+ worksheet templates are ready. The first version of the PR used a new `MAX_LEVEL` constant; the review asked to use an existing one, and the final branch uses `PRINTABLE_LEVEL_CAP`.
+Replaced the ten hardcoded `Math.min(59, ...)` caps so the cap follows the level boundary instead of a number left over from when the curriculum had 59 levels. The first version of the PR used a new `MAX_LEVEL` constant; the review asked to use an existing one, and #1008 merged with `LEVEL_COUNT`. `PRINTABLE_LEVEL_CAP` (from `backend/src/config/printableLevels.ts`) came in the follow-up #1014, as described below.
 
-No hardcoded 59 remains as a level cap. `scripts/ci/check-levels.ts` fails new code that uses a retired count (59, 93) as a cap or loop bound.
+One hardcoded 59 remains as a level cap: `backend/src/services/levelProgression.ts` line 20, `cap = 59` in `skipPassedLevels`. `scripts/ci/check-levels.ts` fails new code that uses a retired count (59, 93) as a cap or loop bound.
 
 **Technical Details:**
 
@@ -262,6 +263,8 @@ export const BODY_LIMIT_MAP: Record<string, string> = {
 
 All other routes (including unauthenticated ones like `/api/auth/login`) are capped at 1 MB.
 
+**#1012 follow-up:** The `/api/diagnostic-papers` 3 MB limit and the increase of `/api/scan-tests` from 24 MB to 25 MB were shipped in the follow-up PR #1012, not #1009.
+
 **Impact:**
 
 | Scenario | Before | After |
@@ -299,6 +302,8 @@ found=$(bash "$ROOT/scripts/ci/test-discovery.sh") || { echo "FAILED: test disco
 `.cjs` files are run with `npx tsx` (not `node`) because some of them `require()` TypeScript sources that Node 20 cannot load directly. For example, `roster-filters-persistence.test.cjs` requires `frontend/src/hooks/useRosterFilters.ts`; Node 20 cannot load a `.ts` file, so it failed loudly before the fix.
 
 The four files from Gap 3 that pass (paper-generator, user-scoping, teacher-roster-pagination, scanQuality) are now covered by discovery. Only `repo-health.test.cjs` remains excluded, deliberately, with the reason written in the script. The `test:*` scripts remain for running individual tests by hand.
+
+**#1012 follow-up:** The discovery gate that fails when no test files are found, and running `.cjs` files with `tsx` instead of `node`, were shipped in the follow-up PR #1012, not #1010.
 
 **Impact:**
 
